@@ -11,8 +11,7 @@ of the buffers, the dispatches and the rendering.
 <figcaption>
 
 Drag in the scene to move the capsule, or
-[open the demo fullscreen](demo/index.html) to change the wind and switch effects on and
-off. It needs a browser with WebGPU.
+[open the demo fullscreen](demo/index.html). It needs a browser with WebGPU.
 
 </figcaption>
 </figure>

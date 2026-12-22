@@ -40,13 +40,18 @@
   @keyframes spin { to { transform: rotate(1turn); } }
   @media (prefers-reduced-motion: reduce) { #loading span::before { animation-duration: 6s; } }
 
-  /* With `?embed` in the address, show only the scene and any messages. Let a finger scroll
-     the page that holds the demo. */
+  /* With `?embed` in the address, scale the controls to fit a small window. Let a finger
+     scroll the page that holds the demo. */
   .embed canvas { touch-action: pan-y; }
-  .embed form { width: auto; right: 16px; }
-  .embed form:not(:has(#message:not(:empty), #notice:not(:empty))) { display: none; }
-  .embed form > :not(#message, #notice) { display: none; }
-  .embed #loading { inset: 0; }
+  .embed form, .embed #loading { zoom: 0.65; }
+
+  /* A phone has no room for the controls, so show only the messages. */
+  @media (max-width: 500px) {
+    .embed form { width: auto; right: 16px; }
+    .embed form:not(:has(#message:not(:empty), #notice:not(:empty))) { display: none; }
+    .embed form > :not(#message, #notice) { display: none; }
+    .embed #loading { inset: 0; zoom: 1; }
+  }
 </style>
 <script>
   if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embed');
