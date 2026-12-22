@@ -111,6 +111,7 @@
 
 import gale_physics::constraints::distance::{PointPair_3d, distance_xpbd_3d};
 import gale_physics::dynamics::particle::ParticleState_3d;
+import nibe_gpu::collections::bitset::{bitset_mask, bitset_test, bitset_word_count, bitset_word_index};
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import workgroup::arena::Allocation;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
@@ -163,7 +164,7 @@ public fn cloth_begin(columns: u32, rows: u32, ctx: WorkgroupContext) -> Cloth {
     // A request for zero words fails without counting as a shortage.
     let valid = columns >= 1u && columns <= max_side && rows >= 1u && rows <= max_side;
     let count = select(0u, columns * rows, valid);
-    let allocation = scratch_acquire(6u * count + pin_words(count), ctx);
+    let allocation = scratch_acquire(6u * count + bitset_word_count(count), ctx);
     return Cloth(allocation, select(vec2u(0u), vec2u(columns, rows), allocation.length > 0u), 0u);
 }
 
@@ -201,11 +202,11 @@ public fn cloth_share_pins(cloth: Cloth, ctx: WorkgroupContext) {
     workgroupBarrier();
 
     // Collect the marks of 32 points into the bits of one word.
-    for (var word = ctx.index; word < pin_words(count); word += WORKGROUP_SIZE) {
+    for (var word = ctx.index; word < bitset_word_count(count); word += WORKGROUP_SIZE) {
         var bits = 0u;
         for (var bit = 0u; bit < 32u && word * 32u + bit < count; bit++) {
             let marked = scratch[other_start(cloth, word * 32u + bit)] == pin_mark;
-            bits |= select(0u, 1u << bit, marked);
+            bits |= select(0u, bitset_mask(bit), marked);
         }
         scratch[cloth.allocation.first + 6u * count + word] = bits;
     }
@@ -227,8 +228,7 @@ public fn cloth_pinned(cloth: Cloth, point: u32) -> bool {
     if point >= count {
         return false;
     }
-    let bits = scratch[cloth.allocation.first + 6u * count + point / 32u];
-    return ((bits >> (point % 32u)) & 1u) == 1u;
+    return bitset_test(scratch[bitset_word_index(cloth.allocation.first + 6u * count, point)], point);
 }
 
 /// Returns a point's position and velocity at the start of the current step, or zero for a
@@ -405,11 +405,6 @@ fn relax_link(cloth: Cloth, a: vec2u, b: vec2u, links: LinkSet, inverse_mass: f3
     );
     store_words(other_start(cloth, first), bitcast<vec3u>(solved.a));
     store_words(other_start(cloth, second), bitcast<vec3u>(solved.b));
-}
-
-// Returns how many words hold one bit for each of `count` points.
-fn pin_words(count: u32) -> u32 {
-    return (count + 31u) / 32u;
 }
 
 // Returns where a point's position is stored.

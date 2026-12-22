@@ -8,7 +8,6 @@
 //! must support the WGSL language feature `unrestricted_pointer_parameters`.
 
 import gale_physics::collision::contact::contact_project_3d;
-import gale_physics::collision::surface::{SurfaceSample_3d, surface_nearest_3d};
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
 import gale_physics::effects::rope::{
     RopeMaterial,
@@ -21,7 +20,7 @@ import gale_physics::effects::rope::{
     rope_store
 };
 import gale_physics::fields::wind::wind_velocity;
-import package::scene::{Scene, gravity, past_capsule_surface};
+import package::scene::{Scene, gravity, past_scene_surface};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -79,10 +78,7 @@ fn step_ropes(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         // Keep the point out of the capsule and the ground.
         if has_point && !pinned {
             let solved = rope_load(rope, ctx.index);
-            let point = anchor + solved;
-            let ground = SurfaceSample_3d(point.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
-            let capsule = past_capsule_surface(scene, point, scene.dt - f32(step) * dt);
-            let surface = surface_nearest_3d(ground, capsule);
+            let surface = past_scene_surface(scene, anchor + solved, scene.dt - f32(step) * dt);
             state = contact_project_3d(solved, state.position, rope_radius, surface, 0.3, 0.05, dt);
         }
     }

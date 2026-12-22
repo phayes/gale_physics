@@ -5,6 +5,7 @@ import gale_physics::dynamics::particle::ParticleState_3d;
 import gale_physics::effects::grass::grass_curve;
 import nibe_gpu::animation::spring::{SpringState_vec2f, SpringState_vec3f};
 import nibe_gpu::curve::bezier::{quadratic_bezier_point_vec3f, quadratic_bezier_tangent_vec3f};
+import nibe_gpu::geom::triangle::triangle_normal;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import nibe_gpu::transforms::quaternion::{quat_from_rotation_vector, quat_rotate};
 import package::ferns::{frond_base, frond_stem};
@@ -255,8 +256,7 @@ fn flag_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
     let point = flag_points[id + place.x * step.x + place.y * step.y * flag_columns].position;
 
     // Light both sides, and colour the flag in three bands.
-    let edges = cross(flag_points[right].position - flag_points[id].position, flag_points[below].position - flag_points[id].position);
-    let normal = normalize_or_zero_vec3f(edges);
+    let normal = triangle_normal(flag_points[id].position, flag_points[right].position, flag_points[below].position);
     let middle = cell.y >= 5u && cell.y < 10u;
     let colour = select(vec3f(0.78, 0.16, 0.14), vec3f(0.94, 0.90, 0.80), middle);
     return vertex(flag_corner + point, colour * (0.5 + 0.5 * abs(dot(normal, sun))), 1.0);

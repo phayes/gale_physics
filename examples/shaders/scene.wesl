@@ -62,6 +62,14 @@ public fn scene_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
     return surface_nearest_3d(ground, capsule_surface(scene, point));
 }
 
+/// Returns the nearest surface at `point` as it was `seconds_ago`, measured back from the end
+/// of the frame. The stationary ground wins a tie with the capsule.
+@must_use
+public fn past_scene_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> SurfaceSample_3d {
+    let ground = SurfaceSample_3d(point.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
+    return surface_nearest_3d(ground, past_capsule_surface(scene, point, seconds_ago));
+}
+
 /// Returns three repeatable random values from 0 up to 1. Use a different `purpose` for
 /// unrelated draws. The demo uses 1 through 18. Keep `frame` fixed for a stable
 /// appearance or vary it for each new particle.

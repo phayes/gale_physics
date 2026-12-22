@@ -123,6 +123,8 @@
 import gale_physics::collision::surface::SurfaceSample_3d;
 import gale_physics::dynamics::spring::{SpringParams, anchored_spring_step_vec3f};
 import nibe_gpu::animation::spring::SpringState_vec3f;
+import nibe_gpu::bits::power_of_two::is_power_of_two_u32;
+import nibe_gpu::collections::bitset::{bitset_mask, bitset_test};
 import nibe_gpu::math::vector::{length_squared_vec3f, normalize_or_zero_vec3f};
 import nibe_gpu::transforms::affine::{Similarity, similarity_compose};
 import nibe_gpu::transforms::quaternion::{
@@ -235,7 +237,7 @@ public fn rigged_tree_connect(tree: RiggedTree, point: RiggedTreePoint, ctx: Wor
         let above = scratch[first_word(tree, other)];
         links.valid = links.valid && above < max_points;
         if above < max_points && (above == ctx.index || carries(links, above)) {
-            links.descendants[other / 128u][other / 32u % 4u] |= 1u << (other % 32u);
+            links.descendants[other / 128u][other / 32u % 4u] |= bitset_mask(other);
         }
     }
 
@@ -246,7 +248,7 @@ public fn rigged_tree_connect(tree: RiggedTree, point: RiggedTreePoint, ctx: Wor
         for (var bones = 0u; bones < count && next != 0u; bones++) {
             next = scratch[first_word(tree, next)];
             links.depth++;
-            if countOneBits(links.depth) == 1u {
+            if is_power_of_two_u32(links.depth) {
                 let slot = firstTrailingBit(links.depth);
                 links.ancestors[slot / 4u] |= next << (slot % 4u * 8u);
             }
@@ -591,8 +593,7 @@ fn holds_point(tree: RiggedTree, links: RiggedTreeLinks, ctx: WorkgroupContext) 
 
 // Returns whether `other`, which must be below 256, grows from this invocation's point.
 fn carries(links: RiggedTreeLinks, other: u32) -> bool {
-    let word = links.descendants[other / 128u][other / 32u % 4u];
-    return ((word >> (other % 32u)) & 1u) == 1u;
+    return bitset_test(links.descendants[other / 128u][other / 32u % 4u], other);
 }
 
 // Returns the point that is `reach` bones closer to the root. `reach` must be a power of two
