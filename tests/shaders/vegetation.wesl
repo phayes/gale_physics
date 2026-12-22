@@ -1,0 +1,51 @@
+// Bend a grid of plants around a moving ball, then read the grid for single blades.
+
+import gale_physics::collision::surface::surface_from_grad_3d;
+import gale_physics::dynamics::spring::SpringParams;
+import gale_physics::effects::grass::{GrassContactLimits, GrassShape, grass_contact, grass_curve};
+import gale_physics::effects::vegetation::{
+    VegetationCell,
+    vegetation_bend,
+    vegetation_shape,
+    vegetation_step,
+    vegetation_trample
+};
+import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
+import nibe_gpu::memory::index::unflatten_2d;
+import nibe_gpu::sdf::gradient::sdf_sphere_grad;
+
+const size = vec2u(64u, 64u);
+const spacing = 0.25;
+const grid_length = 0.5;
+
+@group(0) @binding(0) var<uniform> ball: vec4f;
+@group(0) @binding(1) var<storage, read_write> cells: array<VegetationCell>;
+@group(0) @binding(2) var<storage> blades: array<GrassShape>;
+@group(0) @binding(3) var<storage, read_write> tips: array<vec4f>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= min(arrayLength(&cells), size.x * size.y) {
+        return;
+    }
+    let place = (vec2f(unflatten_2d(id.x, size)) + 0.5) * spacing;
+    let shape = vegetation_shape(vec3f(place.x, 0.0, place.y), grid_length);
+    var cell = vegetation_step(shape, cells[id.x], vec3f(3.0, 0.0, 1.0), SpringParams(5.0, 0.3), 0.05, 0.016);
+
+    // Enlarge the contact so the ball cannot slip between two plants.
+    let tip = quadratic_bezier_point_vec3f(grass_curve(shape, cell.sway.position), 1.0);
+    let surface = surface_from_grad_3d(sdf_sphere_grad(tip - ball.xyz, ball.w), vec3f(1.0, 0.0, 0.0));
+    let radius = 0.71 * spacing;
+    cell.sway = grass_contact(shape, cell.sway, 1.0, radius, surface, GrassContactLimits(0.1, 5.0));
+    if surface.distance < radius {
+        cell = vegetation_trample(cell, 4.0, 0.016);
+    }
+    cells[id.x] = cell;
+
+    // One blade for each cell takes over the bend.
+    if id.x < min(arrayLength(&blades), arrayLength(&tips)) {
+        let blade = blades[id.x];
+        let offset = vegetation_bend(blade, cell.sway.position, grid_length);
+        tips[id.x] = vec4f(quadratic_bezier_point_vec3f(grass_curve(blade, offset), 1.0), 0.0);
+    }
+}
