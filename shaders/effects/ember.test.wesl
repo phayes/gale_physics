@@ -43,7 +43,7 @@ fn test_ember_cool_limits() -> vec4f {
     );
 }
 
-// Rounding must not push the ember past the air. Without a limit, this step ends at 1797.0001 K.
+// Rounding must not push the ember past the air. Without a limit, this step ends at 300.09998 K.
 // Tiny steps must still add up: 1000 steps of 1e-8 s from 0 K in air at 1000 K, at a rate of 1, warm
 // the ember by 0.01 K.
 @expects(vec2(true))
@@ -52,7 +52,7 @@ fn test_ember_cool_rounding() -> vec2<bool> {
     for (var i = 0u; i < 1000u; i++) {
         warming = ember_cool(warming, 1000.0, 1.0, 1e-8);
     }
-    return vec2(ember_cool(1697.0, 1797.0, 0.7, 1.0) <= 1797.0, abs(warming - 0.01) < 1e-4);
+    return vec2(ember_cool(1800.0, 300.1, 0.7, 3600.0) >= 300.1, abs(warming - 0.01) < 1e-4);
 }
 
 @expects(vec4(true))
