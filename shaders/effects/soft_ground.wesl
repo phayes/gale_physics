@@ -136,8 +136,9 @@
 //! | Mud | 0.1 | 0.4 | 2 | 2 |
 //! | Fresh snow | 0.3 | 0.8 | 1 | 4 |
 //!
-//! Neighbouring cells can differ in height by up to the slope times the cell size. If a rim
-//! looks jagged, lower the slope, raise the slump rate or use smaller cells.
+//! Ground only slides where neighbouring cells differ in height by more than the slope times
+//! the distance between their centres. If a rim looks jagged, lower the slope, raise the
+//! slump rate or use smaller cells.
 //!
 //! Use one material, spacing and time step for the whole grid. Where two materials meet,
 //! material would appear or vanish. Give each kind of ground its own grid instead.
