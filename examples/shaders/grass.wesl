@@ -1,0 +1,67 @@
+//! Bend a field of grass in the wind and around a moving capsule.
+//!
+//! Allocate 16 bytes per blade and start the buffer at zero for upright, stationary
+//! grass. Both simulation and drawing recover each blade's shape from its index.
+
+import gale_physics::dynamics::spring::spring_from_stiffness;
+import gale_physics::fields::wind::wind_velocity;
+import gale_physics::strands::blade::{BladeContactLimits, BladeShape, blade_contact, blade_curve, blade_step};
+import nibe_gpu::animation::spring::SpringState_vec2f;
+import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
+import package::scene::{Scene, capsule_surface, field_size, random};
+
+@group(0) @binding(0) var<uniform> scene: Scene;
+@group(0) @binding(1) var<storage, read_write> blades: array<SpringState_vec2f>;
+
+// Treat each contact sample as a sphere with a radius of 1 cm.
+const blade_radius = 0.01;
+
+// With mass 1, a steady horizontal wind of 12 m/s gives a tip offset of 1.5 * 12 / 60 =
+// 0.3 m. Even the shortest blade can bend 0.95 * 0.35 m.
+const stiffness = 60.0;
+const damping = 3.0;
+const wind_drag_rate = 1.5;
+
+/// Returns the fixed root, orientation and length for blade `index`. Separate random
+/// draws keep placement independent of length and facing.
+@must_use
+public fn blade_shape(index: u32) -> BladeShape {
+    let place = random(index, 0u, 1u);
+    let form = random(index, 0u, 2u);
+    let angle = 6.2831853 * form.x;
+    return BladeShape(
+        vec3f(place.x - 0.5, 0.0, place.y - 0.5) * field_size,
+        mix(0.35, 0.65, form.y),
+        vec3f(cos(angle), 0.0, sin(angle)),
+        vec3f(-sin(angle), 0.0, cos(angle)),
+        vec3f(0.0, 1.0, 0.0),
+    );
+}
+
+// Update one blade per invocation. The last workgroup may extend past the buffer.
+@compute @workgroup_size(64)
+fn step_grass(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= arrayLength(&blades) {
+        return;
+    }
+    let shape = blade_shape(id.x);
+
+    // Sample halfway up the upright blade. Multiply wind speed by the drag rate to get
+    // the acceleration that drives the spring.
+    let wind = wind_velocity(shape.root + vec3f(0.0, 0.5 * shape.length, 0.0), scene.wind);
+    let spring = spring_from_stiffness(stiffness, damping, 1.0);
+    var blade = blade_step(shape, blades[id.x], wind_drag_rate * wind, spring, scene.dt);
+
+    // Check the curve at t = 0.6 before testing its updated tip.
+    blade = touch_capsule(shape, blade, 0.6);
+    blade = touch_capsule(shape, blade, 1.0);
+    blades[id.x] = blade;
+}
+
+// Tests the point at `t` against the capsule and returns the updated blade state.
+fn touch_capsule(shape: BladeShape, blade: SpringState_vec2f, t: f32) -> SpringState_vec2f {
+    // Rebuild the curve after each contact so the next sample uses the new bend.
+    let point = quadratic_bezier_point_vec3f(blade_curve(shape, blade.position), t);
+    let limits = BladeContactLimits(0.2 * shape.length, 8.0);
+    return blade_contact(shape, blade, t, blade_radius, capsule_surface(scene, point), limits);
+}

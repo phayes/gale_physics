@@ -1,0 +1,62 @@
+//! Share the same camera, wind and moving capsule across all effects. The ground lies
+//! at y = 0 and the y axis points up.
+
+import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_grad_3d, surface_nearest_3d};
+import gale_physics::fields::wind::Wind;
+import nibe_gpu::hash::float::hash_to_unit_vec3f;
+import nibe_gpu::hash::integer::pcg3d;
+import nibe_gpu::sdf::gradient::sdf_capsule_grad_3d;
+
+/// Uniform data for one frame. Measure distances in metres and time in seconds. Match
+/// this layout when writing the buffer in `demo/main.js`.
+public struct Scene {
+    /// Transforms world positions to clip space for drawing.
+    view_projection: mat4x4f,
+    /// Camera position in world space, in metres.
+    camera: vec3f,
+    /// Time to simulate this frame, in seconds.
+    dt: f32,
+    /// Centre of the moving capsule's first rounded end, in metres.
+    capsule_a: vec3f,
+    /// Radius of the cylinder and both rounded ends, in metres.
+    capsule_radius: f32,
+    /// Centre of the second rounded end, in metres.
+    capsule_b: vec3f,
+    /// Frame number. Increment once per frame to vary new particles.
+    frame: u32,
+    /// Velocity of the user-controlled capsule in metres per second.
+    capsule_velocity: vec3f,
+    /// Wind shared by all effects after advancing it once for this frame.
+    wind: Wind,
+}
+
+/// Side length in metres of the square field centred at the origin.
+public const field_size = 24.0;
+
+/// Downward acceleration in metres per second squared.
+public const gravity = vec3f(0.0, -9.8, 0.0);
+
+/// Returns the capsule's signed distance, outward normal and velocity at a world-space
+/// sample. The capsule translates without spinning, so every surface point shares its
+/// velocity.
+@must_use
+public fn capsule_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
+    let grad = sdf_capsule_grad_3d(point, scene.capsule_a, scene.capsule_b, scene.capsule_radius);
+    return surface_from_grad_3d(grad, scene.capsule_velocity);
+}
+
+/// Returns the smaller signed distance sample at `point`. The stationary ground wins a
+/// tie with the capsule.
+@must_use
+public fn scene_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
+    let ground = SurfaceSample_3d(point.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
+    return surface_nearest_3d(ground, capsule_surface(scene, point));
+}
+
+/// Returns three repeatable random values from 0 up to 1. Use a different `purpose` for
+/// unrelated draws. The demo uses 1 through 10. Keep `frame` fixed for a stable
+/// appearance or vary it for each new particle.
+@must_use
+public fn random(index: u32, frame: u32, purpose: u32) -> vec3f {
+    return hash_to_unit_vec3f(pcg3d(vec3u(index, frame, purpose)));
+}

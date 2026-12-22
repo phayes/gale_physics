@@ -53,7 +53,7 @@ fn dependencies_are_shared_with_nibe() {
 
 #[test]
 fn application_shaders_validate_with_released_naga() {
-    for dir in ["tests/shaders"] {
+    for dir in ["tests/shaders", "examples/shaders"] {
         let dir = root().join(dir);
         let files = shaders(&dir);
         assert!(!files.is_empty(), "no shaders in {}", dir.display());
