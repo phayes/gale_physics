@@ -233,19 +233,26 @@ public fn ground_press(cell: GroundCell, underside: f32, material: GroundMateria
     return GroundCell(height, cell.loose + displaced, ceiling, cell.exit_distance, pressed);
 }
 
-// Settle as much loose material as fits under the ceiling. Cells with room left are exits, at
-// distance zero. Full cells start at least `nearest_exit` away.
+// Share of the loose material that settles in each pass. Settling everything at once would pile
+// it up in the first cell outside the object and leave a jagged rim.
+const settling_share = 0.15;
+
+// Share of the loose material that moves to each neighbour when both cells have room.
+const drift_share = 0.1875;
+
+// Settle part of the loose material, as far as it fits under the ceiling. Cells with room for
+// all of it are exits, at distance zero. Full cells start at least `nearest_exit` away.
 fn settle(cell: GroundCell) -> GroundCell {
-    let height = min(cell.height + cell.loose, max(cell.ceiling, cell.height));
+    let height = min(cell.height + settling_share * cell.loose, max(cell.ceiling, cell.height));
     let loose = max(cell.loose - (height - cell.height), 0.0);
-    let is_full = height >= cell.ceiling;
+    let is_full = cell.height + cell.loose >= cell.ceiling;
     let exit_distance = select(0.0, max(cell.exit_distance, nearest_exit), is_full);
     return GroundCell(height, loose, cell.ceiling, exit_distance, cell.pressed);
 }
 
-/// Returns the cell after one spread pass. Loose material first settles wherever there is room.
-/// The rest can move one cell towards an opening. Incoming material stays loose until a later
-/// pass finds room for it.
+/// Returns the cell after one spread pass. Where there is room, 15% of the loose material
+/// settles. The rest can move one cell, towards an opening or between cells that have room.
+/// This spreads the rim over several cells. Incoming material stays loose until a later pass.
 ///
 /// Read the four neighbours before the pass, first along x and then along z, lower coordinate
 /// first. At a missing neighbour, pass the cell itself for a wall where material can pile up.
@@ -272,9 +279,13 @@ public fn ground_spread(
     let arriving = vec4f(a.loose, b.loose, c.loose, d.loose);
 
     // Each neighbour that is closer to an exit takes up to a quarter of the loose material.
+    // Neighbouring exits exchange some of it in both directions.
     let fall = here.exit_distance - exits;
-    let kept = max(1.0 - 0.25 * dot(clamp(fall, vec4f(0.0), vec4f(1.0)), vec4f(1.0)), 0.0);
-    let received = 0.25 * dot(clamp(-fall, vec4f(0.0), vec4f(1.0)), arriving);
+    let drift = select(vec4f(0.0), vec4f(drift_share), exits + here.exit_distance == vec4f(0.0));
+    let leaving = 0.25 * clamp(fall, vec4f(0.0), vec4f(1.0)) + drift;
+    let entering = 0.25 * clamp(-fall, vec4f(0.0), vec4f(1.0)) + drift;
+    let kept = max(1.0 - dot(leaving, vec4f(1.0)), 0.0);
+    let received = dot(entering, arriving);
 
     // Estimate the distance to an opening from the closest neighbour on each axis. Blend
     // halfway towards the estimate so adjacent cells don't just exchange distances.

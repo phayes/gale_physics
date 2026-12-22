@@ -67,17 +67,36 @@ fn test_ground_press_limits() -> vec4<bool> {
     );
 }
 
-// Only 0.05 of the 0.08 loose material fits below the object. It settles before any material
-// spreads. In the open, all 0.08 settles.
+// In the open, 15% of the 0.08 loose material settles, which is 0.012. Below the object there
+// is only room for 0.005, so the cell fills up. Identical neighbours exchange equal amounts.
 @expects(vec2(true))
 fn test_ground_spread_settles() -> vec2<bool> {
-    let below = unpressed(-0.1, 0.08, -0.05, 2.0);
+    let below = unpressed(-0.1, 0.08, -0.095, 2.0);
     let covered = ground_spread(below, below, below, below, below);
     let open = unpressed(-0.1, 0.08, ground_open, 2.0);
     let uncovered = ground_spread(open, open, open, open, open);
     return vec2(
-        covered.height == -0.05 && abs(covered.loose - 0.03) < 1e-6,
-        abs(uncovered.height + 0.02) < 1e-6 && uncovered.loose == 0.0 && uncovered.exit_distance == 0.0,
+        covered.height == -0.095 && abs(covered.loose - 0.075) < 1e-6 && covered.exit_distance > 0.0,
+        abs(uncovered.height + 0.088) < 1e-6 && abs(uncovered.loose - 0.068) < 1e-6
+            && uncovered.exit_distance == 0.0,
+    );
+}
+
+// An open cell keeps 85% of 0.4 loose, which is 0.34. Each open neighbour takes 0.1875 of that
+// and the covered one takes nothing, so 0.4375 of it remains. An open neighbour with nothing
+// loose gains 0.06375. A full neighbour gains nothing.
+@expects(vec3(true))
+fn test_ground_spread_drifts_between_open_cells() -> vec3<bool> {
+    let loaded = unpressed(0.0, 0.4, ground_open, 0.0);
+    let empty = unpressed(0.0, 0.0, ground_open, 0.0);
+    let full = unpressed(-0.1, 0.0, -0.1, 0.0);
+    let source = ground_spread(loaded, empty, empty, empty, full);
+    let side = ground_spread(empty, empty, empty, empty, loaded);
+    let covered = ground_spread(full, empty, loaded, empty, empty);
+    return vec3(
+        abs(source.height - 0.06) < 1e-6 && abs(source.loose - 0.14875) < 1e-6,
+        side.height == 0.0 && abs(side.loose - 0.06375) < 1e-6,
+        covered.loose == 0.0 && covered.height == -0.1,
     );
 }
 
@@ -299,16 +318,16 @@ fn stamp_jittering(steps: u32, lift: f32) {
 
 // The foot covers 51 cells and displaces 51 * 0.05 = 2.55 in total height. Of this, 70% (1.785)
 // should form the rim and 0.765 packs down. After 6 steps most of the rim is still loose. After
-// 48 steps (0.4 s) nearly all of it should have settled.
+// 96 steps (0.8 s) nearly all of it should have settled.
 @buffer(cells, 5760u, 0u)
 @expects(vec4(true))
 fn test_ground_footprint_volume() -> vec4<bool> {
     stamp(6u);
     let early = volume(24);
-    stamp(48u);
+    stamp(96u);
     let late = volume(24);
     return vec4(
-        early.y > 0.9 && early.y < 1.3,
+        abs(early.y - 1.50551) < 1e-3,
         abs(early.x + early.y + 0.765) < 1e-4,
         late.y < 0.001,
         abs(late.x + 0.765) < 1e-4,
@@ -334,11 +353,11 @@ fn test_ground_trembling_foot_keeps_rim() -> vec2<bool> {
 }
 
 // Everything under the foot stays at its depth. The rim matches the reference model on
-// several sides, and the far corner is untouched.
+// several sides, and almost nothing reaches the far corner.
 @buffer(cells, 5760u, 0u)
 @expects(vec4(true))
 fn test_ground_footprint_rim() -> vec4<bool> {
-    stamp(48u);
+    stamp(72u);
     var flat = true;
     for (var y = 0; y < 24; y++) {
         for (var x = 0; x < 24; x++) {
@@ -348,10 +367,47 @@ fn test_ground_footprint_rim() -> vec4<bool> {
     }
     return vec4(
         flat,
-        abs(cells[at(0u, vec2i(15, 12), 24)].height - 0.0358239) < 1e-4
-            && abs(cells[at(0u, vec2i(10, 17), 24)].height - 0.0359430) < 1e-4,
-        abs(cells[at(0u, vec2i(14, 15), 24)].height - 0.0401228) < 1e-4,
-        cells[at(0u, vec2i(23, 0), 24)].height == 0.0,
+        abs(cells[at(0u, vec2i(15, 12), 24)].height - 0.0272574) < 1e-4
+            && abs(cells[at(0u, vec2i(10, 17), 24)].height - 0.0248195) < 1e-4,
+        abs(cells[at(0u, vec2i(14, 15), 24)].height - 0.0338483) < 1e-4,
+        cells[at(0u, vec2i(23, 0), 24)].height < 1e-6,
+    );
+}
+
+// A ball of radius 0.1 rolls 0.3 across sand in half a second, 0.06 deep, with every pass of the
+// documented step. A refill rate of 1 per second visibly fades the start of its track. Compare
+// the surface and the pressed height with the reference model at the start, the middle and the
+// end of the track, and the surface on the rim.
+@buffer(cells, 5760u, 0u)
+@expects(vec4(true))
+fn test_ground_full_step_with_refill() -> vec4<bool> {
+    let sand = GroundMaterial(0.2, 0.3, 0.65, 10.0);
+    for (var i = 0u; i < 576u; i++) {
+        cells[i] = unpressed(0.0, 0.0, ground_open, 0.0);
+    }
+    for (var i = 0u; i < 60u; i++) {
+        let ball = vec3f(0.15 + 0.005 * f32(i), 0.04, 0.31);
+        for (var y = 0; y < 24; y++) {
+            for (var x = 0; x < 24; x++) {
+                let p = vec2i(x, y);
+                let from_centre = (vec2f(p) + 0.5) * 0.025 - ball.xz;
+                let inside = 0.01 - dot(from_centre, from_centre);
+                let underside = select(ground_open, ball.y - sqrt(max(inside, 0.0)), inside > 0.0);
+                let refilled = ground_refill(slumped(0u, p, 24, 0.025, sand, 1.0 / 120.0), 1.0, 1.0 / 120.0);
+                cells[at(1u, p, 24)] = ground_press(refilled, underside, sand);
+            }
+        }
+        spread_all(1u, 24);
+    }
+    let start = cells[at(0u, vec2i(7, 12), 24)];
+    let middle = cells[at(0u, vec2i(12, 12), 24)];
+    let end = cells[at(0u, vec2i(17, 12), 24)];
+    let rim = vec2f(cells[at(0u, vec2i(12, 17), 24)].height, cells[at(0u, vec2i(18, 16), 24)].height);
+    return vec4(
+        abs(start.height + 0.034113) < 2e-5 && abs(start.pressed + 0.040514) < 2e-5,
+        abs(middle.height + 0.044442) < 2e-5 && abs(middle.pressed + 0.048868) < 2e-5,
+        abs(end.height + 0.05979) < 2e-5 && abs(end.pressed + 0.059937) < 2e-5,
+        all(abs(rim - vec2f(0.012748, 0.021223)) < vec2f(2e-5)),
     );
 }
 
@@ -484,7 +540,8 @@ fn test_ground_random_objects() -> vec4<bool> {
 }
 
 // Touch alternate cells in a checkerboard without pressing them down. Then press the whole grid
-// with a flat object. Loose material must build up and leave no pattern after release.
+// with a flat object. Loose material must build up and leave no pattern once it has settled after
+// release.
 @buffer(cells, 640u, 0u)
 @expects(vec2(true))
 fn test_ground_flicker_leaves_no_pattern() -> vec2<bool> {
@@ -493,7 +550,7 @@ fn test_ground_flicker_leaves_no_pattern() -> vec2<bool> {
     for (var j = 0u; j < 64u; j++) {
         cells[j] = unpressed(0.0, 0.0, ground_open, 0.0);
     }
-    for (var i = 0u; i < 12u; i++) {
+    for (var i = 0u; i < 80u; i++) {
         for (var y = 0; y < 8; y++) {
             for (var x = 0; x < 8; x++) {
                 let p = vec2i(x, y);

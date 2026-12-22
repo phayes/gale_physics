@@ -275,9 +275,9 @@ public fn ground_spread(
 ) -> GroundCell
 ```
 
-Returns the cell after one spread pass. Loose material first settles wherever there is room.
-The rest can move one cell towards an opening. Incoming material stays loose until a later
-pass finds room for it.
+Returns the cell after one spread pass. Where there is room, 15% of the loose material
+settles. The rest can move one cell, towards an opening or between cells that have room.
+This spreads the rim over several cells. Incoming material stays loose until a later pass.
 
 Read the four neighbours before the pass, first along x and then along z, lower coordinate
 first. At a missing neighbour, pass the cell itself for a wall where material can pile up.
