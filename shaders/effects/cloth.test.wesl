@@ -3,23 +3,28 @@
 import gale_physics::dynamics::particle::ParticleState_3d;
 import gale_physics::effects::cloth::{
     Cloth,
+    ClothCut,
     ClothMaterial,
     cloth_advance,
     cloth_begin,
     cloth_count,
+    cloth_cut,
     cloth_end,
     cloth_finish,
+    cloth_flat_position,
     cloth_load,
+    cloth_mass,
     cloth_normal,
     cloth_ok,
     cloth_pinned,
     cloth_predict,
+    cloth_rectangle,
     cloth_relax_xpbd,
     cloth_share_pins,
     cloth_solved,
     cloth_store
 };
-import nibe_gpu::math::float::comparison::approx_eq_abs_vec3f;
+import nibe_gpu::math::float::comparison::{approx_eq_abs_f32, approx_eq_abs_vec2f, approx_eq_abs_vec3f};
 import workgroup::arena::allocation_ok;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::{
@@ -71,11 +76,12 @@ fn crumpled_reference(point: u32) -> vec3f {
 
 // At every workgroup size, the solved positions must match the reference. Each
 // free point must move, both pinned points must stay exactly in place and the
-// original positions must remain available unchanged.
+// original positions must remain available unchanged. Cells of 0.25 by 0.2 have an area of
+// 0.05, so a mass of 10 per area gives the reference's inverse mass of 2.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool> {
-    let cloth = cloth_begin(5u, 4u, ctx);
+    let cloth = cloth_begin(5u, 4u, cloth_rectangle(vec2f(1.0, 0.6)), ctx);
     let start = vec3f(7.0, 8.0, 9.0);
     for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(start, vec3f(1.0)), p == 0u || p == 4u);
@@ -84,7 +90,7 @@ fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool
     for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
         cloth_predict(cloth, p, crumpled(p));
     }
-    cloth_relax_xpbd(cloth, ClothMaterial(vec2f(0.25, 0.2), 2.0, 0.1, 0.5, 1.0), 0.5, ctx);
+    cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0), 0.5, ctx);
 
     var matches = true;
     var moves = true;
@@ -100,6 +106,134 @@ fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool
     return vec4(created, matches, moves, kept);
 }
 
+// A lopsided sheet with four different corners and four differently curved edges.
+fn lopsided() -> ClothCut {
+    return ClothCut(
+        vec2f(0.1, 0.05),
+        vec2f(0.9, -0.05),
+        vec2f(-0.1, 0.7),
+        vec2f(1.3, 0.6),
+        vec2f(0.02, -0.06),
+        vec2f(-0.03, 0.08),
+        vec2f(-0.05, 0.01),
+        vec2f(0.07, 0.02),
+    );
+}
+
+// The same double-precision program solves the lopsided sheet with 5 columns and 4 rows. It
+// finds each rest length by subtracting two points of the flat sheet. It finds each mass
+// from numerical derivatives of the flat sheet and a mass of 10 per area.
+fn lopsided_reference(point: u32) -> vec3f {
+    switch point {
+        case 0u: { return vec3f(0.0); }
+        case 1u: { return vec3f(0.40959851, 0.05193476, 0.03997867); }
+        case 2u: { return vec3f(0.63223937, 0.11279435, 0.04483716); }
+        case 3u: { return vec3f(0.89552505, 0.19714861, 0.01927792); }
+        case 4u: { return vec3f(1.2, 0.32, 0.04); }
+        case 5u: { return vec3f(0.05420329, -0.03468879, 0.29564898); }
+        case 6u: { return vec3f(0.33171831, -0.00000020, 0.26531300); }
+        case 7u: { return vec3f(0.64297765, 0.06437638, 0.27673232); }
+        case 8u: { return vec3f(0.92946281, 0.15990193, 0.23673003); }
+        case 9u: { return vec3f(1.20278351, 0.25825651, 0.33805815); }
+        case 10u: { return vec3f(0.00010804, -0.06178147, 0.50397753); }
+        case 11u: { return vec3f(0.32626704, -0.03553095, 0.52557036); }
+        case 12u: { return vec3f(0.61411963, 0.02888289, 0.53164369); }
+        case 13u: { return vec3f(0.93556205, 0.13060895, 0.51719732); }
+        case 14u: { return vec3f(1.22969749, 0.27007923, 0.57663430); }
+        case 15u: { return vec3f(0.01283539, -0.09166469, 0.73563703); }
+        case 16u: { return vec3f(0.30610087, -0.07896644, 0.78250728); }
+        case 17u: { return vec3f(0.64005065, -0.01472273, 0.82399386); }
+        case 18u: { return vec3f(0.95178056, 0.08170824, 0.75357347); }
+        default: { return vec3f(1.28055439, 0.24772414, 0.77585932); }
+    }
+}
+
+// Solving the lopsided sheet must match the reference at every workgroup size. The
+// rectangle's reference differs by at least 0.02 at every free point. Giving every point the
+// same mass would move each by at least 1e-3.
+@expects(vec2(true))
+@pipeline_override(SCRATCH_SIZE, 121u)
+fn test_cloth_relax_follows_the_cut(ctx: WorkgroupContext) -> vec2<bool> {
+    let cloth = cloth_begin(5u, 4u, lopsided(), ctx);
+    for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
+        cloth_store(cloth, p, ParticleState_3d(vec3f(0.0), vec3f(0.0)), p == 0u || p == 4u);
+    }
+    cloth_share_pins(cloth, ctx);
+    for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
+        cloth_predict(cloth, p, crumpled(p));
+    }
+    cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0), 0.5, ctx);
+
+    var matches = true;
+    for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
+        matches &= approx_eq_abs_vec3f(cloth_solved(cloth, p), lopsided_reference(p), 3e-6);
+    }
+    let created = cloth_ok(cloth);
+    cloth_end(cloth, ctx);
+    return vec2(created, matches);
+}
+
+// The corners must land where the cut puts them, and the middle of a curved edge at the
+// average of its corners plus its bulge: (0.5, 0) + (0.02, -0.06) for the first row and
+// (0.6, 0.65) + (-0.03, 0.08) for the last. Point 8 lies three quarters along and a third
+// down. With straight edges it would be at (0.78333333, 0.19166667). The four bulges then
+// add (0.02916667, -0.00347222). Points past the end read as zero.
+@expects(vec4(true))
+@pipeline_override(SCRATCH_SIZE, 121u)
+fn test_cloth_flat_position(ctx: WorkgroupContext) -> vec4<bool> {
+    let cloth = cloth_begin(5u, 4u, lopsided(), ctx);
+    let corners = approx_eq_abs_vec2f(cloth_flat_position(cloth, 0u), vec2f(0.1, 0.05), 1e-6)
+        && approx_eq_abs_vec2f(cloth_flat_position(cloth, 4u), vec2f(0.9, -0.05), 1e-6)
+        && approx_eq_abs_vec2f(cloth_flat_position(cloth, 15u), vec2f(-0.1, 0.7), 1e-6)
+        && approx_eq_abs_vec2f(cloth_flat_position(cloth, 19u), vec2f(1.3, 0.6), 1e-6);
+    let middles = approx_eq_abs_vec2f(cloth_flat_position(cloth, 2u), vec2f(0.52, -0.06), 1e-6)
+        && approx_eq_abs_vec2f(cloth_flat_position(cloth, 17u), vec2f(0.57, 0.73), 1e-6);
+    let inside = approx_eq_abs_vec2f(cloth_flat_position(cloth, 8u), vec2f(0.8125, 0.18819444), 1e-6);
+    let past = all(cloth_flat_position(cloth, 20u) == vec2f(0.0));
+    cloth_end(cloth, ctx);
+
+    // The odd number of rows puts points in the middle of the first and last column.
+    let tall = cloth_begin(2u, 3u, lopsided(), ctx);
+    let sides = approx_eq_abs_vec2f(cloth_flat_position(tall, 2u), vec2f(-0.05, 0.385), 1e-6)
+        && approx_eq_abs_vec2f(cloth_flat_position(tall, 3u), vec2f(1.17, 0.295), 1e-6);
+    cloth_end(tall, ctx);
+    return vec4(corners, middles && sides, inside, past);
+}
+
+// Cut a triangle with an area of 6 into 2 by 2 cells. Its fourth corner lies halfway along
+// the long edge, at (1.5, 2). The shoelace formula gives the area of each cell:
+//
+// - at the right angle, 2.25
+// - next to each of the two other corners, 1.5
+// - at the fourth corner, 0.75
+//
+// They add up to 6. A mass of 2 per area doubles the average over the cells that touch each
+// point.
+@expects(vec3(true))
+@pipeline_override(SCRATCH_SIZE, 121u)
+fn test_cloth_mass_of_a_triangle(ctx: WorkgroupContext) -> vec3<bool> {
+    let cut = cloth_cut(vec2f(0.0), vec2f(3.0, 0.0), vec2f(0.0, 4.0), vec2f(1.5, 2.0));
+    let cloth = cloth_begin(3u, 3u, cut, ctx);
+    let material = ClothMaterial(2.0, 0.0, 0.0, 0.0);
+    let expected = array<f32, 9>(4.5, 3.75, 3.0, 3.75, 3.0, 2.25, 3.0, 2.25, 1.5);
+    var matches = true;
+    for (var p = 0u; p < 9u; p++) {
+        matches &= approx_eq_abs_f32(cloth_mass(cloth, material, p), expected[p], 1e-5);
+    }
+    let past = cloth_mass(cloth, material, 9u) == 0.0;
+    cloth_end(cloth, ctx);
+
+    // Numerical derivatives of the lopsided sheet give these masses at 10 per area.
+    let curved = cloth_begin(5u, 4u, lopsided(), ctx);
+    let heavy = ClothMaterial(10.0, 0.0, 0.0, 0.0);
+    let bulging = approx_eq_abs_f32(cloth_mass(curved, heavy, 0u), 0.56274851, 1e-5)
+        && approx_eq_abs_f32(cloth_mass(curved, heavy, 8u), 0.69109581, 1e-5)
+        && approx_eq_abs_f32(cloth_mass(curved, heavy, 11u), 0.77895255, 1e-5)
+        && approx_eq_abs_f32(cloth_mass(curved, heavy, 17u), 0.91545428, 1e-5);
+    cloth_end(curved, ctx);
+    return vec3(matches, past, bulging);
+}
+
 // Pin every third point in a sheet of 35. The pin bits span two words, so this
 // checks that pins survive the word boundary. Pinned points start with zero
 // velocity. Free points keep their velocities.
@@ -112,7 +246,7 @@ fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 216u)
 fn test_cloth_share_pins(ctx: WorkgroupContext) -> vec4<bool> {
-    let cloth = cloth_begin(7u, 5u, ctx);
+    let cloth = cloth_begin(7u, 5u, cloth_rectangle(vec2f(1.0)), ctx);
     let after = scratch_acquire(4u, ctx);
     let created = cloth_ok(cloth) && allocation_ok(after);
     if created && ctx.index == 0u {
@@ -148,7 +282,7 @@ fn test_cloth_share_pins(ctx: WorkgroupContext) -> vec4<bool> {
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
     let before = scratch_acquire(3u, ctx);
-    var cloth = cloth_begin(3u, 3u, ctx);
+    var cloth = cloth_begin(3u, 3u, cloth_rectangle(vec2f(0.2)), ctx);
     let after = scratch_acquire(2u, ctx);
     let created = allocation_ok(before) && cloth_ok(cloth) && allocation_ok(after);
     if created && ctx.index == 0u {
@@ -168,7 +302,7 @@ fn test_cloth_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
         for (var p = ctx.index; p < 32u; p += WORKGROUP_SIZE) {
             cloth_predict(cloth, p, vec3f(f32(p), 0.0, 1.0));
         }
-        cloth_relax_xpbd(cloth, ClothMaterial(vec2f(0.1), 1.0, 0.0, 0.0, 0.0), 0.1, ctx);
+        cloth_relax_xpbd(cloth, ClothMaterial(100.0, 0.0, 0.0, 0.0), 0.1, ctx);
         for (var p = ctx.index; p < 32u; p += WORKGROUP_SIZE) {
             cloth_finish(cloth, p, state);
         }
@@ -192,22 +326,23 @@ fn test_cloth_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_rejects_bad_sizes(ctx: WorkgroupContext) -> vec3<bool> {
-    var empty = cloth_begin(3u, 0u, ctx);
+    let cut = cloth_rectangle(vec2f(0.2));
+    var empty = cloth_begin(3u, 0u, cut, ctx);
     let empty_ok = cloth_ok(empty) || cloth_count(empty) != 0u;
     let state = ParticleState_3d(vec3f(1.0), vec3f(1.0));
     cloth_store(empty, ctx.index, state, false);
     cloth_share_pins(empty, ctx);
     cloth_predict(empty, ctx.index, vec3f(1.0));
-    cloth_relax_xpbd(empty, ClothMaterial(vec2f(0.1), 1.0, 0.0, 0.0, 0.0), 0.1, ctx);
+    cloth_relax_xpbd(empty, ClothMaterial(100.0, 0.0, 0.0, 0.0), 0.1, ctx);
     cloth_finish(empty, ctx.index, state);
     empty = cloth_advance(empty);
     let loaded = cloth_load(empty, 0u).position;
     cloth_end(empty, ctx);
 
-    let wide = cloth_begin(4097u, 1u, ctx);
+    let wide = cloth_begin(4097u, 1u, cut, ctx);
     let wide_ok = cloth_ok(wide);
     cloth_end(wide, ctx);
-    let wrapped = cloth_begin(65536u, 65536u, ctx);
+    let wrapped = cloth_begin(65536u, 65536u, cut, ctx);
     let wrapped_ok = cloth_ok(wrapped);
     cloth_end(wrapped, ctx);
     return vec3(
@@ -222,13 +357,14 @@ fn test_cloth_rejects_bad_sizes(ctx: WorkgroupContext) -> vec3<bool> {
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_reports_missing_memory_and_recovers(ctx: WorkgroupContext) -> vec3<bool> {
+    let cut = cloth_rectangle(vec2f(0.2));
     let taken = scratch_acquire(10u, ctx);
-    let cloth = cloth_begin(3u, 3u, ctx);
+    let cloth = cloth_begin(3u, 3u, cut, ctx);
     let failed = !cloth_ok(cloth) && cloth_count(cloth) == 0u;
     let missing = scratch_max_missing(ctx);
     cloth_end(cloth, ctx);
     _ = scratch_release(taken, ctx);
-    let again = cloth_begin(3u, 3u, ctx);
+    let again = cloth_begin(3u, 3u, cut, ctx);
     let again_ok = cloth_ok(again);
     cloth_end(again, ctx);
     return vec3(failed, missing == 5u, again_ok);
@@ -241,7 +377,8 @@ fn test_cloth_reports_missing_memory_and_recovers(ctx: WorkgroupContext) -> vec3
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 55u)
 fn test_cloth_normal(ctx: WorkgroupContext) -> vec2<bool> {
-    let cloth = cloth_begin(3u, 3u, ctx);
+    let cut = cloth_rectangle(vec2f(0.02));
+    let cloth = cloth_begin(3u, 3u, cut, ctx);
     for (var p = ctx.index; p < 9u; p += WORKGROUP_SIZE) {
         let row = p / 3u;
         let place = vec3f(0.01 * f32(p % 3u), select(0.0, 0.01, row == 2u), select(0.0, 0.01, row >= 1u));
@@ -256,7 +393,7 @@ fn test_cloth_normal(ctx: WorkgroupContext) -> vec2<bool> {
     }
     cloth_end(cloth, ctx);
 
-    let strip = cloth_begin(3u, 1u, ctx);
+    let strip = cloth_begin(3u, 1u, cut, ctx);
     for (var p = ctx.index; p < 3u; p += WORKGROUP_SIZE) {
         cloth_store(strip, p, ParticleState_3d(vec3f(f32(p), 0.0, 0.0), vec3f(0.0)), false);
     }
@@ -281,7 +418,7 @@ fn test_cloth_normal_collapsed(ctx: WorkgroupContext) -> vec2<bool> {
 // Returns the normal at the first point of a 2 x 2 sheet. The next row starts at `below`.
 fn corner_normal(below: vec3f, ctx: WorkgroupContext) -> vec3f {
     let places = array<vec3f, 4>(vec3f(0.0), vec3f(2.0, 3.0, 7.0), below, vec3f(1.0));
-    let cloth = cloth_begin(2u, 2u, ctx);
+    let cloth = cloth_begin(2u, 2u, cloth_rectangle(vec2f(1.0)), ctx);
     for (var p = ctx.index; p < 4u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(places[p], vec3f(0.0)), false);
     }
@@ -305,13 +442,14 @@ struct Hanging {
 // Hold a level sheet of 4 columns and 6 rows by its first row and let it fall for 6
 // seconds with drag.
 fn hang_sheet(steps: u32, dt: f32, ctx: WorkgroupContext) -> Hanging {
-    var cloth = cloth_begin(4u, 6u, ctx);
+    var cloth = cloth_begin(4u, 6u, cloth_rectangle(vec2f(0.3, 0.5)), ctx);
     for (var p = ctx.index; p < 24u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(level(p), vec3f(0.0)), p < 4u);
     }
     cloth_share_pins(cloth, ctx);
 
-    let material = ClothMaterial(vec2f(0.1), 100.0, 1e-3, 1e3, 1e3);
+    // Cells of 0.1 by 0.1 at 1 per area give each point a mass of 0.01.
+    let material = ClothMaterial(1.0, 1e-3, 1e3, 1e3);
     var furthest = 1.0;
     for (var i = 0u; i < steps; i++) {
         for (var p = ctx.index; p < 24u; p += WORKGROUP_SIZE) {
@@ -364,5 +502,106 @@ fn test_cloth_hangs_and_settles(ctx: WorkgroupContext) -> vec4<bool> {
         coarse.speed <= 2e-3 && fine.speed <= 2e-3,
         abs(coarse_error - 0.0079) <= 5e-4 && abs(fine_error - 0.0020) <= 5e-4,
         coarse.pinned && fine.pinned,
+    );
+}
+
+const sail_points = 506u;
+
+struct Sail {
+    // Where the first point of interest ended.
+    first: vec3f,
+    // Where the second one ended.
+    second: vec3f,
+    // Largest relative change in length of any row, column or diagonal link.
+    strain: f32,
+    // Whether the sheet was created and held points kept their exact place.
+    held: bool,
+}
+
+// Fill a sail of 23 by 22 points with a steady push of 100 along z for `steps` steps. It
+// starts flat, shrunk to 97% so it has room to billow. `edge` is 0 to hold the first row and
+// both ends of the last, and 1 to hold the first column and the end of the first row.
+fn fill_sail(cut: ClothCut, edge: u32, first: u32, second: u32, steps: u32, dt: f32, ctx: WorkgroupContext) -> Sail {
+    var cloth = cloth_begin(23u, 22u, cut, ctx);
+    for (var p = ctx.index; p < sail_points; p += WORKGROUP_SIZE) {
+        let start = vec3f(0.97 * cloth_flat_position(cloth, p), 0.0);
+        cloth_store(cloth, p, ParticleState_3d(start, vec3f(0.0)), sail_held(p, edge));
+    }
+    cloth_share_pins(cloth, ctx);
+
+    let material = ClothMaterial(0.8, 1e-6, 1e-4, 3e-2);
+    for (var i = 0u; i < steps; i++) {
+        for (var p = ctx.index; p < sail_points; p += WORKGROUP_SIZE) {
+            let state = cloth_load(cloth, p);
+            let velocity = (state.velocity + vec3f(0.0, -9.8, 100.0) * dt) * exp(-8.0 * dt);
+            cloth_predict(cloth, p, select(state.position + velocity * dt, state.position, cloth_pinned(cloth, p)));
+        }
+        cloth_relax_xpbd(cloth, material, dt, ctx);
+        for (var p = ctx.index; p < sail_points; p += WORKGROUP_SIZE) {
+            let solved = cloth_solved(cloth, p);
+            cloth_finish(cloth, p, ParticleState_3d(solved, (solved - cloth_load(cloth, p).position) / dt));
+        }
+        cloth = cloth_advance(cloth);
+    }
+
+    // Compare each link with the distance between its two points on the flat sheet.
+    var sail = Sail(cloth_load(cloth, first).position, cloth_load(cloth, second).position, 0.0, cloth_ok(cloth));
+    for (var p = 0u; p < sail_points; p++) {
+        let here = cloth_load(cloth, p).position;
+        let flat = cloth_flat_position(cloth, p);
+        if sail_held(p, edge) {
+            sail.held &= all(here == vec3f(0.97 * flat, 0.0));
+        }
+        let ends = array<u32, 4>(p + 1u, p + 23u, p + 24u, p + 22u);
+        for (var k = 0u; k < 4u; k++) {
+            let inside = select(p % 23u < 22u, p % 23u > 0u, k == 3u) || k == 1u;
+            if inside && ends[k] < sail_points {
+                let rest = distance(flat, cloth_flat_position(cloth, ends[k]));
+                sail.strain = max(sail.strain, abs(distance(here, cloth_load(cloth, ends[k]).position) / rest - 1.0));
+            }
+        }
+    }
+    cloth_end(cloth, ctx);
+    return sail;
+}
+
+fn sail_held(point: u32, edge: u32) -> bool {
+    if edge == 0u {
+        return point < 23u || point == 483u || point == 505u;
+    }
+    return point % 23u == 0u || point == 22u;
+}
+
+// Fill the main course of a tall ship, 24 m wide, at 600 steps per second. A separate CPU
+// model in double precision gives the middle of the foot, the centre and the largest strain.
+// The single-precision version of that model agrees within 1e-4. The sail must fit in the
+// 3052 words that 506 points and their pins need.
+@expects(vec4(true))
+@pipeline_override(SCRATCH_SIZE, 3052u)
+fn test_cloth_fills_a_large_square_sail(ctx: WorkgroupContext) -> vec4<bool> {
+    var cut = cloth_cut(vec2f(-11.86, 0.0), vec2f(11.86, 0.0), vec2f(-12.25, -11.54), vec2f(12.25, -11.54));
+    cut.last_row_bulge = vec2f(0.0, 1.06);
+    let sail = fill_sail(cut, 0u, 494u, 241u, 480u, 1.0 / 600.0, ctx);
+    return vec4(
+        approx_eq_abs_vec3f(sail.first, vec3f(0.0019, -9.6796, 3.2126), 3e-3),
+        approx_eq_abs_vec3f(sail.second, vec3f(-0.0003, -4.6154, 2.8145), 3e-3),
+        approx_eq_abs_f32(sail.strain, 0.0977, 1e-3),
+        sail.held,
+    );
+}
+
+// Fill a triangular sail at 1200 steps per second. The first point is the grid's fourth
+// corner, whose cell is nearly a triangle, with a diagonal of 2 cm between cells of 20 to 45
+// cm. The CPU model's single- and double-precision versions differ by up to 1.2e-3.
+@expects(vec4(true))
+@pipeline_override(SCRATCH_SIZE, 3052u)
+fn test_cloth_fills_a_triangular_sail(ctx: WorkgroupContext) -> vec4<bool> {
+    let cut = cloth_cut(vec2f(0.0), vec2f(7.38, 4.62), vec2f(0.0, 9.18), vec2f(3.69, 6.9));
+    let sail = fill_sail(cut, 1u, 505u, 241u, 600u, 1.0 / 1200.0, ctx);
+    return vec4(
+        approx_eq_abs_vec3f(sail.first, vec3f(3.4288, 6.6765, 1.1904), 6e-3),
+        approx_eq_abs_vec3f(sail.second, vec3f(2.6161, 4.8854, 1.0170), 6e-3),
+        approx_eq_abs_f32(sail.strain, 0.1296, 3e-3),
+        sail.held,
     );
 }

@@ -17,11 +17,13 @@ import gale_physics::effects::cloth::{
     cloth_count,
     cloth_end,
     cloth_finish,
+    cloth_flat_position,
     cloth_load,
     cloth_normal,
     cloth_ok,
     cloth_pinned,
     cloth_predict,
+    cloth_rectangle,
     cloth_relax_xpbd,
     cloth_share_pins,
     cloth_solved,
@@ -44,29 +46,27 @@ public const flag_rows = 16u;
 /// point's offset from this corner.
 public const flag_corner = vec3f(-1.8, 2.3, -1.4);
 
-const spacing = 0.05;
+// Width and height of the flag, with points 5 cm apart.
+const flag_size = vec2f(1.55, 0.75);
 const cloth_radius = 0.015;
 const steps_per_frame = 10u;
-
-// Returns where a point belongs when the flag is flat.
-fn flat_position(point: u32) -> vec3f {
-    return vec3f(f32(point % flag_columns), -f32(point / flag_columns), 0.0) * spacing;
-}
 
 // Each invocation starts at its own index and advances by `WORKGROUP_SIZE` points at a
 // time. This lets one workgroup update a flag with more points than invocations.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    let material = ClothMaterial(vec2f(spacing), 500.0, 1e-6, 1e-4, 3e-2);
+    let material = ClothMaterial(0.8, 1e-6, 1e-4, 3e-2);
     let dt = scene.dt / f32(steps_per_frame);
     let first = group.x * flag_columns * flag_rows;
 
     // Lay out the flag from the zeroed buffer and pin the first column to the pole.
-    var cloth = cloth_begin(flag_columns, flag_rows, ctx);
+    var cloth = cloth_begin(flag_columns, flag_rows, cloth_rectangle(flag_size), ctx);
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
         var state = flag_points[first + point];
         if all(state.position == vec3f(0.0)) {
-            state.position = flat_position(point);
+            // The first row is the upper edge, so rows run down.
+            let flat = cloth_flat_position(cloth, point);
+            state.position = vec3f(flat.x, -flat.y, 0.0);
         }
         cloth_store(cloth, point, state, point % flag_columns == 0u);
     }

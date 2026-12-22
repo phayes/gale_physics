@@ -1,8 +1,9 @@
-//! Simulate a flag, curtain or other sheet of cloth with one workgroup per sheet.
+//! Simulate a flag, curtain, sail or other sheet of cloth with one workgroup per sheet.
 //!
 //! Model the sheet as a grid of points. Links between neighbours resist stretching.
 //! Diagonal links resist shear, which would skew a rectangle into a parallelogram.
-//! Links that skip a point resist bending.
+//! Links that skip a point resist bending. The sheet can be a rectangle, narrow towards one
+//! end, or be a triangle.
 //!
 //! The workgroup keeps the points in scratch memory during the simulation. Each
 //! invocation can handle several points, so the grid can have more points than the
@@ -36,8 +37,9 @@
 //!
 //! ### Simulate a sheet
 //!
-//! 1. Call `cloth_begin`. Read your buffers, and pass every point to `cloth_store`. Then
-//!    call `cloth_share_pins`.
+//! 1. Call `cloth_begin` with the shape of the sheet, such as
+//!    `cloth_rectangle(vec2f(1.5, 1.0))`. Read your buffers, and pass every point to
+//!    `cloth_store`. Then call `cloth_share_pins`.
 //! 2. Take one or more steps as in the example. For wind, call `cloth_normal` before
 //!    solving to find which way each point faces. Pass that direction to
 //!    `gale_physics::dynamics::particle::plate_step`. If the direction is zero, use
@@ -47,6 +49,46 @@
 //!
 //! Number points along each row using `column + row * columns`. Only one invocation
 //! may store, predict or finish a given point. The example splits this work evenly.
+//!
+//! ### Cut the sheet to shape
+//!
+//! `ClothCut` describes the sheet laid flat, by its four corners and how far each edge
+//! curves. Every link then rests at the distance between its two points on the flat sheet.
+//! The mass of a point also follows the cut: a point where the grid is narrow stands for
+//! less cloth, and is lighter.
+//!
+//! ```wesl
+//! import gale_physics::effects::cloth::{ClothCut, cloth_cut};
+//!
+//! // A square sail, 14 m wide at the head and 18 m at the foot. The first row is the head.
+//! // The middle of the foot curves up by 1.5 m.
+//! fn topsail() -> ClothCut {
+//!     var cut = cloth_cut(vec2f(-7.0, 0.0), vec2f(7.0, 0.0), vec2f(-9.0, -15.0), vec2f(9.0, -15.0));
+//!     cut.last_row_bulge = vec2f(0.0, 1.5);
+//!     return cut;
+//! }
+//!
+//! // A triangle. The fourth corner of the grid lies halfway along the edge from `b` to `c`.
+//! fn triangle(a: vec2f, b: vec2f, c: vec2f) -> ClothCut {
+//!     return cloth_cut(a, b, c, 0.5 * (b + c));
+//! }
+//! ```
+//!
+//! Prefer this triangle over one that puts two corners in the same place. Its cells are all
+//! of a similar size, except the one at the fourth corner, which is nearly a triangle. To
+//! draw that cell, split it along the diagonal that ends in the fourth corner.
+//!
+//! The flat sheet must not fold over itself. An edge that curves into the sheet squeezes the
+//! rows or columns beside it, so its bulge must stay below a third of the distance to the
+//! opposite edge. A quarter leaves a reasonable spacing.
+//!
+//! Links can be too short to keep their length. The solver leaves every link a little too
+//! long, and next to a point that alone holds the sheet, the extra length is about
+//! `100 * acceleration * dt * dt`, however short the link is. Here `acceleration` is how fast
+//! wind and gravity would speed up a free point. At 1200 steps per second and an acceleration
+//! of 120, it is about 8 mm. Keep links several times longer than that. Shorter links, down to
+//! a length of zero, do not make the sheet unstable, but they can stretch to several times
+//! their length.
 //!
 //! ### Read points of other invocations
 //!
@@ -85,7 +127,18 @@
 //! | 16 | 0.2% | 0.05% |
 //! | 32 | 0.4% | 0.1% |
 //!
-//! Strong wind pulls harder than gravity, and stretches the sheet further.
+//! Strong wind pulls harder than gravity, and stretches the sheet further. Points further
+//! apart stretch less, in proportion: at 1 apart, a tenth of the table.
+//!
+//! The next table is for sails of 23 by 22 points, up to 24 m wide, in a wind that pushes
+//! with 12 times gravity. It gives the extra stretch that 99% of the rows and columns stay
+//! below. Links next to a corner that alone holds part of the sheet stretch about three
+//! times as much.
+//!
+//! | Sail | 600 steps per second | 1200 steps per second |
+//! |---|---|---|
+//! | Square, held along the head and at both lower corners | 3% | 1.2% |
+//! | Triangular, held along one edge and at the opposite corner | 8% | 4% |
 //!
 //! Diagonal links also resist stretching a little. For cloth that drapes freely, give them
 //! a much larger compliance than the stretch links.
@@ -98,12 +151,15 @@
 //! invocation's own `ctx`. Calls must not depend on a condition that differs between
 //! invocations.
 //!
+//! If you read the size or the cut of the sheet from a buffer, use a uniform or read-only
+//! storage buffer. Browsers reject the shader if they come from a `read_write` buffer.
+//!
 //! The other functions are ordinary calls. They ignore points past the end of the sheet.
 //!
 //! ### Memory
 //!
 //! A sheet needs 6 words of `workgroup::scratch` per point, plus one word for every 32
-//! points or part of them. Set the scratch size when you create the pipeline, because the
+//! points or part of them. The cut takes no scratch memory. Set the scratch size when you create the pipeline, because the
 //! default of 4 words per invocation is often too small. WebGPU guarantees 16 KB of
 //! workgroup memory, which is enough for 677 points if nothing else uses it. If the sheet
 //! does not fit, `cloth_ok` is false and `workgroup::scratch::scratch_report_exhaustion`
@@ -129,6 +185,34 @@ const min_normal_sine = 1e-5;
 // the pin.
 const pin_mark = 0xffffffffu;
 
+/// The shape of a sheet laid flat, before anything pulls on it. Create it with
+/// `cloth_rectangle` or `cloth_cut`, then set the bulges of any curved edges.
+///
+/// Four corners and four edges describe the sheet, in any flat coordinates that use the
+/// scene's length unit. Rows and columns divide the edges evenly.
+///
+/// A bulge says how far the middle of an edge lies from the straight line between its two
+/// corners. The edge follows a parabola through the corners and that point. The curve fades
+/// quickly into the sheet: halfway to the opposite edge, an eighth of it is left.
+public struct ClothCut {
+    /// Corner at the first column of the first row.
+    first_row_start: vec2f,
+    /// Corner at the last column of the first row.
+    first_row_end: vec2f,
+    /// Corner at the first column of the last row.
+    last_row_start: vec2f,
+    /// Corner at the last column of the last row.
+    last_row_end: vec2f,
+    /// Offset of the middle of the first row. Zero for a straight edge.
+    first_row_bulge: vec2f,
+    /// Offset of the middle of the last row. Zero for a straight edge.
+    last_row_bulge: vec2f,
+    /// Offset of the middle of the first column. Zero for a straight edge.
+    first_column_bulge: vec2f,
+    /// Offset of the middle of the last column. Zero for a straight edge.
+    last_column_bulge: vec2f,
+}
+
 /// A sheet held in scratch memory. Create it with `cloth_begin`.
 public struct Cloth {
     /// The scratch memory that holds the points. Its length is zero if the sheet could not
@@ -139,16 +223,15 @@ public struct Cloth {
     /// Half of scratch storage holding the positions (0 or 1). `cloth_advance` swaps
     /// the halves.
     front: u32,
+    /// Shape of the sheet laid flat.
+    cut: ClothCut,
 }
 
-/// How the sheet responds to stretching, shearing and bending. Higher compliance lets
-/// a link change length more easily. Zero makes it rigid.
+/// How heavy the sheet is, and how it responds to stretching, shearing and bending. Higher
+/// compliance lets a link change length more easily. Zero makes it rigid.
 public struct ClothMaterial {
-    /// Spacing at rest between columns (`x`) and between rows (`y`). Both must be
-    /// positive.
-    spacing: vec2f,
-    /// One divided by the mass of each point. Must be positive. Pinned points ignore it.
-    inverse_mass: f32,
+    /// Mass of a piece of cloth with an area of 1. Must be positive.
+    mass_per_area: f32,
     /// Length that a link along a row or column gives per unit of force.
     stretch_compliance: f32,
     /// Length that a diagonal link gives per unit of force. Larger values let the cloth
@@ -159,19 +242,57 @@ public struct ClothMaterial {
     bend_compliance: f32,
 }
 
-/// Reserves scratch memory for a sheet of `columns` by `rows` points. Collective.
+/// Returns the cut of a rectangular sheet. `size.x` is the distance from the first column to
+/// the last, and `size.y` from the first row to the last. Both must be positive.
 ///
-/// Every invocation must pass the same `columns` and `rows`, each from 1 to 4096.
-/// Values outside this range fail without reporting a memory shortage. Check
-/// `cloth_ok` before using results. Always call `cloth_end` when finished, even if
-/// `cloth_ok` is false.
+/// With points `spacing` apart, the size is
+/// `vec2f(f32(columns - 1u), f32(rows - 1u)) * spacing`.
 @must_use
-public fn cloth_begin(columns: u32, rows: u32, ctx: WorkgroupContext) -> Cloth {
+public fn cloth_rectangle(size: vec2f) -> ClothCut {
+    return cloth_cut(vec2f(0.0), vec2f(size.x, 0.0), vec2f(0.0, size.y), size);
+}
+
+/// Returns the cut of a sheet with straight edges between four corners. The first two are
+/// the ends of the first row and the last two are the ends of the last row. Each pair
+/// starts at the first column.
+///
+/// The corners must not make the sheet cross itself or fold back. Going around the sheet,
+/// every corner must turn the same way or not at all. The module introduction explains
+/// how to cut a triangle.
+@must_use
+public fn cloth_cut(
+    first_row_start: vec2f,
+    first_row_end: vec2f,
+    last_row_start: vec2f,
+    last_row_end: vec2f,
+) -> ClothCut {
+    let straight = vec2f(0.0);
+    return ClothCut(
+        first_row_start,
+        first_row_end,
+        last_row_start,
+        last_row_end,
+        straight,
+        straight,
+        straight,
+        straight,
+    );
+}
+
+/// Reserves scratch memory for a sheet of `columns` by `rows` points, cut to the shape
+/// `cut`. Collective.
+///
+/// Every invocation must pass the same `columns`, `rows` and `cut`. `columns` and `rows`
+/// must each be from 1 to 4096. Values outside this range fail without reporting a memory
+/// shortage. Check `cloth_ok` before using results. Always call `cloth_end` when finished,
+/// even if `cloth_ok` is false.
+@must_use
+public fn cloth_begin(columns: u32, rows: u32, cut: ClothCut, ctx: WorkgroupContext) -> Cloth {
     // A request for zero words fails without counting as a shortage.
     let valid = columns >= 1u && columns <= max_side && rows >= 1u && rows <= max_side;
     let count = select(0u, columns * rows, valid);
     let allocation = scratch_acquire(6u * count + bitset_word_count(count), ctx);
-    return Cloth(allocation, select(vec2u(0u), vec2u(columns, rows), allocation.length > 0u), 0u);
+    return Cloth(allocation, select(vec2u(0u), vec2u(columns, rows), allocation.length > 0u), 0u, cut);
 }
 
 /// Returns whether the sheet was created. All invocations receive the same answer. If it is
@@ -185,6 +306,44 @@ public fn cloth_ok(cloth: Cloth) -> bool {
 @must_use
 public fn cloth_count(cloth: Cloth) -> u32 {
     return cloth.size.x * cloth.size.y;
+}
+
+/// Returns where a point lies on the flat sheet, in the coordinates of its `ClothCut`, or
+/// zero for a point past the end of the sheet. Use it to lay out the sheet before the first
+/// step, or to place a texture.
+///
+/// If the sheet has a single row, its points lie on the edge of the first row. If it has a
+/// single column, they lie on the edge of the first column.
+@must_use
+public fn cloth_flat_position(cloth: Cloth, point: u32) -> vec2f {
+    if point >= cloth_count(cloth) {
+        return vec2f(0.0);
+    }
+    let cut = cloth.cut;
+    let at = vec2f(vec2u(point % cloth.size.x, point / cloth.size.x)) * grid_step(cloth);
+    let first_row = mix(cut.first_row_start, cut.first_row_end, at.x);
+    let last_row = mix(cut.last_row_start, cut.last_row_end, at.x);
+    return mix(first_row, last_row, at.y) + bulge_at(cut, at);
+}
+
+/// Returns the mass that the solver gives a point, or zero for a point past the end of the
+/// sheet. Divide a force on the point by it to get an acceleration.
+///
+/// The mass is `material.mass_per_area` times the average area of the grid cells that touch
+/// the point. Near curved edges the area is an estimate, within about 0.3% for a sail of 23
+/// by 22 points. A point at an edge counts as much as its neighbours inside, as if the
+/// sheet had a hem. All points together therefore weigh more than the flat sheet, by a
+/// factor of about `columns / (columns - 1) * rows / (rows - 1)`.
+///
+/// The result is meant for a sheet with both rows and columns. With a single row, each point
+/// stands for the full height of the cut. With a single column, it stands for the full width.
+@must_use
+public fn cloth_mass(cloth: Cloth, material: ClothMaterial, point: u32) -> f32 {
+    if point >= cloth_count(cloth) {
+        return 0.0;
+    }
+    let place = vec2u(point % cloth.size.x, point / cloth.size.x);
+    return material.mass_per_area * cell_area(cloth, place);
 }
 
 /// Sets the position and velocity of a point before the first step.
@@ -304,15 +463,14 @@ public fn cloth_predict(cloth: Cloth, point: u32, position: vec3f) {
 ///
 /// Waits for all invocations before and after solving.
 public fn cloth_relax_xpbd(cloth: Cloth, material: ClothMaterial, dt: f32, ctx: WorkgroupContext) {
-    let spacing = material.spacing;
-    let diagonal = length(spacing);
+    let density = material.mass_per_area;
     workgroupBarrier();
-    relax_links(cloth, LinkSet(false, 1u, 0u, spacing.x, material.stretch_compliance), material.inverse_mass, dt, ctx);
-    relax_links(cloth, LinkSet(true, 1u, 0u, spacing.y, material.stretch_compliance), material.inverse_mass, dt, ctx);
-    relax_links(cloth, LinkSet(false, 1u, 1u, diagonal, material.shear_compliance), material.inverse_mass, dt, ctx);
-    relax_links(cloth, LinkSet(false, 1u, 2u, diagonal, material.shear_compliance), material.inverse_mass, dt, ctx);
-    relax_links(cloth, LinkSet(false, 2u, 0u, 2.0 * spacing.x, material.bend_compliance), material.inverse_mass, dt, ctx);
-    relax_links(cloth, LinkSet(true, 2u, 0u, 2.0 * spacing.y, material.bend_compliance), material.inverse_mass, dt, ctx);
+    relax_links(cloth, LinkSet(false, 1u, 0u, material.stretch_compliance), density, dt, ctx);
+    relax_links(cloth, LinkSet(true, 1u, 0u, material.stretch_compliance), density, dt, ctx);
+    relax_links(cloth, LinkSet(false, 1u, 1u, material.shear_compliance), density, dt, ctx);
+    relax_links(cloth, LinkSet(false, 1u, 2u, material.shear_compliance), density, dt, ctx);
+    relax_links(cloth, LinkSet(false, 2u, 0u, material.bend_compliance), density, dt, ctx);
+    relax_links(cloth, LinkSet(true, 2u, 0u, material.bend_compliance), density, dt, ctx);
 }
 
 /// Returns where `cloth_relax_xpbd` moved a point, or zero for a point past the end of the
@@ -346,7 +504,7 @@ public fn cloth_finish(cloth: Cloth, point: u32, state: ParticleState_3d) {
 @must_use
 public fn cloth_advance(cloth: Cloth) -> Cloth {
     workgroupBarrier();
-    return Cloth(cloth.allocation, cloth.size, 1u - cloth.front);
+    return Cloth(cloth.allocation, cloth.size, 1u - cloth.front, cloth.cut);
 }
 
 /// Releases the sheet's scratch memory. Collective. Call it once for every `cloth_begin`,
@@ -359,7 +517,7 @@ public fn cloth_end(cloth: Cloth, ctx: WorkgroupContext) {
     _ = scratch_release(cloth.allocation, ctx);
 }
 
-// All links of the same direction and rest length.
+// All links that join points the same number of columns and rows apart.
 struct LinkSet {
     // Whether the links lead from row to row instead of from column to column.
     down: bool,
@@ -368,14 +526,13 @@ struct LinkSet {
     // 0 for straight links. For diagonal ones, 1 if the row grows with the column and 2 if
     // it shrinks.
     slope: u32,
-    rest_length: f32,
     compliance: f32,
 }
 
 // Solve the links in two passes with a barrier after each. Assign groups of `reach`
 // consecutive starting points to alternate passes so no two links in a pass share a
 // point.
-fn relax_links(cloth: Cloth, links: LinkSet, inverse_mass: f32, dt: f32, ctx: WorkgroupContext) {
+fn relax_links(cloth: Cloth, links: LinkSet, density: f32, dt: f32, ctx: WorkgroupContext) {
     // Measure the sheet along the links and across them.
     let along = select(cloth.size.x, cloth.size.y, links.down);
     let across = select(cloth.size.y, cloth.size.x, links.down);
@@ -395,26 +552,94 @@ fn relax_links(cloth: Cloth, links: LinkSet, inverse_mass: f32, dt: f32, ctx: Wo
 
             let a = vec2u(start, line + select(0u, 1u, links.slope == 2u));
             let b = vec2u(start + links.reach, line + select(0u, 1u, links.slope == 1u));
-            relax_link(cloth, select(a, a.yx, links.down), select(b, b.yx, links.down), links, inverse_mass, dt);
+            relax_link(cloth, select(a, a.yx, links.down), select(b, b.yx, links.down), links.compliance, density, dt);
         }
         workgroupBarrier();
     }
 }
 
 // Adjust the two endpoints of a link at grid coordinates `a` and `b`.
-fn relax_link(cloth: Cloth, a: vec2u, b: vec2u, links: LinkSet, inverse_mass: f32, dt: f32) {
+fn relax_link(cloth: Cloth, a: vec2u, b: vec2u, compliance: f32, density: f32, dt: f32) {
     let first = a.x + a.y * cloth.size.x;
     let second = b.x + b.y * cloth.size.x;
     let pinned = vec2(cloth_pinned(cloth, first), cloth_pinned(cloth, second));
+    let inverse_masses = 1.0 / (density * vec2f(cell_area(cloth, a), cell_area(cloth, b)));
     let solved = distance_xpbd_3d(
         PointPair_3d(load_vector(other_start(cloth, first)), load_vector(other_start(cloth, second))),
-        select(vec2f(inverse_mass), vec2f(0.0), pinned),
-        links.rest_length,
-        links.compliance,
+        select(inverse_masses, vec2f(0.0), pinned),
+        flat_distance(cloth, a, b),
+        compliance,
         dt,
     );
     store_words(other_start(cloth, first), bitcast<vec3u>(solved.a));
     store_words(other_start(cloth, second), bitcast<vec3u>(solved.b));
+}
+
+// The flat sheet blends its first and last row in proportion to the height `at.y`, and then
+// adds `bulge_at`. Here `at` runs from 0 to 1 along both sides of the grid.
+
+// Returns how much `at` changes from one column and one row to the next. A side with a
+// single point keeps `at` at zero, whatever the step.
+fn grid_step(cloth: Cloth) -> vec2f {
+    return 1.0 / vec2f(max(cloth.size, vec2u(2u)) - 1u);
+}
+
+// Returns whether any edge of the sheet is curved.
+fn curved(cut: ClothCut) -> bool {
+    return any(vec4f(cut.first_row_bulge, cut.last_row_bulge) != vec4f(0.0))
+        || any(vec4f(cut.first_column_bulge, cut.last_column_bulge) != vec4f(0.0));
+}
+
+// Returns how far the curved edges shift a place on the sheet.
+fn bulge_at(cut: ClothCut, at: vec2f) -> vec2f {
+    let near = (1.0 - at) * (1.0 - at) * (1.0 - at);
+    let far = at * at * at;
+    let arch = 4.0 * at * (1.0 - at);
+    return arch.x * (near.y * cut.first_row_bulge + far.y * cut.last_row_bulge)
+        + arch.y * (near.x * cut.first_column_bulge + far.x * cut.last_column_bulge);
+}
+
+// Returns the distance between two grid points on the flat sheet.
+fn flat_distance(cloth: Cloth, a: vec2u, b: vec2u) -> f32 {
+    // Find the offset between the points directly instead of subtracting their positions,
+    // which would lose accuracy. Between straight edges, the offset is exactly the slope
+    // halfway between the points times the difference in `at`.
+    let cut = cloth.cut;
+    let step = grid_step(cloth);
+    let halfway = 0.5 * vec2f(a + b) * step;
+    let change = (vec2f(b) - vec2f(a)) * step;
+    let slope_x = mix(cut.first_row_end - cut.first_row_start, cut.last_row_end - cut.last_row_start, halfway.y);
+    let slope_y = mix(cut.last_row_start - cut.first_row_start, cut.last_row_end - cut.first_row_end, halfway.x);
+    var offset = change.x * slope_x + change.y * slope_y;
+    if curved(cut) {
+        offset += bulge_at(cut, vec2f(b) * step) - bulge_at(cut, vec2f(a) * step);
+    }
+    return length(offset);
+}
+
+// Returns the average area of the grid cells that touch a point of the flat sheet.
+fn cell_area(cloth: Cloth, place: vec2u) -> f32 {
+    // Measure the slopes at the middle of the touching cells. Inside the sheet that is the
+    // point itself, and at an edge half a cell further in.
+    let cut = cloth.cut;
+    let step = grid_step(cloth);
+    let at = clamp(vec2f(place) * step, 0.5 * step, 1.0 - 0.5 * step);
+    var slope_x = mix(cut.first_row_end - cut.first_row_start, cut.last_row_end - cut.last_row_start, at.y);
+    var slope_y = mix(cut.last_row_start - cut.first_row_start, cut.last_row_end - cut.first_row_end, at.x);
+
+    // Add the derivatives of `bulge_at`.
+    if curved(cut) {
+        let near = 1.0 - at;
+        let fade_near = near * near * near;
+        let fade_far = at * at * at;
+        let arch = 4.0 * at * near;
+        let tilt = 4.0 - 8.0 * at;
+        slope_x += tilt.x * (fade_near.y * cut.first_row_bulge + fade_far.y * cut.last_row_bulge)
+            + 3.0 * arch.y * (at.x * at.x * cut.last_column_bulge - near.x * near.x * cut.first_column_bulge);
+        slope_y += tilt.y * (fade_near.x * cut.first_column_bulge + fade_far.x * cut.last_column_bulge)
+            + 3.0 * arch.x * (at.y * at.y * cut.last_row_bulge - near.y * near.y * cut.first_row_bulge);
+    }
+    return abs(slope_x.x * slope_y.y - slope_x.y * slope_y.x) * step.x * step.y;
 }
 
 // Returns the first scratch word index for the point's position.

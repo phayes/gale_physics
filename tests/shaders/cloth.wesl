@@ -1,5 +1,6 @@
-// Simulate one windblown flag per workgroup in 10
-// steps per frame above the ground.
+// Simulate one windblown sheet per workgroup in 10 steps per frame above the ground. The first
+// is a flag. The others are pennants that narrow towards the free end, with a weight on their
+// last point.
 
 import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::collision::surface::SurfaceSample_3d;
@@ -9,13 +10,17 @@ import gale_physics::effects::cloth::{
     cloth_advance,
     cloth_begin,
     cloth_count,
+    cloth_cut,
     cloth_end,
     cloth_finish,
+    cloth_flat_position,
     cloth_load,
+    cloth_mass,
     cloth_normal,
     cloth_ok,
     cloth_pinned,
     cloth_predict,
+    cloth_rectangle,
     cloth_relax_xpbd,
     cloth_share_pins,
     cloth_solved,
@@ -34,20 +39,33 @@ const flag_points = flag_columns * flag_rows;
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let base = group.x * flag_points;
-    let material = ClothMaterial(vec2f(0.05), 500.0, 1e-6, 1e-4, 1e-2);
+    let material = ClothMaterial(0.8, 1e-6, 1e-4, 1e-2);
     let dt = 1.0 / 600.0;
 
-    // Hold the first column.
-    var cloth = cloth_begin(flag_columns, flag_rows, ctx);
+    var cut = cloth_rectangle(vec2f(1.55, 0.75));
+    if group.x > 0u {
+        cut = cloth_cut(vec2f(0.0), vec2f(3.0, 0.25), vec2f(0.0, 0.75), vec2f(3.0, 0.5));
+        cut.last_column_bulge = vec2f(0.1, 0.0);
+    }
+
+    // Hold the first column. A zeroed buffer starts flat.
+    var cloth = cloth_begin(flag_columns, flag_rows, cut, ctx);
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
-        cloth_store(cloth, point, flag_states[base + point], point % flag_columns == 0u);
+        var state = flag_states[base + point];
+        if all(state.position == vec3f(0.0)) {
+            state.position = vec3f(cloth_flat_position(cloth, point), 0.0);
+        }
+        cloth_store(cloth, point, state, point % flag_columns == 0u);
     }
     cloth_share_pins(cloth, ctx);
 
     for (var step = 0u; step < 10u; step++) {
         for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
             let state = cloth_load(cloth, point);
-            let gravity = vec3f(0.0, -9.8, 0.0);
+            var gravity = vec3f(0.0, -9.8, 0.0);
+            if group.x > 0u && point + 1u == cloth_count(cloth) {
+                gravity.y -= 0.01 / cloth_mass(cloth, material, point);
+            }
             let wind = vec3f(6.0, 0.0, 1.0);
 
             // If a fold leaves no clear surface direction, apply drag alone.

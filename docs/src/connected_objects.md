@@ -12,7 +12,7 @@ Gale's functions for connected objects, and set them up.
 | Ferns, flowers, reeds, bushes | [`effects::plant`](reference/effects/plant.md) | Many stems |
 | Trees whose branches curve | [`effects::rigged_tree`](reference/effects/rigged_tree.md) | One tree of up to 256 points |
 | Ropes, cables, vines, tails | [`effects::rope`](reference/effects/rope.md) | One rope |
-| Flags, curtains, capes | [`effects::cloth`](reference/effects/cloth.md) | One sheet |
+| Flags, curtains, capes, sails | [`effects::cloth`](reference/effects/cloth.md) | One sheet |
 
 `grass` and `plant` treat each stem as one spring. They are the cheapest, and need
 no special browser or device features.
@@ -60,6 +60,23 @@ The bones of a `rigged_tree` need a compliance above zero.
 Compliance describes the material, so you don't need to change it when you change
 the number of steps. Change it when you change the distance between points, because
 bending also depends on that.
+
+## Cut cloth to shape
+
+A flag is a rectangle, but a sail narrows towards the top or is a triangle. Tell
+`cloth_begin` how the sheet looks when it lies flat:
+
+- `cloth_rectangle` takes the width and height.
+- `cloth_cut` takes four corners. For a triangle, put the fourth corner halfway along
+  one of the edges.
+- To curve an edge, set how far its middle lies from the straight line between its
+  corners.
+
+The cut also decides how heavy each point is. Give the material its mass per area, such
+as 0.8 kg/m² for sailcloth, and points where the sheet is narrow become lighter.
+
+Use the shape of the cloth before it stretches. If you have a model of a sail filled by
+the wind, its flat pattern is smaller and has different proportions.
 
 ## Keep positions near the origin
 
