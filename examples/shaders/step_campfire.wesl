@@ -2,7 +2,7 @@
 //! read the fire.
 
 import gale_physics::effects::ember::pop_step;
-import gale_physics::effects::flame::{flame_push, flame_step};
+import gale_physics::effects::flame::{flame_light, flame_push, flame_step};
 import nibe_gpu::hash::integer::pcg;
 import package::campfire::{Campfire, campfire_centre, campfire_flame, campfire_reach, campfire_wind};
 import package::scene::{Scene, capsule_surface};
@@ -21,4 +21,9 @@ fn step_campfire() {
     let middle = campfire_centre + vec3f(0.0, 0.5 * campfire_flame.height, 0.0);
     let air = campfire_wind(scene, middle) + flame_push(capsule_surface(scene, middle), campfire_reach);
     fire.flames = flame_step(fire.flames, campfire_flame, air, scene.dt);
+
+    // Light up the surroundings from the middle of the flames.
+    let light = flame_light(campfire_flame, fire.flames);
+    fire.light_centre = campfire_centre + light.centre;
+    fire.light_strength = 7.0 * light.strength + 6.0 * fire.flash;
 }

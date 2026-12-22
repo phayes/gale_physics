@@ -30,7 +30,7 @@ const thickness = 4.0;
 struct Gas {
     // Light from the gas, then the share of the background that shows through.
     @location(0) light: vec4f,
-    // Distance along the view direction to the solid object where the ray stopped, in metres.
+    // Distance along the view direction where the ray left the gas or met a solid object, in metres.
     @location(1) distance: f32,
 }
 
@@ -43,10 +43,16 @@ fn screen_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f 
 // Collect the light of the flames in front of each block of 2 by 2 pixels.
 @fragment
 fn march(@builtin(position) position: vec4f) -> Gas {
-    // Stop at the nearest object in every other block, as on a chessboard, and at the farthest in the
-    // rest. Then `blend` finds a match both for thin objects, such as grass, and for what is behind.
     let cell = vec2u(position.xy);
     let block = cell * 2u;
+    let ray = view_ray((vec2f(block) + 1.0) / vec2f(textureDimensions(scene_depth)));
+    let span = gas_span(ray);
+    if span.x >= span.y {
+        return Gas(vec4f(0.0, 0.0, 0.0, 1.0), 0.0);
+    }
+
+    // Stop at the nearest object in every other block, as on a chessboard, and at the farthest in the
+    // rest. Then `blend` finds a match both for thin objects, such as grass, and for what is behind.
     let hits = vec4f(
         pixel_distance(block),
         pixel_distance(block + vec2u(1u, 0u)),
@@ -56,30 +62,15 @@ fn march(@builtin(position) position: vec4f) -> Gas {
     let nearest = min(min(hits.x, hits.y), min(hits.z, hits.w));
     let farthest = max(max(hits.x, hits.y), max(hits.z, hits.w));
     let hit = select(farthest, nearest, ((cell.x + cell.y) & 1u) == 0u);
-
-    // Make room for flames that the capsule pushes aside.
-    var box = flame_bounds(campfire_flame, campfire.flames);
-    let is_parted = capsule_surface(scene, campfire_centre).distance < 3.0;
-    let room = select(0.0, campfire_reach, is_parted);
-    box.low -= room;
-    box.high += room;
-
-    // Find the part of the ray inside the box. Along `ray`, distances count in the view direction.
-    let size = vec2f(textureDimensions(scene_depth));
-    let ray = view_ray((vec2f(block) + 1.0) / size);
-    let origin = scene.camera - campfire_centre;
-    let span = box_ray_interval_3d(box, origin, ray, 0.0, hit);
-    if scene.has_fire == 0u || span.x >= span.y {
-        return Gas(vec4f(0.0, 0.0, 0.0, 1.0), hit);
-    }
+    let stop = clamp(hit, span.x, span.y);
 
     // Start at a different place in the first step for each pixel, which hides the gaps between
     // samples. Keep the pattern still, so it doesn't shimmer.
     let start = hash_to_unit_f32(pcg2d(vec2u(position.xy)).x);
-    let stride = (span.y - span.x) / f32(steps);
+    let stride = (stop - span.x) / f32(steps);
     var light = vec3f(0.0);
     var clear = 1.0;
-    for (var i = 0u; i < steps; i++) {
+    for (var i = 0u; i < steps && stride > 0.0; i++) {
         let point = scene.camera + (span.x + (f32(i) + start) * stride) * ray;
         let parted = flame_part(point, capsule_surface(scene, point), campfire_reach);
         let gas = flame_sample(parted.point - campfire_centre, campfire_flame, campfire.flames);
@@ -88,31 +79,67 @@ fn march(@builtin(position) position: vec4f) -> Gas {
         light += clear * weights.opacity * glow;
         clear *= weights.transmittance;
     }
-    return Gas(vec4f(light, clear), hit);
+    return Gas(vec4f(light, clear), stop);
 }
 
 // Lay the gas over the scene. Use a blend that keeps the share of the background given by alpha.
 @fragment
 fn blend(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    // Mix the four nearest blocks. Leave out blocks that stopped at an object much nearer or
-    // farther than this pixel's, so no bright or dark rim appears around objects.
-    let hit = pixel_distance(vec2u(position.xy));
+    let span = gas_span(view_ray(position.xy / vec2f(textureDimensions(scene_depth))));
+    if span.x >= span.y {
+        return vec4f(0.0, 0.0, 0.0, 1.0);
+    }
+
+    // Load the four nearest blocks, with their shares by distance on the screen.
     let place = position.xy * 0.5 - 0.5;
     let last = vec2i(textureDimensions(gas_light)) - 1;
     let share = fract(place);
-    var gas = vec4f(0.0);
-    var total = 0.0;
+    var lights: array<vec4f, 4>;
+    var stops: vec4f;
+    var shares: vec4f;
     for (var i = 0u; i < 4u; i++) {
         let corner = vec2u(i & 1u, i >> 1u);
         let block = clamp(vec2i(floor(place)) + vec2i(corner), vec2i(0), last);
         let sides = mix(1.0 - share, share, vec2f(corner));
-        let apart = abs(textureLoad(gas_distance, block, 0).x - hit) / hit;
-        let weight = (sides.x * sides.y + 1e-3) / (0.012 + apart);
-        gas += weight * textureLoad(gas_light, block, 0);
-        total += weight;
+        lights[i] = textureLoad(gas_light, block, 0);
+        stops[i] = textureLoad(gas_distance, block, 0).x;
+        shares[i] = sides.x * sides.y + 1e-3;
     }
-    gas /= total;
+
+    // Mix the blocks for each depth sample of this pixel. Favour blocks that stopped at the same
+    // distance, so the gas ends sharply at the edges of objects. Objects behind all the gas count
+    // as the same distance.
+    let samples = textureNumSamples(scene_depth);
+    var gas = vec4f(0.0);
+    for (var i = 0u; i < samples; i++) {
+        let hit = view_distance(textureLoad(scene_depth, vec2u(position.xy), i));
+        if hit <= span.x {
+            gas.a += 1.0;
+            continue;
+        }
+        let apart = abs(stops - min(hit, span.y)) + 0.03;
+        let weights = shares / (apart * apart);
+        let mixed = lights[0] * weights.x + lights[1] * weights.y + lights[2] * weights.z + lights[3] * weights.w;
+        gas += mixed / dot(weights, vec4f(1.0));
+    }
+    gas /= f32(samples);
     return vec4f(srgb_encode_vec3f(expose(4.5 * gas.rgb)), gas.a);
+}
+
+// Returns where a view ray enters and leaves the space that flames can reach. The first value is
+// larger if it misses.
+fn gas_span(ray: vec3f) -> vec2f {
+    if scene.has_fire == 0u {
+        return vec2f(1.0, 0.0);
+    }
+
+    // Make room for flames that the capsule pushes aside.
+    var box = flame_bounds(campfire_flame, campfire.flames);
+    let is_parted = capsule_surface(scene, campfire_centre).distance < 3.0;
+    let room = select(0.0, campfire_reach, is_parted);
+    box.low -= room;
+    box.high += room;
+    return box_ray_interval_3d(box, scene.camera - campfire_centre, ray, 0.0, 100.0);
 }
 
 // Returns linear light as a camera shows it. Very bright orange turns yellow, as in photographs of
@@ -143,7 +170,11 @@ fn pixel_distance(pixel: vec2u) -> f32 {
     for (var i = 0u; i < textureNumSamples(scene_depth); i++) {
         depth = min(depth, textureLoad(scene_depth, place, i));
     }
+    return view_distance(depth);
+}
 
+// Returns the distance along the view direction for a value from the depth buffer, in metres.
+fn view_distance(depth: f32) -> f32 {
     // Undo the projection. Depth is `far / (far - near) * (1 - near / distance)`.
     let slope = dot(transpose(scene.view_projection)[2].xyz, transpose(scene.view_projection)[3].xyz);
     let offset = (scene.view_projection * vec4f(scene.camera, 1.0)).z;

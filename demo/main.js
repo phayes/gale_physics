@@ -24,6 +24,7 @@ const EFFECTS = {
   meadow: { entry: 'step_meadow', stride: 24, count: () => 96 * 96, perGroup: 64 },
   grass: { entry: 'step_grass', stride: 16, binding: 1, drawReads: { meadow: 12 }, count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
   leaves: { entry: 'step_leaves', stride: 48, binding: 2, count: () => 4000, perGroup: 64, vertices: 6 },
+  smoke_trail: { entry: 'step_smoke', control: 'campfire', stride: 16, binding: 18, count: () => 3 * 64, perGroup: 64, vertices: 8 * 8 * 6 },
   embers: { entry: 'step_embers', control: 'campfire', stride: 32, binding: 3, count: () => 120, perGroup: 64, vertices: 6 },
   rain: { entry: 'step_rain', stride: 32, binding: 4, count: () => 20000, perGroup: 64, vertices: 6 },
   hair: { entry: 'step_hair', stride: 32, binding: 6, count: () => 1500 * 12, perGroup: 64 * 12, vertices: 6 },
@@ -47,9 +48,9 @@ const GRID_STEP_BYTES = 32;
 // `snow.wesl`. The smaller storage window uses `GRIDS.snow.size`.
 const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 
-// Each entry maps grid names to binding numbers in the effect's compute shader. All three
+// Each entry maps grid names to binding numbers in the effect's compute shader. All these
 // effects read snow through `obstacles.wesl`. Only leaves also read the water grid.
-const GRID_READERS = { leaves: { pond: 2, snow: 11 }, embers: { snow: 11 }, rain: { snow: 11 } };
+const GRID_READERS = { leaves: { pond: 2, snow: 11 }, smoke_trail: { snow: 11 }, embers: { snow: 11 }, rain: { snow: 11 } };
 
 // Set `count` to the product of the three dimensions in `rock_grid_size` and match the
 // read binding in `rock.wesl`. Match `vertices` to the mesh in `rock_vertex` in `draw.wesl`.
@@ -59,14 +60,14 @@ const ROCK = {
   count: 33 ** 3,
   binding: 13,
   vertices: 48 * 24 * 6,
-  steps: ['grass', 'leaves', 'embers', 'rain', 'ferns'],
+  steps: ['grass', 'leaves', 'smoke_trail', 'embers', 'rain', 'ferns'],
   drawings: ['grass', 'ferns'],
 };
 
 // Set `bytes` to the size of `Campfire` in `campfire.wesl` and match its binding. Match
 // `vertices` and `parts` to `campfire_vertex` in `draw.wesl`. List the effects that read the fire
 // during simulation in `steps`. All drawings read it for the firelight.
-const CAMPFIRE = { bytes: 40,binding: 14, vertices: 8 * 5 * 6, parts: 15, steps: ['leaves', 'embers'] };
+const CAMPFIRE = { bytes: 64, binding: 14, vertices: 8 * 5 * 6, parts: 9 + 34 + 10,steps: ['leaves', 'smoke_trail', 'embers'] };
 
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
 const SCENE_BYTES = 240;
@@ -281,7 +282,7 @@ async function main() {
     })));
   }));
 
-  const [ground, capsule, pondWall, campfire, rock, pond, snow, flagpole, grass, leaves, embers, rain, swing, hair, ferns, tree, flag] = await Promise.all([
+  const [ground, capsule, pondWall, campfire, rock, pond, snow, flagpole, grass, leaves, smoke_trail, embers, rain, swing, hair, ferns, tree, flag] = await Promise.all([
     drawPipeline('ground_vertex'),
     drawPipeline('capsule_vertex'),
     drawPipeline('pond_wall_vertex'),
@@ -292,6 +293,7 @@ async function main() {
     drawPipeline('flagpole_vertex'),
     drawPipeline('grass_vertex', 'triangle-strip'),
     drawPipeline('leaf_vertex'),
+    drawPipeline('smoke_vertex', 'triangle-list', true),
     drawPipeline('ember_vertex', 'triangle-list', true),
     drawPipeline('rain_vertex', 'triangle-list', true),
     drawPipeline('swing_vertex'),
@@ -300,7 +302,7 @@ async function main() {
     drawPipeline('tree_vertex'),
     drawPipeline('flag_vertex'),
   ]);
-  const drawings = { grass, leaves, embers, rain, swing, hair, ferns, tree, flag, pond, snow };
+  const drawings = { grass, leaves, smoke_trail, embers, rain, swing, hair, ferns, tree, flag, pond, snow };
 
   // Switch off the effects that this browser cannot run.
   const hasScratch = navigator.gpu.wgslLanguageFeatures?.has(SCRATCH_FEATURE) ?? false;
@@ -317,9 +319,9 @@ async function main() {
   const steps = {};
   await Promise.all(supported.map(async (name) => { steps[name] = await stepPipeline(name); }));
 
-  // One zeroed buffer holds the state of the campfire for as long as the page is open. Its update
+  // One buffer holds the state of the campfire. It starts with zeros. Its update
   // writes it at binding 1. Other shaders read it at `CAMPFIRE.binding`.
-  const campfireBuffer = device.createBuffer({ label: 'campfire', size: CAMPFIRE.bytes, usage: GPUBufferUsage.STORAGE });
+  const campfireBuffer = device.createBuffer({ label: 'campfire', size: CAMPFIRE.bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const campfireEntry = { binding: CAMPFIRE.binding, resource: { buffer: campfireBuffer } };
   const campfireStep = await device.createComputePipelineAsync({
     label: 'step_campfire',
@@ -448,6 +450,7 @@ async function main() {
     // motion.
     const { name, checked } = event.target;
     if (checked && GRIDS[name]) resetGrid(name);
+    if (checked && name === 'campfire') device.queue.writeBuffer(campfireBuffer, 0, new Uint8Array(CAMPFIRE.bytes));
     if (checked) restart(supported.filter((effect) => controlOf(effect) === event.target));
     if (name === 'blades') restart(['grass']);
     timer?.reset();
@@ -588,10 +591,11 @@ async function main() {
     const sharedEntries = [
       { binding: 0, resource: { buffer: sceneBuffer } },
       { binding: 15, resource: depth.createView() },
+      campfireEntry,
     ];
     marchGroup = device.createBindGroup({
       layout: march.getBindGroupLayout(0),
-      entries: [...sharedEntries, campfireEntry],
+      entries: sharedEntries,
     });
     blendGroup = device.createBindGroup({
       layout: blend.getBindGroupLayout(0),
@@ -691,7 +695,7 @@ async function main() {
     if (active.includes('flag')) draw(flagpole, flagpoleGroup, 6);
 
     // Draw transparent effects last, over everything solid.
-    const isTransparent = (name) => name === 'embers' || name === 'rain';
+    const isTransparent = (name) => ['smoke_trail', 'embers', 'rain'].includes(name);
     const drawn = active.filter((name) => drawings[name]);
     const order = [...drawn.filter((name) => !isTransparent(name)), ...drawn.filter(isTransparent)];
     for (const name of order) draw(drawings[name], states[name].draw, EFFECTS[name].vertices, states[name].items);

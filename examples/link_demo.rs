@@ -10,12 +10,13 @@ use workgroup::config::WorkgroupConfig;
 // Each effect has a simulation shader. The demo uses `bake_rock` once at startup and
 // `draw` and `volume` to render the scene. Only the benchmark uses `benchmark_water` and
 // `benchmark_ground`.
-const SHADERS: [&str; 18] = [
+const SHADERS: [&str; 19] = [
     "meadow",
     "grass",
     "step_campfire",
     "leaves",
     "embers",
+    "smoke_trail",
     "rain",
     "hair",
     "ferns",

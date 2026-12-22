@@ -1,12 +1,12 @@
 //! Share one campfire between the embers, the leaves and the light in the scene.
 
 import gale_physics::effects::ember::PopState;
-import gale_physics::effects::flame::{Flame, FlameState, flame_light};
+import gale_physics::effects::flame::{Flame, FlameState};
 import gale_physics::fields::plume::{Plume, plume_velocity};
 import gale_physics::fields::wind::wind_velocity;
 import package::scene::Scene;
 
-/// The state of the fire. Occupies 40 bytes. Start with zeros.
+/// The state of the fire. Occupies 64 bytes. Start with zeros.
 public struct Campfire {
     /// The motion of the flames. The hot air above them leans the same way.
     flames: FlameState,
@@ -16,6 +16,11 @@ public struct Campfire {
     pop_total: u32,
     /// When the fire pops next, and how often it popped in this frame.
     pops: PopState,
+    /// Centre of the firelight in world space, in metres.
+    light_centre: vec3f,
+    /// Brightness of the firelight. At 1, it lights a surface one metre away about as brightly as
+    /// the sun does.
+    light_strength: f32,
 }
 
 /// The state after this frame's update by `step_campfire`.
@@ -57,20 +62,6 @@ public fn campfire_plume() -> Plume {
 @must_use
 public fn campfire_wind(scene: Scene, position: vec3f) -> vec3f {
     return smoothstep(-0.2, 1.0, position.y) * wind_velocity(position, scene.wind);
-}
-
-/// Returns the centre of the firelight in world space, in metres.
-@must_use
-public fn campfire_light_centre() -> vec3f {
-    return campfire_centre + flame_light(campfire_flame, campfire.flames).centre;
-}
-
-/// Returns the brightness of the firelight. At 1, it lights a surface one metre away about as
-/// brightly as the sun does.
-@must_use
-public fn campfire_light_strength(scene: Scene) -> f32 {
-    let flicker = flame_light(campfire_flame, campfire.flames).strength;
-    return select(0.0, 7.0 * flicker + 6.0 * campfire.flash, scene.has_fire != 0u);
 }
 
 /// Returns whether the fire is lit and the ground point at `place` lies inside its ring of stones.
