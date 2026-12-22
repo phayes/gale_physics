@@ -370,7 +370,7 @@ fn test_ground_footprint_rim() -> vec4<bool> {
         abs(cells[at(0u, vec2i(15, 12), 24)].height - 0.0272574) < 1e-4
             && abs(cells[at(0u, vec2i(10, 17), 24)].height - 0.0248195) < 1e-4,
         abs(cells[at(0u, vec2i(14, 15), 24)].height - 0.0338483) < 1e-4,
-        cells[at(0u, vec2i(23, 0), 24)].height < 1e-6,
+        cells[at(0u, vec2i(23, 0), 24)].height >= 0.0 && cells[at(0u, vec2i(23, 0), 24)].height < 1e-6,
     );
 }
 
@@ -540,8 +540,8 @@ fn test_ground_random_objects() -> vec4<bool> {
 }
 
 // Touch alternate cells in a checkerboard without pressing them down. Then press the whole grid
-// with a flat object. Loose material must build up and leave no pattern once it has settled after
-// release.
+// with a flat object. Loose material must build up and leave no pattern. In the first pass after
+// release, 15% of the 0.05 pressed out settles in every cell, so 0.0425 stays loose.
 @buffer(cells, 640u, 0u)
 @expects(vec2(true))
 fn test_ground_flicker_leaves_no_pattern() -> vec2<bool> {
@@ -550,7 +550,7 @@ fn test_ground_flicker_leaves_no_pattern() -> vec2<bool> {
     for (var j = 0u; j < 64u; j++) {
         cells[j] = unpressed(0.0, 0.0, ground_open, 0.0);
     }
-    for (var i = 0u; i < 80u; i++) {
+    for (var i = 0u; i < 12u; i++) {
         for (var y = 0; y < 8; y++) {
             for (var x = 0; x < 8; x++) {
                 let p = vec2i(x, y);
@@ -566,7 +566,7 @@ fn test_ground_flicker_leaves_no_pattern() -> vec2<bool> {
     }
     var roughest = 0.0;
     for (var j = 0u; j < 64u; j++) {
-        roughest = max(roughest, abs(cells[j].height));
+        roughest = max(roughest, max(abs(cells[j].height + 0.0425), abs(cells[j].loose - 0.0425)));
     }
     return vec2(most_loose > 3.0, roughest < 1e-5);
 }

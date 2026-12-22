@@ -4,11 +4,15 @@
 // as one line of JSON that starts with `BENCHMARK`.
 //
 // Browsers round GPU timestamps, often to 0.1 ms. Each sample therefore repeats the update until
-// the pass takes about `TARGET_MS`, then divides by the number of repeats.
+// the pass takes at least `TARGET_MS`, then divides by the number of repeats. A result that stays
+// shorter at `MOST_REPEATS` is marked with `~`.
+//
+// The capsule, the wind and the balls stay where they are, so the effects come to rest or sway
+// steadily. A moving scene can cost more where more elements touch something.
 
 const SAMPLES = 25;
 const TARGET_MS = 8;
-const MOST_REPEATS = 512;
+const MOST_REPEATS = 8192;
 const WARM_UP_UPDATES = 60;
 const SCENE_BYTES = 240;
 const ROCK_COUNT = 33 ** 3;
@@ -115,11 +119,16 @@ class Benchmark {
   async measure(update) {
     for (let i = 0; i < WARM_UP_UPDATES; i += 4) await this.time(update, 4);
     let repeats = 1;
-    while (repeats < MOST_REPEATS && await this.time(update, repeats) < TARGET_MS) repeats *= 2;
+    let longest = await this.time(update, repeats);
+    while (longest < TARGET_MS && repeats < MOST_REPEATS) {
+      repeats *= 2;
+      longest = await this.time(update, repeats);
+    }
     const samples = [];
     for (let i = 0; i < SAMPLES; i++) samples.push((1000 * await this.time(update, repeats)) / repeats);
     samples.sort((a, b) => a - b);
-    return { median: samples[SAMPLES >> 1], fastest: samples[0], slowest: samples[SAMPLES - 1], repeats };
+    const isRough = longest < TARGET_MS;
+    return { median: samples[SAMPLES >> 1], fastest: samples[0], slowest: samples[SAMPLES - 1], repeats, isRough };
   }
 
   async effect({ shader, entry, count, stride, perGroup, rock, meadow }, rockBuffer) {
@@ -177,9 +186,9 @@ class Benchmark {
   }
 }
 
-function addRow({ name, count, median, fastest, slowest }) {
+function addRow({ name, count, median, fastest, slowest, isRough }) {
   const row = rows.insertRow();
-  const cells = [name, count.toLocaleString('en'), median.toFixed(1), fastest.toFixed(1), slowest.toFixed(1), ((1000 * median) / count).toFixed(2)];
+  const cells = [name, count.toLocaleString('en'), (isRough ? '~' : '') + median.toFixed(1), fastest.toFixed(1), slowest.toFixed(1), ((1000 * median) / count).toFixed(2)];
   cells.forEach((text) => { row.insertCell().textContent = text; });
 }
 
@@ -189,7 +198,14 @@ async function run() {
   if (!adapter) throw new Error('This browser has no WebGPU.');
   if (!adapter.features.has('timestamp-query')) throw new Error('This browser cannot time the GPU.');
   const device = await adapter.requestDevice({ requiredFeatures: ['timestamp-query'] });
+  try {
+    await measureAll(adapter, device);
+  } finally {
+    device.destroy();
+  }
+}
 
+async function measureAll(adapter, device) {
   // Stop at the first error, because later times would mean nothing.
   let failure = null;
   device.lost.then((info) => { failure ??= `The graphics device was lost. ${info.message}`; });
@@ -210,7 +226,6 @@ async function run() {
   }
   status.textContent = `Finished on ${gpu}.`;
   console.log(`BENCHMARK ${JSON.stringify({ gpu, results })}`);
-  device.destroy();
 }
 
 async function start() {

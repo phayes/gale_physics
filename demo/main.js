@@ -43,7 +43,8 @@ const GRID_STEP_BYTES = 32;
 // `snow.wesl`. The smaller storage window uses `GRIDS.snow.size`.
 const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 
-// Map each effect that reads a grid to the grid bindings in its compute shader.
+// Map each effect that reads a grid to the grid bindings in its compute shader. The snow is
+// declared in `obstacles.wesl` for all of them.
 const GRID_READERS = { leaves: { pond: 2, snow: 11 }, sparks: { snow: 11 }, rain: { snow: 11 } };
 
 // Set `count` to the product of the three dimensions in `rock_grid_size` and match the
@@ -548,7 +549,7 @@ async function main() {
     const encoder = device.createCommandEncoder();
     const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });
 
-    // Finish the pond and snow before updating leaves so they land on the latest surfaces. Swap
+    // Finish the pond and snow before the effects that land on them. Swap
     // buffers after every pass, including each spread pass.
     for (const name of activeGrids) {
       const grid = grids[name];

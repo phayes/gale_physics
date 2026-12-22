@@ -24,6 +24,8 @@ public struct Spark {
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read_write> sparks: array<Spark>;
 
+// Check contact four times per frame so fast sparks don't pass through the pond's thin walls.
+const substeps = 4u;
 // Approximate the spark as a sphere of this radius in metres for contact.
 const spark_radius = 0.01;
 // Launch point in metres, 30 cm above the ground.
@@ -52,23 +54,27 @@ fn step_sparks(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
 
-    // Use speed relative to the local wind so the drag force grows with relative speed
-    // squared.
     let wind = wind_velocity(spark.position, scene.wind);
-    let rate = quadratic_drag_rate_3d(spark.velocity - wind, 0.08);
-    var state = particle_step_3d(ParticleState_3d(spark.position, spark.velocity), gravity, wind, rate, scene.dt);
+    let dt = scene.dt / f32(substeps);
+    var state = ParticleState_3d(spark.position, spark.velocity);
+    for (var i = 0u; i < substeps; i++) {
+        // Use speed relative to the local wind so the drag force grows with relative speed
+        // squared.
+        let rate = quadratic_drag_rate_3d(state.velocity - wind, 0.08);
+        state = particle_step_3d(state, gravity, wind, rate, dt);
 
-    // Resolve contact with the nearest obstacle after moving. At 30 Hz the settling
-    // threshold is 9.8 / 30 / (1 - 0.5) ≈ 0.65 m/s. Use 0.7 m/s for this and faster
-    // frame rates.
-    let surface = obstacle_surface(scene, state.position, 0.0);
-    let material = ContactMaterial(
-        0.5, // Keep half the approach speed (restitution).
-        0.2, // Friction coefficient for sliding.
-        0.7, // Suppress bounces at or below this speed in m/s.
-        0.2, // Maximum push out of the surface in metres.
-    );
-    state = contact_resolve_3d(state, spark_radius, surface, material);
+        // Resolve contact with the nearest obstacle after moving. At 30 Hz with four substeps
+        // the settling threshold is 9.8 / 120 / (1 - 0.5) ≈ 0.16 m/s. Use 0.2 m/s for this and
+        // faster frame rates.
+        let surface = obstacle_surface(scene, state.position, scene.dt - f32(i + 1u) * dt);
+        let material = ContactMaterial(
+            0.5, // Keep half the approach speed (restitution).
+            0.2, // Friction coefficient for sliding.
+            0.2, // Suppress bounces at or below this speed in m/s.
+            0.2, // Maximum push out of the surface in metres.
+        );
+        state = contact_resolve_3d(state, spark_radius, surface, material);
+    }
 
     sparks[id.x] = Spark(state.position, spark.time_left - scene.dt, state.velocity);
 }

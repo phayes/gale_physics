@@ -12,7 +12,7 @@ import nibe_gpu::memory::index::flatten_2d;
 import nibe_gpu::rand::sample::sphere_direction;
 import nibe_gpu::transforms::quaternion::{quat_apply_rotation_vector, quat_rotate};
 import package::obstacles::obstacle_surface;
-import package::pond::{pond_covers,pond_grid_place, pond_level, pond_size, pond_spacing};
+import package::pond::{pond_covers, pond_grid_place, pond_level, pond_size, pond_spacing};
 import package::scene::{Scene, field_size, gravity, random};
 import package::snow::{snow_covers, snow_level};
 

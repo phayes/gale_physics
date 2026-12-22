@@ -6,7 +6,8 @@ import nibe_gpu::sdf::primitives::sdf_sphere;
 
 /// Uniform data for the water and ground benchmarks. Match this layout in `demo/benchmark.js`.
 public struct BenchmarkGrid {
-    /// Centre of the ball. The grid starts at zero along x and z.
+    /// Centre of the ball in metres. The grid starts at zero along x and z, and the untouched
+    /// surface lies at y = 0.
     ball: vec3f,
     /// Number of cells along each side.
     size: u32,
@@ -35,7 +36,7 @@ fn step_water(@builtin(global_invocation_id) id: vec3u) {
     }
     let low = select(id.xy - 1u, id.xy, id.xy == vec2u(0u));
     let high = min(id.xy + 1u, vec2u(grid.size - 1u));
-    let column = vec3f((f32(id.x) + 0.5) * spacing, 0.5 * depth, (f32(id.y) + 0.5) * spacing);
+    let column = vec3f((f32(id.x) + 0.5) * spacing, -0.5 * depth, (f32(id.y) + 0.5) * spacing);
     let filled = water_filled(sdf_sphere(column - grid.ball, ball_radius), depth, depth);
     let index = flatten_2d(id.xy, vec2u(grid.size));
     new_cells[index] = water_step(

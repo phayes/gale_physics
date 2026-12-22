@@ -8,11 +8,19 @@ import gale_physics::collision::surface::{
 };
 import gale_physics::effects::soft_ground::{GroundCell, ground_open};
 import nibe_gpu::math::interpolation::bilinear_f32;
-import nibe_gpu::sdf::gradient::sdf_rounded_box_grad_3d;
+import nibe_gpu::sdf::gradient::{sdf_rounded_box_grad_2d, sdf_rounded_box_grad_3d};
 import package::pond::{pond_covers, pond_wall, pond_wall_thickness};
 import package::rock::rock_surface;
 import package::scene::{Scene, past_scene_surface};
-import package::snow::{snow_covers, snow_is_stored, snow_level, snow_nearest_cell, snow_slot, snow_spacing};
+import package::snow::{
+    snow_first,
+    snow_is_stored,
+    snow_level,
+    snow_nearest_cell,
+    snow_size,
+    snow_slot,
+    snow_spacing
+};
 
 /// The latest snow, one cell for each slot in the stored window.
 @group(0) @binding(11) var<storage> snow_cells: array<GroundCell>;
@@ -65,21 +73,30 @@ fn snow_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
     let c01 = snow_height(scene, low + vec2i(0, 1));
     let c11 = snow_height(scene, low + vec2i(1, 1));
     let slope = vec2f(mix(c10 - c00, c11 - c01, t.y), mix(c01 - c00, c11 - c10, t.x)) / snow_spacing;
-    return surface_from_height_3d(point.y - bilinear_f32(c00, c10, c01, c11, t), slope, vec3f(0.0));
+    let top = surface_from_height_3d(point.y - bilinear_f32(c00, c10, c01, c11, t), slope, vec3f(0.0));
+
+    // The patch has upright sides. Leave through a side where that is the shorter way out.
+    let half_size = 0.5 * snow_spacing * vec2f(snow_size);
+    let from_centre = point.xz - snow_spacing * vec2f(snow_first) - half_size;
+    let side = sdf_rounded_box_grad_2d(from_centre, half_size, 0.0);
+    if side.x > top.distance {
+        return SurfaceSample_3d(side.x, vec3f(side.y, 0.0, side.z), vec3f(0.0));
+    }
+    return top;
 }
 
 /// Returns the sample with the smallest signed distance among the ground, the capsule and any
 /// enabled rock, snow and pond walls. The capsule is where it was `seconds_ago` seconds before
 /// the frame ends.
 ///
-/// The pond walls only count within 10 cm.
+/// The pond walls only count above the pool and up to 10 cm around it.
 @must_use
 public fn obstacle_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> SurfaceSample_3d {
     var surface = past_scene_surface(scene, point, seconds_ago);
     if scene.has_rock != 0u {
         surface = surface_nearest_3d(surface, rock_surface(point));
     }
-    if snow_covers(scene, point.xz) {
+    if scene.has_snow != 0u {
         surface = surface_nearest_3d(surface, snow_surface(scene, point));
     }
     if pond_covers(scene, point.xz, pond_wall_thickness + 0.1) {

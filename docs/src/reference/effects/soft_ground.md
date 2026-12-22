@@ -144,8 +144,11 @@ These values are a starting point, with lengths in metres:
 | Fresh snow | 0.3 | 0.8 | 1 | 40 |
 
 Ground only slides where neighbouring cells differ in height by more than the slope times
-the distance between their centres. If a rim looks jagged, lower the slope, raise the
-slump rate or use smaller cells.
+the distance between their centres. If a rim looks jagged, lower the slope or raise the
+slump rate.
+
+Loose material settles within about two cells of the object, whatever their size. Smaller
+cells therefore build a narrower and taller rim until it slides down.
 
 Use the same material, spacing and time step for every cell. Different settings can make
 neighbours disagree about how much material moves between them. Give each material its own
@@ -163,10 +166,11 @@ frame rates.
 Each spread pass moves material at most one cell. With one pass per step at 120 steps per
 second, nearly all the loose material escapes from under a round object 8 cells wide in
 about a quarter of a second. For a width of 24 cells, allow a little over half a second.
-These estimates assume open ground on all sides.
+These estimates assume open ground on all sides. Outside the object, material takes about 15
+more passes to settle.
 
 Allow more passes for larger objects, long shapes and objects near a grid edge. If the
-object lifts too soon, any material still underneath falls back into the mark.
+object lifts too soon, some of the material still underneath refills the mark.
 
 Each cell estimates how far loose material has to travel to find room. After contact
 changes, it takes a few passes to update those estimates. Material can briefly move the
