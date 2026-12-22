@@ -135,7 +135,7 @@
 //! |---|---|---|---|---|
 //! | Dry sand | 0.2 | 0.3 | 0.65 | 10 |
 //! | Mud | 0.1 | 0.4 | 2 | 2 |
-//! | Fresh snow | 0.3 | 0.8 | 1 | 4 |
+//! | Fresh snow | 0.3 | 0.8 | 1 | 40 |
 //!
 //! Ground only slides where neighbouring cells differ in height by more than the slope times
 //! the distance between their centres. If a rim looks jagged, lower the slope, raise the
@@ -243,6 +243,8 @@ fn settle(cell: GroundCell) -> GroundCell {
 ///
 /// Pass the four neighbouring cells before the pass: along x, then along z, with the lower
 /// coordinate first. At the edge of the grid, pass the cell itself as the missing neighbour.
+/// An object that pushes material against this wall piles it up high. To let the material
+/// fall off instead, pass `GroundCell(0.0, 0.0, ground_open, 0.0, 0.0)`.
 ///
 /// Material only moves between cells. The sum of `height` and `loose` over the grid stays the
 /// same, apart from rounding.

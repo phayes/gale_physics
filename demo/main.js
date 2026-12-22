@@ -34,13 +34,13 @@ const EFFECTS = {
 // `size` to the number of stored cells in the effect's shader.
 const GRIDS = {
   pond: { passes: ['step_pond'], stride: 12, binding: 10, size: [128, 128], vertices: 127 * 127 * 6 },
-  snow: { passes: ['press_snow', 'spread_snow', 'spread_snow'], stride: 20, binding: 11, size: [192, 192], vertices: 201 * 161 * 6 },
+  snow: { passes: ['press_snow', 'spread_snow', 'spread_snow'], stride: 20, binding: 11, size: [160, 160], vertices: 201 * 161 * 6 },
 };
 const GRID_DT = 1 / 120;
 const GRID_STEP_BYTES = 32;
 
-// Match `snow_spacing` in `snow.wesl`.
-const SNOW_SPACING = 0.04;
+// Match `snow_spacing`, `snow_first` and `snow_size` in `snow.wesl`.
+const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 
 // Other effects that read the cells of a grid, with the binding in their compute shader.
 const GRID_READERS = { leaves: { pond: 2, snow: 3 } };
@@ -274,7 +274,7 @@ async function main() {
   const standGroup = sceneGroup(stand);
   const pondWallGroup = sceneGroup(pondWall);
 
-  // Zeroed cells hold still water. `newest` is the copy that the last pass wrote.
+  // Zeroed cells hold still water and untouched snow. `newest` is the copy that the last pass wrote.
   const grids = {};
   const stepSpacing = Math.max(GRID_STEP_BYTES, device.limits.minUniformBufferOffsetAlignment);
   const mostSteps = Math.ceil(MAX_FRAME_DT / GRID_DT) + 1;
@@ -435,10 +435,14 @@ async function main() {
     gridTime -= count * GRID_DT;
     if (!count) return 0;
 
-    // Centre the snow's window on the capsule. Move it only in frames with a step, because
-    // the first step carries the marks over from the old window.
+    // Centre the snow's window on the capsule, but keep it on the snow. Move it only in frames
+    // with a step, because the first step carries the marks over from the old window.
     const oldWindow = snowWindow;
-    snowWindow = [walker.x, walker.z].map((v, i) => Math.floor(v / SNOW_SPACING) - GRIDS.snow.size[i] / 2);
+    snowWindow = [walker.x, walker.z].map((v, i) => {
+      const centred = Math.floor(v / SNOW.spacing) - GRIDS.snow.size[i] / 2;
+      const last = SNOW.first[i] + SNOW.size[i] - GRIDS.snow.size[i];
+      return Math.min(Math.max(centred, SNOW.first[i]), last);
+    });
     const data = new ArrayBuffer(stepSpacing * count);
     for (let i = 0; i < count; i++) {
       const secondsAgo = gridTime + (count - 1 - i) * GRID_DT;

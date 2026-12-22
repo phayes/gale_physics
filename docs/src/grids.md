@@ -64,6 +64,10 @@ snow stays inside. Where water should seem to continue, add
 [`water_edge_damping`](reference/effects/water.md#water_edge_damping) in a band along the
 edge.
 
+An object that pushes snow against such a wall piles it up high. Where the snow should fall
+off the edge, pass an untouched cell to
+[`ground_spread`](reference/effects/soft_ground.md#ground_spread) as the missing neighbour.
+
 ## Follow the player
 
 A grid that covers a whole landscape would be too large. Store only a window around the
