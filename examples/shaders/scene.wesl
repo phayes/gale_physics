@@ -26,8 +26,24 @@ public struct Scene {
     frame: u32,
     /// Velocity of the user-controlled capsule in metres per second.
     capsule_velocity: vec3f,
+    /// 1 while the pond is switched on, otherwise 0.
+    has_pond: u32,
     /// Wind shared by all effects after advancing it once for this frame.
     wind: Wind,
+}
+
+/// Uniform data for one step of an effect that runs on a grid. These effects run a fixed
+/// number of steps per second, so a frame can hold any number of steps. Match this layout
+/// when writing the buffer in `demo/main.js`.
+public struct GridStep {
+    /// Time to simulate in this step, in seconds.
+    dt: f32,
+    /// How long before the end of the frame this step ends, in seconds.
+    seconds_ago: f32,
+    /// Number of steps since the page opened. Use it to vary random events.
+    index: u32,
+    /// 1 while it rains, otherwise 0.
+    raining: u32,
 }
 
 /// Side length in metres of the square field centred at the origin.
@@ -72,7 +88,7 @@ public fn past_scene_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> Su
 
 /// Returns three repeatable random values from 0 up to 1 for an object `index`. Keep
 /// `frame` fixed for a consistent appearance or vary it when a particle spawns. Give
-/// unrelated uses distinct `purpose` values. The demo uses 1 through 18.
+/// unrelated uses distinct `purpose` values. The demo uses 1 through 19.
 @must_use
 public fn random(index: u32, frame: u32, purpose: u32) -> vec3f {
     return hash_to_unit_vec3f(pcg3d(vec3u(index, frame, purpose)));

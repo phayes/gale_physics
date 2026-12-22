@@ -3,16 +3,20 @@
 
 import gale_physics::dynamics::particle::ParticleState_3d;
 import gale_physics::effects::grass::grass_curve;
+import gale_physics::effects::water::WaterCell;
 import nibe_gpu::animation::spring::{SpringState_vec2f, SpringState_vec3f};
 import nibe_gpu::curve::bezier::{quadratic_bezier_point_vec3f, quadratic_bezier_tangent_vec3f};
+import nibe_gpu::diff::stencil::central_gradient_2d;
 import nibe_gpu::geom::triangle::triangle_normal;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
+import nibe_gpu::memory::index::flatten_2d;
 import nibe_gpu::transforms::quaternion::{quat_from_rotation_vector, quat_rotate};
 import package::ferns::{frond_base, frond_stem};
 import package::flag::{flag_columns, flag_corner, flag_rows};
 import package::grass::blade_shape;
 import package::hair::points_per_strand;
 import package::leaves::Leaf;
+import package::pond::{pond_covers, pond_level, pond_low, pond_size, pond_spacing};
 import package::rain::Drop;
 import package::ropes::{points_per_rope, rope_anchor, rope_radius};
 import package::scene::{Scene, random};
@@ -29,6 +33,7 @@ import package::trees::{TreePoint, points_per_tree, tree_parent, tree_radius};
 @group(0) @binding(7) var<storage> frond_bends: array<SpringState_vec3f>;
 @group(0) @binding(8) var<storage> tree_points: array<TreePoint>;
 @group(0) @binding(9) var<storage> flag_points: array<ParticleState_3d>;
+@group(0) @binding(10) var<storage> pond_cells: array<WaterCell>;
 
 // Keep the world position for haze and the projected position for rasterization.
 struct Vertex {
@@ -93,6 +98,11 @@ fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blad
     let tangent = quadratic_bezier_tangent_vec3f(curve, t);
     let across = normalize_or_zero_vec3f(cross(tangent, scene.camera - point));
     let half_width = 0.007 * (1.0 - t) * select(-1.0, 1.0, index % 2u == 1u);
+
+    // Shrink blades that would grow through the pool to a point.
+    if pond_covers(scene, shape.root.xz) {
+        return vertex(shape.root, vec3f(0.0), 1.0);
+    }
 
     // Vary the green by blade, shade the root and brighten blades as they lean.
     let tint = random(blade, 0u, 9u);
@@ -200,6 +210,11 @@ fn hair_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
 fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond: u32) -> Vertex {
     let stem = frond_stem(frond);
     let base = frond_base(frond);
+
+    // Shrink ferns that would grow through the pool to a point.
+    if pond_covers(scene, base.xz) {
+        return vertex(base, vec3f(0.0), 1.0);
+    }
     let turn = quat_from_rotation_vector(frond_bends[frond].position);
     let tip = base + quat_rotate(turn, stem.direction) * stem.length;
     let tint = random(frond, 0u, 17u);
@@ -263,6 +278,71 @@ fn flag_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
     let middle = cell.y >= 5u && cell.y < 10u;
     let colour = select(vec3f(0.78, 0.16, 0.14), vec3f(0.94, 0.90, 0.80), middle);
     return vertex(flag_corner + point, colour * (0.5 + 0.5 * abs(dot(normal, sun))), 1.0);
+}
+
+// Returns a cell's height above the still water. Cells past the edge repeat the outermost.
+fn pond_height(cell: vec2i) -> f32 {
+    let inside = vec2u(clamp(cell, vec2i(0), vec2i(pond_size) - 1));
+    return pond_cells[flatten_2d(inside, pond_size)].height;
+}
+
+// Stretch a mesh between the centres of the cells and shade it by its slope.
+@vertex
+fn pond_vertex(@builtin(vertex_index) index: u32) -> Vertex {
+    let square = index / 6u;
+    let across = pond_size.x - 1u;
+    let cell = vec2i(vec2u(square % across, square / across) + vec2u(corner(index % 6u) * 0.5 + 0.5));
+    let place = pond_low + (vec2f(cell) + 0.5) * pond_spacing;
+    let point = vec3f(place.x, pond_level + pond_height(cell), place.y);
+
+    // Slopes tilt the normal, which changes how much sky and sun the water reflects.
+    let slope = central_gradient_2d(
+        pond_height(cell - vec2i(1, 0)),
+        pond_height(cell + vec2i(1, 0)),
+        pond_height(cell - vec2i(0, 1)),
+        pond_height(cell + vec2i(0, 1)),
+        vec2f(pond_spacing),
+    );
+    let normal = normalize(vec3f(-slope.x, 1.0, -slope.y));
+    let view = normalize(scene.camera - point);
+    let mirror = pow(1.0 - max(dot(normal, view), 0.0), 3.0);
+    let glint = pow(max(dot(normal, normalize(view + sun)), 0.0), 80.0);
+    let deep = vec3f(0.05, 0.20, 0.24) * (0.6 + 0.5 * dot(normal, sun));
+    return vertex(point, mix(deep, sky, mirror) + 0.6 * glint, 1.0);
+}
+
+// Draw one of the pool's four walls as a box around the water.
+@vertex
+fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) side: u32) -> Vertex {
+    // Two walls run along z and two along x. The first pair also covers the corners.
+    const thickness = 0.08;
+    let extent = vec2f(pond_size) * pond_spacing;
+    let along_z = side < 2u;
+    let far = f32(side % 2u);
+    let centre = pond_low + select(vec2f(0.5, far), vec2f(far, 0.5), along_z) * extent
+        + select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), along_z) * (far - 0.5) * thickness;
+    let half_size = select(
+        vec2f(0.5 * extent.x, 0.5 * thickness),
+        vec2f(0.5 * thickness, 0.5 * extent.y + thickness),
+        along_z,
+    );
+
+    // Each face of the box points along one axis, in the negative or positive direction.
+    let face = index / 6u;
+    let direction = select(-1.0, 1.0, face % 2u == 1u);
+    let flat_place = corner(index % 6u);
+    var place = vec3f(direction, flat_place);
+    var normal = vec3f(direction, 0.0, 0.0);
+    if face / 2u == 1u {
+        place = place.yxz;
+        normal = normal.yxz;
+    } else if face / 2u == 2u {
+        place = place.yzx;
+        normal = normal.yzx;
+    }
+    const top = pond_level + 0.05;
+    let point = vec3f(centre.x, 0.5 * top, centre.y) + place * vec3f(half_size.x, 0.5 * top, half_size.y);
+    return vertex(point, vec3f(0.46, 0.44, 0.40) * (0.55 + 0.45 * max(dot(normal, sun), 0.0)), 1.0);
 }
 
 // Apply the same distance haze to every object in the scene.

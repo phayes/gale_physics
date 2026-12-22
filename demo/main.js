@@ -23,9 +23,23 @@ const EFFECTS = {
   trees: { entry: 'step_trees', stride: 64, binding: 8, count: () => 6 * 32, perGroup: 32, vertices: 54, scratch: true },
   flag: { entry: 'step_flag', stride: 32, binding: 9, count: () => 32 * 16, perGroup: 512, vertices: 6, scratch: true },
 };
-const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
+
+// Effects that run on a grid. Each keeps two copies of its cells: every pass reads one,
+// writes the other and swaps them. `passes` lists the compute entry points of one step, in
+// order. All steps are equally long, so a frame runs as many as fit into its time.
+const GRIDS = {
+  pond: { passes: ['step_pond'], stride: 12, binding: 10, size: [128, 128], vertices: 127 * 127 * 6 },
+};
+const GRID_DT = 1 / 120;
+const GRID_STEP_BYTES = 16;
+
+// Other effects that read the cells of a grid, with the binding in their compute shader.
+const GRID_READERS = { leaves: { pond: 2 } };
+
+const SCRATCH_FEATURE ='unrestricted_pointer_parameters';
 const SCENE_BYTES = 208;
 const SAMPLES = 4;
+const MAX_FRAME_DT = 1 / 30;
 
 function fail(text) {
   message.textContent = text;
@@ -188,9 +202,33 @@ async function main() {
     layout: 'auto',
     compute: { module: await loadShader(device, name), entryPoint: EFFECTS[name].entry, constants: constants[name] },
   });
-  const [ground, capsule, stand, grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag] = await Promise.all([
+
+  // Give the passes of all grids one layout, so they can share bind groups. The step data
+  // has a dynamic offset because each step in a frame needs its own.
+  const gridLayout = device.createBindGroupLayout({
+    entries: [
+      { type: 'uniform' },
+      { type: 'uniform', hasDynamicOffset: true, minBindingSize: GRID_STEP_BYTES },
+      { type: 'read-only-storage' },
+      { type: 'storage' },
+    ].map((buffer, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer })),
+  });
+  const gridPasses = {};
+  await Promise.all(Object.entries(GRIDS).map(async ([name, { passes }]) => {
+    const module = await loadShader(device, name);
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [gridLayout] });
+    gridPasses[name] = await Promise.all(passes.map((entryPoint) => device.createComputePipelineAsync({
+      label: entryPoint,
+      layout,
+      compute: { module, entryPoint },
+    })));
+  }));
+
+  const [ground, capsule, pondWall, pond, stand, grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag] = await Promise.all([
     drawPipeline('ground_vertex'),
     drawPipeline('capsule_vertex'),
+    drawPipeline('pond_wall_vertex'),
+    drawPipeline('pond_vertex'),
     drawPipeline('stand_vertex'),
     drawPipeline('grass_vertex', 'triangle-strip'),
     drawPipeline('leaf_vertex'),
@@ -202,7 +240,7 @@ async function main() {
     drawPipeline('tree_vertex'),
     drawPipeline('flag_vertex'),
   ]);
-  const drawings = { grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag };
+  const drawings = { grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag, pond };
 
   // Switch off the effects that this browser cannot run.
   const hasScratch = navigator.gpu.wgslLanguageFeatures?.has(SCRATCH_FEATURE) ?? false;
@@ -224,6 +262,36 @@ async function main() {
   const groundGroup = sceneGroup(ground);
   const capsuleGroup = sceneGroup(capsule);
   const standGroup = sceneGroup(stand);
+  const pondWallGroup = sceneGroup(pondWall);
+
+  // Zeroed cells hold still water. `newest` is the copy that the last pass wrote.
+  const grids = {};
+  const stepSpacing = Math.max(GRID_STEP_BYTES, device.limits.minUniformBufferOffsetAlignment);
+  const mostSteps = Math.ceil(MAX_FRAME_DT / GRID_DT) + 1;
+  const stepBuffer = device.createBuffer({ size: stepSpacing * mostSteps, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  function resetGrid(name) {
+    const { stride, binding, size } = GRIDS[name];
+    grids[name]?.copies.forEach((buffer) => buffer.destroy());
+    const copies = [0, 1].map((i) => device.createBuffer({ label: `${name} ${i}`, size: size[0] * size[1] * stride, usage: GPUBufferUsage.STORAGE }));
+    const step = [0, 1].map((from) => device.createBindGroup({
+      layout: gridLayout,
+      entries: [
+        { binding: 0, resource: { buffer: sceneBuffer } },
+        { binding: 1, resource: { buffer: stepBuffer, size: GRID_STEP_BYTES } },
+        { binding: 2, resource: { buffer: copies[from] } },
+        { binding: 3, resource: { buffer: copies[1 - from] } },
+      ],
+    }));
+    const draw = copies.map((buffer) => device.createBindGroup({
+      layout: drawings[name].getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: sceneBuffer } },
+        { binding, resource: { buffer } },
+      ],
+    }));
+    grids[name] = { copies, step, draw, newest: 0 };
+  }
+  Object.keys(GRIDS).forEach(resetGrid);
 
   // Simulation and drawing share a buffer for each effect. A zeroed buffer starts
   // plants at rest and ropes, hair and the flag straight. Particles with zero lifetime
@@ -241,9 +309,22 @@ async function main() {
         { binding: slot, resource: { buffer } },
       ],
     });
-    states[name] = { items, buffer, step: group(steps[name], 1), draw: group(drawings[name], binding) };
+
+    // Effects that read a grid need a new group whenever its newest copy changes.
+    const step = GRID_READERS[name] ? null : group(steps[name], 1);
+    states[name] = { items, buffer, step, draw: group(drawings[name], binding) };
   }
   supported.forEach(resize);
+  const readerGroup = (name) => device.createBindGroup({
+    layout: steps[name].getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneBuffer } },
+      { binding: 1, resource: { buffer: states[name].buffer } },
+      ...Object.entries(GRID_READERS[name]).map(([grid, binding]) => (
+        { binding, resource: { buffer: grids[grid].copies[grids[grid].newest] } }
+      )),
+    ],
+  });
 
   const timer = timed ? new GpuTimer(device) : null;
   controls.addEventListener('submit', (event) => event.preventDefault());
@@ -251,7 +332,7 @@ async function main() {
     if (event.target.name === 'blades') resize('grass');
 
     // Reset the effect when it resumes because the capsule may have moved.
-    if (event.target.checked) resize(event.target.name);
+    if (event.target.checked) (GRIDS[event.target.name] ? resetGrid : resize)(event.target.name);
     timer?.reset();
   });
 
@@ -307,6 +388,7 @@ async function main() {
     floats.set([walker.x, 1.1, walker.z], 24);
     integers[27] = frame;
     floats.set([walker.vx, 0, walker.vz], 28);
+    integers[31] = Number(controls.pond.checked);
 
     // Move the pattern across the view once per frame. Wrap each drift component at the
     // repeat distance as `wind_advance` does.
@@ -320,6 +402,25 @@ async function main() {
     integers.set([10, 10, 10], 44);
     integers.set([40, 40, 40], 48);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
+  }
+
+  // Write the data for the grid steps that fit into this frame and return their number. The
+  // time left over counts towards the next frame.
+  let gridTime = 0;
+  let gridSteps = 0;
+  function writeGridSteps(dt) {
+    gridTime += dt;
+    const count = Math.min(Math.floor(gridTime / GRID_DT), mostSteps);
+    gridTime -= count * GRID_DT;
+    if (!count) return 0;
+    const data = new ArrayBuffer(stepSpacing * count);
+    for (let i = 0; i < count; i++) {
+      const secondsAgo = gridTime + (count - 1 - i) * GRID_DT;
+      new Float32Array(data, i * stepSpacing, 2).set([GRID_DT, secondsAgo]);
+      new Uint32Array(data, i * stepSpacing + 8, 2).set([gridSteps++, Number(controls.rain.checked)]);
+    }
+    device.queue.writeBuffer(stepBuffer, 0, data);
+    return count;
   }
 
   let colour;
@@ -348,7 +449,7 @@ async function main() {
 
     // Clamp the step to 1 ms through 1/30 s. After a long pause the simulation slows
     // down instead of taking one large step.
-    const dt = Math.min(Math.max((now - last) / 1000, 0.001), 1 / 30);
+    const dt = Math.min(Math.max((now - last) / 1000, 0.001), MAX_FRAME_DT);
     last = now;
     fitCanvas();
 
@@ -361,13 +462,28 @@ async function main() {
     walker.x += step[0] * reach;
     walker.z += step[1] * reach;
     writeScene(dt, frame);
+    const gridCount = writeGridSteps(dt);
 
+    const activeGrids = Object.keys(GRIDS).filter((name) => controls[name].checked);
     const active = supported.filter((name) => name === 'grass' || controls[name].checked);
     const encoder = device.createCommandEncoder();
     const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });
+
+    // Run the grids first, because leaves land on them.
+    for (const name of activeGrids) {
+      const grid = grids[name];
+      for (let i = 0; i < gridCount; i++) {
+        for (const pipeline of gridPasses[name]) {
+          physics.setPipeline(pipeline);
+          physics.setBindGroup(0, grid.step[grid.newest], [i * stepSpacing]);
+          physics.dispatchWorkgroups(...GRIDS[name].size.map((cells) => Math.ceil(cells / 8)));
+          grid.newest = 1 - grid.newest;
+        }
+      }
+    }
     for (const name of active) {
       physics.setPipeline(steps[name]);
-      physics.setBindGroup(0, states[name].step);
+      physics.setBindGroup(0, states[name].step ?? readerGroup(name));
       physics.dispatchWorkgroups(Math.ceil(states[name].items / EFFECTS[name].perGroup));
     }
     physics.end();
@@ -390,6 +506,8 @@ async function main() {
     };
     draw(ground, groundGroup, 6);
     draw(capsule, capsuleGroup, 24 * 17 * 6);
+    if (activeGrids.includes('pond')) draw(pondWall, pondWallGroup, 36, 4);
+    for (const name of activeGrids) draw(drawings[name], grids[name].draw[grids[name].newest], GRIDS[name].vertices);
 
     // Draw transparent effects last, over everything solid. The stand's first part is the
     // flagpole and the other three carry the ropes.
