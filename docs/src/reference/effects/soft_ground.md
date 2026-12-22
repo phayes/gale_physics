@@ -145,7 +145,8 @@ These values are a starting point, with lengths in metres:
 | Fresh snow | 0.3 | 0.8 | 1 | 40 |
 
 To smooth a jagged rim, lower `slope` or raise `slump_rate`. Lowering `slope` lets
-gentler slopes slide. Raising `slump_rate` makes steep slopes slide faster.
+gentler slopes slide. Raising `slump_rate` makes steep slopes slide faster, up to a limit
+of about 1.1 divided by the step length. At 120 steps per second that is about 130.
 
 Most loose material settles within about two cells of the object. With smaller cells,
 the same amount of material forms a narrower, taller rim before it slides down.

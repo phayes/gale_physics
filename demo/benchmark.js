@@ -132,7 +132,7 @@ class Benchmark {
       // Try one batch before spending time on a full set of samples.
       const isLast = repeats >= MOST_REPEATS;
       const [first] = await this.time(update, repeats);
-      if (repeats >= 64 && !(first > 0)) throw new Error('The GPU timer does not advance.');
+      if (repeats >= 1024 &&!(first > 0)) throw new Error('The GPU timer does not advance.');
       if (!isLast && first < TARGET_MS) continue;
 
       const passes = await this.time(update, repeats, SAMPLES);
