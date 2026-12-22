@@ -225,8 +225,9 @@ and the acceleration of `gravity` in m/s², 9.81 on Earth. A box above the water
 
 The surface counts as level across the box. Buoyancy is exact for a box with its sides
 upright. For a tilted, partly submerged box it is an estimate, off by up to 5% of the lift of the
-whole box. A single wide box also rights itself up to half again as strongly as it should, so
-build wide objects from several boxes.
+whole box. A single box that is half under water can right itself almost twice as strongly as it
+should, and stay upright where a real one would tip over. Build an object from several boxes
+across its width to avoid this.
 
 ### `floating_step`
 
@@ -244,5 +245,6 @@ public fn floating_step(
 Returns the object after `dt` seconds under `load`, the sum of all loads except its weight.
 `gravity` is the acceleration of gravity in m/s², positive for a downward pull.
 
-Use short, fixed steps, and never negative ones. A step of 0 changes nothing. The module introduction explains how to choose them. The object must
-turn by less than a full turn per step.
+Use short, fixed steps, and never negative ones. The module introduction explains how to choose
+them. An object that turns by more than a quarter of a radian per step slowly gains or loses
+energy.

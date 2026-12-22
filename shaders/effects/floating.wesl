@@ -157,8 +157,9 @@ public fn floating_load_add(a: FloatingLoad, b: FloatingLoad) -> FloatingLoad {
 ///
 /// The surface counts as level across the box. Buoyancy is exact for a box with its sides
 /// upright. For a tilted, partly submerged box it is an estimate, off by up to 5% of the lift of the
-/// whole box. A single wide box also rights itself up to half again as strongly as it should, so
-/// build wide objects from several boxes.
+/// whole box. A single box that is half under water can right itself almost twice as strongly as it
+/// should, and stay upright where a real one would tip over. Build an object from several boxes
+/// across its width to avoid this.
 @must_use
 public fn floating_part_load(
     state: FloatingState,
@@ -169,7 +170,8 @@ public fn floating_part_load(
 ) -> FloatingLoad {
     // Estimate the share of the box below the surface. The height of a tilted box counts as less
     // than that of its corners, because little of the box is near them. With this height, force
-    // and torque belong to the same energy, so waves and tilting can't create any.
+    // and torque belong to the same energy, so an object that bobs and tilts in calm water can't
+    // create any.
     let axes = quat_to_mat3(state.orientation);
     let rising = vec3f(axes[0].y, axes[1].y, axes[2].y);
     let half_height = 0.5 * length(rising * part.size);
@@ -202,8 +204,9 @@ public fn floating_part_load(
 /// Returns the object after `dt` seconds under `load`, the sum of all loads except its weight.
 /// `gravity` is the acceleration of gravity in m/s², positive for a downward pull.
 ///
-/// Use short, fixed steps, and never negative ones. A step of 0 changes nothing. The module introduction explains how to choose them. The object must
-/// turn by less than a full turn per step.
+/// Use short, fixed steps, and never negative ones. The module introduction explains how to choose
+/// them. An object that turns by more than a quarter of a radian per step slowly gains or loses
+/// energy.
 @must_use
 public fn floating_step(
     state: FloatingState,
@@ -223,10 +226,12 @@ public fn floating_step(
     let momentum = axes * (body.inertia * (state.spin * axes)) + dt * load.torque;
 
     // Turn with the spin halfway through the step. The spin at the start would speed up a tumbling
-    // object.
-    let spin = spin_at(state.orientation, momentum, body);
-    let halfway = quat_apply_rotation_vector(state.orientation, 0.5 * dt * spin);
-    next.orientation = quat_apply_rotation_vector(state.orientation, dt * spin_at(halfway, momentum, body));
+    // object. Each round finds the halfway spin more exactly.
+    var spin = spin_at(state.orientation, momentum, body);
+    for (var i = 0u; i < 3u; i++) {
+        spin = spin_at(quat_apply_rotation_vector(state.orientation, 0.5 * dt * spin), momentum, body);
+    }
+    next.orientation = quat_apply_rotation_vector(state.orientation, dt * spin);
     next.spin = spin_at(next.orientation, momentum, body);
     return next;
 }

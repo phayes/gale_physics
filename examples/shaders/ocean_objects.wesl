@@ -4,6 +4,7 @@
 
 import gale_physics::effects::floating::FloatingState;
 import nibe_gpu::math::consts::tau;
+import nibe_gpu::math::vector::normalize_or_vec3f;
 import nibe_gpu::transforms::quaternion::quat_rotate;
 import package::ocean_hull::{
     barrel_length,
@@ -99,7 +100,8 @@ fn sheet_point(kind: u32, uv: vec2f) -> vec3f {
             // A barrel, with its sides bulging in the middle and flat ends sunk into the rim.
             let along = uv.x * 1.2 - 0.1;
             let height = barrel_length * (clamp(along, 0.0, 1.0) - 0.5);
-            let bulge = 1.0 - 0.14 * pow(2.0 * height / barrel_length, 2.0);
+            let from_middle = 2.0 * height / barrel_length;
+            let bulge = 1.0 - 0.14 * from_middle * from_middle;
             let hoop = 0.012 * smoothstep(0.045, 0.03, abs(abs(height) - 0.26)) + 0.012 * smoothstep(0.38, 0.40, abs(height));
             let end = saturate(1.0 - max(-along, along - 1.0) * 10.0);
             let radius = (barrel_radius * bulge + hoop) * end;
@@ -143,9 +145,8 @@ fn sheet_vertex(state: FloatingState, kind: u32, vertex: u32) -> Point {
     let small = 0.002;
     let across_u = sheet_point(kind, saturate(uv + vec2f(small, 0.0))) - sheet_point(kind, saturate(uv - vec2f(small, 0.0)));
     let across_v = sheet_point(kind, saturate(uv + vec2f(0.0, small))) - sheet_point(kind, saturate(uv - vec2f(0.0, small)));
-    let normal = cross(across_u, across_v);
-    let size = length(normal);
-    return on_screen(state, own, select(vec3f(0.0, 1.0, 0.0), normal / size, size > 1e-12), kind, vec3f(0.0));
+    let normal = normalize_or_vec3f(cross(across_u, across_v), vec3f(0.0, 1.0, 0.0));
+    return on_screen(state, own, normal, kind, vec3f(0.0));
 }
 
 @vertex

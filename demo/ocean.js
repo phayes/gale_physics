@@ -238,7 +238,7 @@ async function main() {
     ArrowUp: 'ahead', KeyW: 'ahead', ArrowDown: 'back', KeyS: 'back', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   };
   const held = new Set();
-  const helm = { throttle: 0, rudder: 0, lastUsed: -Infinity };
+  const helm = { throttle: 0, rudder: 0, idleSeconds: Infinity };
   addEventListener('keydown', (event) => {
     const isControl = event.target instanceof HTMLInputElement && event.target.type === 'range';
     if (!STEERING[event.code] || isControl || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -249,10 +249,10 @@ async function main() {
   addEventListener('blur', () => held.clear());
 
   // Ease the engine and rudder to the held keys. Without a helmsman, cruise in a wide circle.
-  function steer(dt, now) {
+  function steer(dt) {
     const wants = (direction) => Number([...held].some((code) => STEERING[code] === direction));
-    if (held.size > 0) helm.lastUsed = now;
-    const cruising = now - helm.lastUsed > 8000;
+    helm.idleSeconds = held.size > 0 ? 0 : helm.idleSeconds + dt;
+    const cruising = helm.idleSeconds > 8;
     const throttle = cruising ? 0.35 : wants('ahead') - 0.5 * wants('back');
     const rudder = cruising ? 0.035 : 0.5 * (wants('right') - wants('left'));
     helm.throttle += limit(throttle - helm.throttle, -1.5 * dt, 1.5 * dt);
@@ -318,7 +318,7 @@ async function main() {
     last = clock;
     now = 1 - now;
     fitCanvas();
-    steer(dt, clock);
+    steer(dt);
     time = (time + dt) % REPEAT_TIME;
 
     // Ease the wind towards the slider, so the sea builds up instead of jumping.

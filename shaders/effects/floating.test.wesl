@@ -14,7 +14,7 @@ import gale_physics::effects::floating::{
     floating_step
 };
 import nibe_gpu::math::float::comparison::{approx_eq_abs_vec3f, approx_eq_rel_f32};
-import nibe_gpu::transforms::quaternion::quat_rotate;
+import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
 
 const upright = vec4f(0.0, 0.0, 0.0, 1.0);
 const still = FloatingWater(0.0, vec3f(0.0));
@@ -98,20 +98,34 @@ fn test_floating_buoyancy_creates_no_energy() -> vec2<bool> {
     return vec2(up > 5000.0, abs(up + back) < 2.0);
 }
 
-// A long object that tumbles freely keeps its energy of (1 * 1² + 10 * 2²) / 2 = 20.5 J, while its
-// spin moves from its y axis to its z axis and back.
-@expects(vec2(true))
-fn test_floating_step_keeps_energy() -> vec2<bool> {
+// Returns the energy of a long object after it tumbles freely for 10 s, and the most that it spun
+// around its z axis.
+fn tumble(spin: vec3f) -> vec2f {
     let body = FloatingBody(1.0, vec3f(1.0, 10.0, 10.0));
-    var state = FloatingState(vec3f(0.0), upright, vec3f(0.0), vec3f(1.0, 2.0, 0.0));
+    var state = FloatingState(vec3f(0.0), upright, vec3f(0.0), spin);
     var own_spin = vec3f(0.0);
     var most_z = 0.0;
-    for (var i = 0u; i < 2400u; i++) {
+    for (var i = 0u; i < 1200u; i++) {
         state = floating_step(state, body, FloatingLoad(), 0.0, 1.0 / 120.0);
-        own_spin = quat_rotate(vec4f(-state.orientation.xyz, state.orientation.w), state.spin);
+        own_spin = quat_rotate(quat_conjugate(state.orientation), state.spin);
         most_z = max(most_z, own_spin.z);
     }
-    return vec2(approx_eq_rel_f32(0.5 * dot(body.inertia, own_spin * own_spin), 20.5, 1e-3), most_z > 1.9);
+    return vec2f(0.5 * dot(body.inertia, own_spin * own_spin), most_z);
+}
+
+// A tumbling object keeps its energy of (1 * 1² + 10 * 2²) / 2 = 20.5 J, while its spin moves from
+// its y axis to its z axis and back. At 20 rad/s around x and y, it keeps 2200 J. Rounding in 1200
+// steps may change the energy by up to 1%.
+@expects(vec4(true))
+fn test_floating_step_keeps_energy() -> vec4<bool> {
+    let slow = tumble(vec3f(1.0, 2.0, 0.0));
+    let fast = tumble(vec3f(20.0, 20.0, 0.0));
+    return vec4(
+        approx_eq_rel_f32(slow.x, 20.5, 0.01),
+        slow.y > 1.9,
+        approx_eq_rel_f32(fast.x, 2200.0, 0.01),
+        fast.y > 19.0,
+    );
 }
 
 // The same box turned by the rotation vector (0.2, 0, 0.3), 0.4 m above the water. Counting which of
@@ -202,8 +216,7 @@ fn test_floating_step_tumbling() -> vec2<bool> {
     for (var i = 0u; i < 2000u; i++) {
         state = floating_step(state, body, FloatingLoad(), 0.0, 0.001);
     }
-    let back = vec4f(-state.orientation.xyz, state.orientation.w);
-    let own_spin = quat_rotate(back, state.spin);
+    let own_spin = quat_rotate(quat_conjugate(state.orientation), state.spin);
     return vec2(
         approx_eq_abs_vec3f(own_spin, vec3f(0.51978, 0.87740, 0.32254), 5e-3),
         approx_eq_abs_vec3f(quat_rotate(state.orientation, body.inertia * own_spin), vec3f(2.0, 0.6, 2.5), 5e-3),
