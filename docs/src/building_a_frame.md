@@ -40,6 +40,14 @@ Nibe's [distance functions with gradients](https://github.com/phayes/nibe/blob/m
 give the first two for spheres, boxes, capsules and their combinations. Pass their
 result to [`surface_from_grad_3d`](reference/collision/surface.md#surface_from_grad_3d).
 
+For a complicated shape, such as a rock or a statue, calculate its distances once and
+store them in a 3D grid. To sample the grid, blend the eight distances around a point
+with Nibe's `trilinear_grad`. For points outside the grid, sample the nearest place
+inside and pass the result to `sdf_extend_grad_3d`. The grid must contain the whole
+shape. The
+[rock example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/rock.wesl)
+shows both steps.
+
 Give moving shapes their velocity. Without it a shape still pushes objects out of the
 way, but doesn't carry them along or knock them away.
 

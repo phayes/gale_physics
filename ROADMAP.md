@@ -42,21 +42,19 @@ sparks and rain.
 Still to do: compare 32 and 64 points on a real generated tree, for looks and
 GPU time ([issue 4](https://github.com/phayes/gale_physics/issues/4)).
 
-## 3. Surfaces that remember
-
-Done:
+## 3. Surfaces that remember: done
 
 - Water ripples and wakes.
 - Footprints and tracks in snow, sand and mud.
 - Vegetation grids, which let distant plants share one coarse grid instead of
   simulating every blade.
 - Leaves that land on snow and float on water.
-- Demos of a pond, snow and a shared field of grass, where one moving shape
-  disturbs them all.
+- Collision with distances stored in a grid, including what happens outside it.
+- Demos of a pond, snow, a rock and a shared field of grass, where one moving
+  shape disturbs grass, leaves, water and snow.
 
-Still to do: collision with distance fields stored in textures or buffers,
-including what happens outside the stored area. This needs two functions in Nibe
-first.
+Still to do: a smoother crest of snow around a moving object. Loose material
+settles in the first free cell, which leaves jagged teeth beside the object.
 
 ## 4. Smoke and fire
 

@@ -55,8 +55,8 @@ not tested.
 ## See it move
 
 [`examples/shaders/`](examples/shaders) holds complete compute shaders for grass,
-leaves, sparks, rain, ropes, hair, ferns, trees, a flag, a pond and snow that react to
-one moving shape. The demo page runs them in a browser that supports WebGPU:
+leaves, sparks, rain, ropes, hair, ferns, trees, a flag, a pond, snow and a rock that
+share a scene with one moving shape. The demo page runs them in a browser that supports WebGPU:
 
 ```sh
 cargo run --example link_demo
