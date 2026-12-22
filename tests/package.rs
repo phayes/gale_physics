@@ -87,6 +87,33 @@ fn application_shaders_validate_without_extra_capabilities() {
 }
 
 #[test]
+fn building_blocks_do_not_depend_on_effects_or_scratch_memory() {
+    let library = root().join("shaders");
+    let effects = library.join("effects");
+    let (effects, blocks): (Vec<_>, Vec<_>) = shaders(&library)
+        .into_iter()
+        .partition(|file| file.starts_with(&effects));
+    assert!(!effects.is_empty() && !blocks.is_empty());
+
+    for file in blocks {
+        // Print the parsed module to drop comments, which may mention effects, and to
+        // normalize the spacing of paths.
+        let source = fs::read_to_string(&file).unwrap();
+        let module: wesl::syntax::TranslationUnit = source.parse().unwrap();
+        let imports: String = module.imports.iter().map(ToString::to_string).collect();
+        let code = module.to_string();
+        for name in ["effects", "scratch"] {
+            // An import can rename a module, so look for its name anywhere in the imports.
+            assert!(
+                !imports.contains(name) && !code.contains(&format!("{name}::")),
+                "{} uses {name}",
+                file.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn public_functions_take_values_and_have_a_consumer() {
     // The linker removes unused functions. Require a call in a test shader so each
     // public function reaches validation.

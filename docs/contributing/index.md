@@ -17,7 +17,7 @@ With the usual side-by-side checkouts, the same files are in
 
 - **No templates.** Write WESL directly in `shaders/`, with tests beside it in
   `*.test.wesl`. Write out 2D and 3D versions by hand and keep them together.
-  Constraints, solvers and islands are 3D only for now.
+  Constraints, solvers and connected effects such as ropes are 3D only for now.
 - **No documentation tags.** Leave out Nibe's `@family` and `@variant` lines.
 - **Links in comments** use a plain code span, such as `particle_step_3d`.
 
@@ -28,11 +28,16 @@ time step, a collision response, a constraint. Mathematics, geometry, noise and
 distance functions belong in Nibe. When Gale needs something general that Nibe
 lacks, add it to Nibe first.
 
+Put a module for one kind of object, such as a blade of grass or a rope, in
+`shaders/effects/`. The other folders hold the general building blocks. Effects
+may import those, but never the reverse.
+
 Gale functions:
 
 - take and return plain values. They never take pointers and never declare
-  buffers, textures or workgroup memory. Only modules in `islands/` use shared
-  memory, and only by borrowing it from `workgroup::scratch`;
+  buffers, textures or workgroup memory. Only modules in `effects/` may use
+  shared memory, and only by borrowing it from `workgroup::scratch`. Say so in
+  the module's introduction;
 - take the time step as `dt`, in seconds;
 - document the units of each parameter, and the range of inputs they support;
 - return the state unchanged when an input gives no usable direction, such as

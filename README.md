@@ -20,8 +20,8 @@ gameplay physics, use an engine such as Rapier or Jolt.
   units, the order of the steps, and limits on the time step.
 - Reference: [collision](https://phayes.github.io/gale_physics/reference/collision.html),
   [dynamics](https://phayes.github.io/gale_physics/reference/dynamics.html),
-  [fields](https://phayes.github.io/gale_physics/reference/fields.html) and
-  [strands](https://phayes.github.io/gale_physics/reference/strands.html).
+  [effects](https://phayes.github.io/gale_physics/reference/effects.html) and
+  [fields](https://phayes.github.io/gale_physics/reference/fields.html).
 
 ## Use Gale
 

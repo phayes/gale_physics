@@ -3,7 +3,7 @@
 
 import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_grad_3d};
 import gale_physics::dynamics::spring::SpringParams;
-import gale_physics::strands::blade::{
+import gale_physics::effects::blade::{
     BladeContactLimits,
     BladeShape,
     blade_contact,

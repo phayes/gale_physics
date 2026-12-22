@@ -1,7 +1,7 @@
 //! Draw the ground, capsule and simulated objects from the latest state buffers. The
 //! vertex shaders build the geometry without advancing the simulation.
 
-import gale_physics::strands::blade::blade_curve;
+import gale_physics::effects::blade::blade_curve;
 import nibe_gpu::animation::spring::SpringState_vec2f;
 import nibe_gpu::curve::bezier::{quadratic_bezier_point_vec3f, quadratic_bezier_tangent_vec3f};
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;

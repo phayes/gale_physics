@@ -11,7 +11,7 @@
 //! ```wesl
 //! import gale_physics::collision::surface::surface_from_grad_3d;
 //! import gale_physics::dynamics::spring::spring_from_stiffness;
-//! import gale_physics::strands::blade::{BladeContactLimits, BladeShape, blade_contact, blade_curve, blade_step};
+//! import gale_physics::effects::blade::{BladeContactLimits, BladeShape, blade_contact, blade_curve, blade_step};
 //! import nibe_gpu::animation::spring::SpringState_vec2f;
 //! import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
 //! import nibe_gpu::sdf::gradient::sdf_sphere_grad;

@@ -4,8 +4,8 @@
 //! grass. Both simulation and drawing recover each blade's shape from its index.
 
 import gale_physics::dynamics::spring::spring_from_stiffness;
+import gale_physics::effects::blade::{BladeContactLimits, BladeShape, blade_contact, blade_curve, blade_step};
 import gale_physics::fields::wind::wind_velocity;
-import gale_physics::strands::blade::{BladeContactLimits, BladeShape, blade_contact, blade_curve, blade_step};
 import nibe_gpu::animation::spring::SpringState_vec2f;
 import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
 import package::scene::{Scene, capsule_surface, field_size, random};
