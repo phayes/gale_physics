@@ -53,13 +53,17 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Trees with branches that curve | [`effects::rigged_tree`](reference/effects/rigged_tree.md) |
 | Ropes, cables and vines | [`effects::rope`](reference/effects/rope.md) |
 | Flags and curtains | [`effects::cloth`](reference/effects/cloth.md) |
+| Ripples and wakes on water | [`effects::water`](reference/effects/water.md) |
+| Tracks in snow, sand and mud | [`effects::soft_ground`](reference/effects/soft_ground.md) |
+| Large fields of distant plants | [`effects::vegetation`](reference/effects/vegetation.md) |
 | Your own connected objects | [`solvers::xpbd`](reference/solvers/xpbd.md) and [`constraints`](reference/constraints.md) |
 
 [Building a frame](building_a_frame.md) explains units, the order of the steps in
-a frame, and what limits the length of a step. The
-[example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders)
-put everything together: grass, leaves, sparks, rain, ropes, hair, ferns, trees and
-a flag that react to one moving shape.
+a frame, and what limits the length of a step.
+[Water, tracks and fields of grass](grids.md) explains effects that belong to a place.
+The [example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders)
+put everything together: grass, leaves, sparks, rain, ropes, hair, ferns, trees, a flag,
+a pond and snow that react to one moving shape.
 
 Effects react to your scene, but never push back on it. For gameplay physics, use
 an engine such as Rapier or Jolt.

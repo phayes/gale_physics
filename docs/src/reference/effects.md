@@ -7,3 +7,6 @@
 - [`plant`](effects/plant.md)
 - [`rigged_tree`](effects/rigged_tree.md)
 - [`rope`](effects/rope.md)
+- [`soft_ground`](effects/soft_ground.md)
+- [`vegetation`](effects/vegetation.md)
+- [`water`](effects/water.md)

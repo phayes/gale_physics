@@ -6,6 +6,7 @@
 
 - [Building a frame](building_a_frame.md)
 - [Ropes, cloth and plants](connected_objects.md)
+- [Water, tracks and fields of grass](grids.md)
 
 # WESL reference
 
@@ -26,6 +27,9 @@
   - [plant](reference/effects/plant.md)
   - [rigged_tree](reference/effects/rigged_tree.md)
   - [rope](reference/effects/rope.md)
+  - [soft_ground](reference/effects/soft_ground.md)
+  - [vegetation](reference/effects/vegetation.md)
+  - [water](reference/effects/water.md)
 - [fields](reference/fields.md)
   - [force](reference/fields/force.md)
   - [wind](reference/fields/wind.md)

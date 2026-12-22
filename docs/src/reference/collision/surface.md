@@ -111,6 +111,51 @@ Pass the velocity of the closest surface point in length units per second as
 `point - normal * distance`. For a spinning object evaluate
 `rigid_point_velocity_3d` there.
 
+### `surface_from_height_2d`
+
+```wesl
+@must_use
+public fn surface_from_height_2d(
+    height_above: f32,
+    slope: f32,
+    velocity: vec2f,
+) -> SurfaceSample_2d
+```
+
+Returns a sample of ground or water stored as heights, with y pointing up.
+
+Pass the point's height minus the surface's height directly below or above it as
+`height_above`, in length units. It is negative under the surface. `slope` is the
+surface's rise per length unit along x at that place. Keep it within ±1e18.
+
+The distance is exact for a flat or evenly sloping surface. Where the surface curves
+it is an estimate that gets better as the point gets closer.
+
+Pass the velocity of the surface in length units per second as `velocity`.
+
+### `surface_from_height_3d`
+
+```wesl
+@must_use
+public fn surface_from_height_3d(
+    height_above: f32,
+    slope: vec2f,
+    velocity: vec3f,
+) -> SurfaceSample_3d
+```
+
+Returns a sample of ground or water stored as heights, with y pointing up.
+
+Pass the point's height minus the surface's height directly below or above it as
+`height_above`, in length units. It is negative under the surface. `slope` is the
+surface's rise per length unit along x and z at that place, for example from
+`nibe_gpu::diff::stencil::central_gradient_2d`. Keep both slopes within ±1e18.
+
+The distance is exact for a flat or evenly sloping surface. Where the surface curves
+it is an estimate that gets better as the point gets closer.
+
+Pass the velocity of the surface in length units per second as `velocity`.
+
 ### `surface_nearest_2d`
 
 ```wesl

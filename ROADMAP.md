@@ -44,15 +44,19 @@ GPU time ([issue 4](https://github.com/phayes/gale_physics/issues/4)).
 
 ## 3. Surfaces that remember
 
+Done:
+
 - Water ripples and wakes.
 - Footprints and tracks in snow, sand and mud.
-- Displacement fields, which let distant vegetation share one coarse grid
-  instead of simulating every blade.
-- Collision with distance fields stored in textures or buffers, including what
-  happens outside the stored area.
+- Vegetation grids, which let distant plants share one coarse grid instead of
+  simulating every blade.
+- Leaves that land on snow and float on water.
+- Demos of a pond, snow and a shared field of grass, where one moving shape
+  disturbs them all.
 
-**Goal:** one moving shape disturbs grass, loose leaves and water in the same
-scene.
+Still to do: collision with distance fields stored in textures or buffers,
+including what happens outside the stored area. This needs two functions in Nibe
+first.
 
 ## 4. Smoke and fire
 
