@@ -88,9 +88,12 @@ public struct Wind {
 @must_use
 public fn wind_advance(wind: Wind, dt: f32) -> Wind {
     // Discard whole periods before adding the movement so a long step preserves small
-    // drift values. `fract` keeps fast math from combining the two wraps.
-    let movement = wind.period * fract(wind.velocity * dt / wind.period);
-    let travelled = wind.drift + movement;
+    // drift values. Rounding to the nearest whole number hides small errors in the division,
+    // which some GPUs make even when the result should be exact. `fma` keeps fast math from
+    // adding the drift before the periods are gone.
+    let movement = wind.velocity * dt;
+    let remainder = fma(-wind.period, round(movement / wind.period), movement);
+    let travelled = wind.drift + remainder;
     var next = wind;
     next.drift = travelled - wind.period * floor(travelled / wind.period);
     return next;
