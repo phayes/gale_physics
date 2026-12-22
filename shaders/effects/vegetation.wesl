@@ -55,8 +55,9 @@
 //! Cells of 0.25 to 0.5 m suit grass. A cell only notices objects that touch its sample
 //! plant, so a narrow object can slip between two plants. The example widens the ball
 //! sideways by 0.71 cells, half the diagonal of a cell, which catches it between upright
-//! plants. Plants then react up to that much too early. The normal's sideways length keeps
-//! an object that passes overhead from bending them.
+//! plants. Plants then react up to that much too early. The normal's sideways length makes
+//! this smaller for an object above the plants, but one that passes just over the tips can
+//! still bend them a little.
 //!
 //! This is only a rule of thumb. Plants that lean apart leave wider gaps, and an object lower
 //! than the tips can pass below the tested point. For low objects, also test the middle of
@@ -98,7 +99,7 @@ public fn vegetation_shape(root: vec3f, length: f32) -> GrassShape {
 ///
 /// Get `shape` from `vegetation_shape`. `acceleration`, `spring` and `dt` work as in
 /// `gale_physics::effects::grass::grass_step`, and the tip obeys the same bend limit. In
-/// addition, `spring.omega` squared times the length must stay below 1e38.
+/// addition, keep `spring.omega` between 1e-12 and 1e15.
 ///
 /// `recovery` is how fast the lean fades, per second. Must be nonnegative. After
 /// `1 / recovery` seconds about a third of it is left. At 0, trampled plants stay down.
@@ -128,8 +129,12 @@ public fn vegetation_step(
 /// cell.lean)`. `t` and `radius` work as in `gale_physics::effects::grass::grass_contact`. If
 /// the object doesn't touch the resting plant, the lean stays the same.
 ///
+/// The plant moves out as `grass_contact` would move it, so the same limits apply. It stops
+/// at its bend limit, even inside a deep object. An object that presses straight down on an
+/// upright resting plant doesn't trample it, even while wind bends the plant.
+///
 /// `rate` is how fast the plants give in, per second. Must be nonnegative. After `1 / rate`
-/// seconds, the lean has covered about two thirds of the way out of the object.
+/// seconds, the lean has covered about two thirds of the way that contact can move it.
 @must_use
 public fn vegetation_trample(
     shape: GrassShape,
@@ -144,7 +149,7 @@ public fn vegetation_trample(
     let resting = SpringState_vec2f(cell.lean, vec2f(0.0));
     let limits = GrassContactLimits(shape.length, 0.0);
     let clear = grass_contact(shape, resting, t, radius, surface, limits).position;
-    return VegetationCell(cell.sway, mix(clear, cell.lean, exp(-rate * dt)));
+    return VegetationCell(cell.sway, cell.lean + (clear - cell.lean) * (1.0 - exp(-rate * dt)));
 }
 
 /// Returns the tip offset of one plant from the bend of the grid at its root. Pass the
