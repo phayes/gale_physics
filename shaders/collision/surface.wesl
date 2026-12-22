@@ -36,7 +36,7 @@ public struct SurfaceSample_3d {
     /// and positive outside.
     distance: f32,
     /// Outward unit vector at the closest surface point. Use zero for an unknown
-    /// direction. Contact functions then leave the particle unchanged.
+    /// direction. Contact functions then treat the particle as not touching.
     normal: vec3f,
     /// Velocity at that surface point in length units per second.
     velocity: vec3f,

@@ -4,6 +4,7 @@ import gale_physics::collision::contact::{
     ContactMaterial,
     contact_correction_2d,
     contact_correction_3d,
+    contact_project_3d,
     contact_resolve_2d,
     contact_resolve_3d
 };
@@ -15,6 +16,7 @@ import gale_physics::dynamics::particle::{ParticleState_2d, ParticleState_3d};
 @group(0) @binding(2) var<storage, read_write> states: array<ParticleState_3d>;
 
 const radius = 0.1;
+const contact_dt = 1.0 / 600.0;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -44,6 +46,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         radius,
         SurfaceSample_3d(state.position.x, vec3f(1.0, 0.0, 0.0), vec3f(0.0)),
         material.max_correction,
+    );
+
+    // Move without a solver, then derive the velocity from the distance covered.
+    let moved = state.position + state.velocity * contact_dt;
+    state = contact_project_3d(
+        moved,
+        state.position,
+        radius,
+        SurfaceSample_3d(moved.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0)),
+        material.friction,
+        material.max_correction,
+        contact_dt,
     );
     states[id.x] = state;
 }

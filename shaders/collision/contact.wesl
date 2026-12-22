@@ -26,7 +26,8 @@
 //! - A particle can pass through a thin object if it travels farther than its diameter
 //!   plus the object's thickness in one step.
 //! - Bounces can grow higher over time when restitution is close to 1.
-//! - A particle held on a slope by friction can creep downhill.
+//! - A particle held on a slope by friction can creep downhill. `contact_project_3d`
+//!   avoids this for particles that don't need to bounce.
 
 import gale_physics::collision::surface::{SurfaceSample_2d, SurfaceSample_3d};
 import gale_physics::dynamics::particle::{ParticleState_2d, ParticleState_3d};
@@ -191,4 +192,96 @@ public fn contact_resolve_3d(
     let rebound = rebound_speed(approach_speed, material);
     let kept = sliding_kept(length(sliding), approach_speed + rebound, material.friction);
     return ParticleState_3d(position, surface.velocity + (sliding * kept + surface.normal * rebound));
+}
+
+/// Returns the position and velocity of a round particle after contact, for particles
+/// that are also held by constraints such as the links of a rope. Use
+/// `contact_resolve_3d` for free particles that should bounce.
+///
+/// A constraint solver moves positions directly, so the velocity must be worked out
+/// from where the particle ended up. Call this once per particle, last in each step. A
+/// second call would count the first one's push as motion. Where several surfaces are
+/// close, choose one with `surface_nearest_3d`.
+///
+/// - `position` is where the solver put the particle.
+/// - `previous` is where it was at the start of the step.
+/// - `surface` is sampled at `position`, with a moving surface where it is at the end of
+///   the step.
+/// - `radius` is a nonnegative length.
+/// - `friction` is a nonnegative coefficient.
+/// - `max_correction` is the greatest length of older overlap to remove in one step. It
+///   must be nonnegative.
+/// - `dt` is the length of the step in seconds and must be positive.
+///
+/// Without overlap, or with a zero normal, the result is `position` with velocity
+/// `(position - previous) / dt`. With overlap:
+///
+/// - Undo the part of this step's motion that went into the surface. There is no bounce.
+/// - Reduce this step's sliding by at most `friction` times the distance undone. On a
+///   slope that friction can hold, a resting particle stays in place apart from rounding.
+/// - Set the velocity to the motion that remains, divided by `dt`. After a landing it can
+///   still point into the surface, because the particle first crossed a gap. The next
+///   step removes that part.
+/// - Push the particle out of any overlap left from before this step, by at most
+///   `max_correction`. This does not change the velocity, so a particle that starts
+///   inside an object is not launched out of it.
+///
+/// Sliding and approach are relative to the surface, so a moving surface carries the
+/// particle along. The distance moved into the surface is measured along `normal`. This
+/// is exact for a flat surface that moves without turning, and an estimate for others.
+///
+/// ### Precision
+///
+/// Motion smaller than the spacing of `f32` values at `position` is lost. At a coordinate
+/// of 1000 and 600 steps per second, a particle released from rest never starts to fall.
+/// Keep coordinates small by measuring them from a point near the object. The distances
+/// that the particle and the surface move in one step must be zero or between 2^-60 and
+/// 2^60. Friction may treat sliding of less than 2^-60 in one step as no sliding.
+@must_use
+public fn contact_project_3d(
+    position: vec3f,
+    previous: vec3f,
+    radius: f32,
+    surface: SurfaceSample_3d,
+    friction: f32,
+    max_correction: f32,
+    dt: f32,
+) -> ParticleState_3d {
+    if surface.distance > radius || all(surface.normal == vec3f(0.0)) {
+        return ParticleState_3d(position, (position - previous) / dt);
+    }
+
+    // Split this step's motion relative to the surface into approach and sliding.
+    let carried = surface.velocity * dt;
+    let relative = (position - previous) - carried;
+    let approach = -dot(relative, surface.normal);
+    let sliding = relative + surface.normal * approach;
+
+    // Undoing this step's approach affects friction and velocity. Removing older overlap
+    // only moves the particle.
+    let overlap = max(radius - surface.distance, 0.0);
+    let stopped = clamp(approach, 0.0, overlap);
+    let older_overlap = surface.normal * min(overlap - stopped, max_correction);
+
+    var correction = surface.normal * stopped;
+    let limit = friction * stopped;
+    if limit > 0.0 {
+        let sliding_distance = length(sliding);
+        if limit < sliding_distance {
+            correction -= sliding * (limit / sliding_distance);
+        } else if stopped < approach {
+            correction -= sliding;
+        } else {
+            // The surface holds the particle completely. Start from `previous` so a
+            // particle at rest on a still surface returns to it exactly.
+            return ParticleState_3d(previous + (carried + older_overlap), surface.velocity);
+        }
+    }
+
+    // Add only the corrections, so a fast surface does not round away the particle's own
+    // motion.
+    return ParticleState_3d(
+        position + (correction + older_overlap),
+        ((position - previous) + correction) / dt,
+    );
 }
