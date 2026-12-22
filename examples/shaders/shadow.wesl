@@ -1,11 +1,9 @@
 //! Let solid objects cast soft shadows in the light of the campfire.
 
-import nibe_gpu::filtering::dither::bayer_threshold;
 import nibe_gpu::geom::box::{Box_3d_f32, box_ray_interval_3d};
 import nibe_gpu::light::soft_shadow::{
     soft_shadow_begin,
     soft_shadow_done,
-    soft_shadow_jitter,
     soft_shadow_point,
     soft_shadow_step,
     soft_shadow_visibility
@@ -18,17 +16,14 @@ import package::pond::{pond_low, pond_size, pond_spacing, pond_wall, pond_wall_t
 import package::rock::{rock_centre, rock_low, rock_surface};
 import package::scene::Scene;
 
-// Most steps along one ray, and the shortest step in metres. Few rays need more than 10.
-const shadow_steps = 32u;
+// Most steps along one ray, and the shortest step in metres.
+const shadow_steps = 48u;
 const shadow_step = 0.05;
 
 /// Returns how much of the firelight reaches `point`, from 0 in full shadow to 1 in full light. By
 /// day it is always 1, because the fire is too faint to cast a visible shadow.
-///
-/// Pass the position of the pixel as `pixel`. Neighbouring pixels sample different places, which turns
-/// bands in the soft edges into fine noise.
 @must_use
-public fn fire_visibility(scene: Scene, point: vec3f, pixel: vec2u) -> f32 {
+public fn fire_visibility(scene: Scene, point: vec3f) -> f32 {
     let light_distance = distance(point, campfire.light_centre);
     if scene.has_fire == 0u || scene.night == 0.0 || light_distance >= firelight_range {
         return 1.0;
@@ -42,16 +37,17 @@ public fn fire_visibility(scene: Scene, point: vec3f, pixel: vec2u) -> f32 {
         return 1.0;
     }
 
-    // Step towards the fire and watch how closely the ray passes the objects.
+    // Step towards the fire and watch how closely the ray passes the objects. Lengthen the shortest step
+    // for distant points, because a ray that runs out of steps would count as lit.
+    let start = max(blockers.start, shadow_step);
     var ray = soft_shadow_begin(
         point,
         campfire.light_centre,
         campfire.light_radius,
-        max(blockers.start, shadow_step),
-        shadow_step,
+        start,
+        max(shadow_step, (light_distance - start) / f32(shadow_steps - 1u)),
         light_distance,
     );
-    ray = soft_shadow_jitter(ray, bayer_threshold(pixel, 4u));
     for (var i = 0u; i < shadow_steps && !soft_shadow_done(ray); i++) {
         ray = soft_shadow_step(ray, blocker_distance(scene, blockers, soft_shadow_point(ray)));
     }

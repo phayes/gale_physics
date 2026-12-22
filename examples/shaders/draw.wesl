@@ -79,7 +79,7 @@ struct Vertex {
 // Returns a vertex of a thin object, such as a blade of grass, that catches light from all sides.
 fn vertex(point: vec3f, colour: vec3f, alpha: f32) -> Vertex {
     // Many thin objects overlap, so one shadow for each vertex is cheaper than one for each pixel.
-    let firelit = fire_visibility(scene, point, vec2u(0u));
+    let firelit = fire_visibility(scene, point);
     return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour, alpha), point, colour, vec3f(0.0), 0.0, firelit);
 }
 
@@ -619,7 +619,7 @@ fn paint(input: Vertex) -> @location(0) vec4f {
     let normal = normalize_or_zero_vec3f(input.normal);
     var fire = firelight(scene, input.point, normal) * input.firelit;
     if any(normal != vec3f(0.0)) && any(fire > vec3f(0.004)) {
-        fire *= fire_visibility(scene, input.point, vec2u(input.position.xy));
+        fire *= fire_visibility(scene, input.point);
     }
     let lit = lit_colour(scene, input.daylight.rgb, input.colour, fire);
     let colour = mix(lit, input.daylight.rgb, input.glow);

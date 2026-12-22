@@ -100,8 +100,12 @@ fn scene_distance(point: vec3f) -> f32 {
 // Returns 0 in full shadow and 1 in full light. Multiply the firelight at `point` by it.
 fn fire_visibility(point: vec3f, fire: vec3f, light: FlameLight) -> f32 {
     let centre = fire + light.centre;
-    var ray = soft_shadow_begin(point, centre, light.radius, 0.05, 0.05, distance(point, centre));
-    for (var i = 0u; i < 32u && !soft_shadow_done(ray); i++) {
+    let far = distance(point, centre);
+
+    // Make the shortest step long enough to reach the fire within 48 steps. A ray that runs out of
+    // steps counts as lit.
+    var ray = soft_shadow_begin(point, centre, light.radius, 0.05, max(0.05, far / 47.0), far);
+    for (var i = 0u; i < 48u && !soft_shadow_done(ray); i++) {
         ray = soft_shadow_step(ray, scene_distance(soft_shadow_point(ray)));
     }
     return soft_shadow_visibility(ray);
@@ -111,13 +115,16 @@ fn fire_visibility(point: vec3f, fire: vec3f, light: FlameLight) -> f32 {
 - **Leave out the fire's logs and stones**, and the ground if it is flat.
 - **Only calculate shadows where the firelight is visible.** Skip them by day and far from
   the fire.
-- **Make far objects cheap.** Away from a complex shape, the distance to a box around it is
-  enough. Switch to the exact distance once the box is nearer than the light's radius.
+- **Skip rays that hit nothing.** Most rays pass far from every object. Test them against a
+  box around each object first, extended by the light's radius, and only step through the
+  distances if one is hit.
+- **Work out one shadow per vertex for grass.** Many blades overlap on the screen, so one
+  shadow per pixel costs much more.
 
 Grass, leaves and other things without a distance function receive shadows but don't cast
 them. Shadows of thin walls can be too light. The
 [shadow example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/shadow.wesl)
-includes a stored distance field and hides bands in the soft edges.
+does all of this and includes a stored distance field.
 
 ## Keep it fast
 
