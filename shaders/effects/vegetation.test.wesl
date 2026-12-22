@@ -154,6 +154,15 @@ fn test_vegetation_bend_turns_and_scales() -> vec2<bool> {
     );
 }
 
+// A plant that grows at right angles to a slope of 30 degrees. Its side runs up the slope,
+// along (0.866, 0.5, 0). A level bend of 0.8 along x becomes 0.8 * 0.8660254 along it, and a
+// bend along z stays the same.
+@expects(true)
+fn test_vegetation_bend_on_slope() -> bool {
+    let shape = GrassShape(vec3f(0.0), 1.0, vec3f(0.8660254, 0.5, 0.0), vec3f(0.0, 0.0, 1.0), vec3f(-0.5, 0.8660254, 0.0));
+    return approx_eq_abs_vec2f(vegetation_bend(shape, vec2f(0.8, 0.3), 1.0), vec2f(0.69282032, 0.3), 1e-6);
+}
+
 // A wall moves along x at 1 unit per second and pushes the plant ahead of it for half a
 // second, to x = 0.5. Its normal is horizontal, so the tip follows it exactly.
 //

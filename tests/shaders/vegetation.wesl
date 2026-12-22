@@ -23,6 +23,12 @@ const grid_length = 0.5;
 @group(0) @binding(2) var<storage> blades: array<GrassShape>;
 @group(0) @binding(3) var<storage, read_write> tips: array<vec4f>;
 
+// Widen the ball beside the plants, so it cannot slip between two of them, but not above
+// them. The normal points away from the ball.
+fn contact_radius(normal: vec3f) -> f32 {
+    return 0.71 * spacing * max(length(normal.xz) + min(normal.y, 0.0), 0.0);
+}
+
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= min(arrayLength(&cells), size.x * size.y) {
@@ -32,16 +38,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let shape = vegetation_shape(vec3f(place.x, 0.0, place.y), grid_length);
     var cell = vegetation_step(shape, cells[id.x], vec3f(3.0, 0.0, 1.0), SpringParams(5.0, 0.3), 0.05, 0.016);
 
-    // Widen the ball sideways so it cannot slip between two plants.
+    // Bend the plants away from the ball.
     let tip = quadratic_bezier_point_vec3f(grass_curve(shape, cell.sway.position), 1.0);
     let surface = surface_from_grad_3d(sdf_sphere_grad(tip - ball.xyz, ball.w), vec3f(1.0, 0.0, 0.0));
-    let radius = 0.71 * spacing * length(surface.normal.xz);
+    let radius = contact_radius(surface.normal);
     cell.sway = grass_contact(shape, cell.sway, 1.0, radius, surface, GrassContactLimits(0.1, 5.0));
 
     // Move the place where the plants rest out of the ball.
     let rest = quadratic_bezier_point_vec3f(grass_curve(shape, cell.lean), 1.0);
     let rest_surface = surface_from_grad_3d(sdf_sphere_grad(rest - ball.xyz, ball.w), vec3f(1.0, 0.0, 0.0));
-    let rest_radius = 0.71 * spacing * length(rest_surface.normal.xz);
+    let rest_radius = contact_radius(rest_surface.normal);
     cell = vegetation_trample(shape, cell, 1.0, rest_radius, rest_surface, 4.0, 0.016);
     cells[id.x] = cell;
 

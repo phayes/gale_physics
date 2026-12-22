@@ -28,14 +28,19 @@
 //!     // Bend the plants away from the ball.
 //!     let tip = quadratic_bezier_point_vec3f(grass_curve(shape, next.sway.position), 1.0);
 //!     let surface = surface_from_grad_3d(sdf_sphere_grad(tip - ball, 0.3), ball_velocity);
-//!     let radius = 0.71 * 0.25 * length(surface.normal.xz);
+//!     let radius = contact_radius(surface.normal);
 //!     next.sway = grass_contact(shape, next.sway, 1.0, radius, surface, GrassContactLimits(0.1, 5.0));
 //!
 //!     // Leave a path. Skip this for plants that spring back fully.
 //!     let rest = quadratic_bezier_point_vec3f(grass_curve(shape, next.lean), 1.0);
 //!     let rest_surface = surface_from_grad_3d(sdf_sphere_grad(rest - ball, 0.3), ball_velocity);
-//!     let rest_radius = 0.71 * 0.25 * length(rest_surface.normal.xz);
+//!     let rest_radius = contact_radius(rest_surface.normal);
 //!     return vegetation_trample(shape, next, 1.0, rest_radius, rest_surface, 4.0, dt);
+//! }
+//!
+//! // Widen the ball beside the plants, but not above them. The normal points away from it.
+//! fn contact_radius(normal: vec3f) -> f32 {
+//!     return 0.71 * 0.25 * max(length(normal.xz) + min(normal.y, 0.0), 0.0);
 //! }
 //! ```
 //!
@@ -55,9 +60,8 @@
 //! Cells of 0.25 to 0.5 m suit grass. A cell only notices objects that touch its sample
 //! plant, so a narrow object can slip between two plants. The example widens the ball
 //! sideways by 0.71 cells, half the diagonal of a cell, which catches it between upright
-//! plants. Plants then react up to that much too early. The normal's sideways length makes
-//! this smaller for an object above the plants, but one that passes just over the tips can
-//! still bend them a little.
+//! plants. Plants then react up to that much too early. Don't widen an object that is above
+//! the tips. Otherwise it would flatten plants that it only passes over.
 //!
 //! This is only a rule of thumb. Plants that lean apart leave wider gaps, and an object lower
 //! than the tips can pass below the tested point. For low objects, also test the middle of
@@ -128,7 +132,8 @@ public fn vegetation_step(
 ///
 /// Sample `surface` on the resting plant, at the point `t` of `grass_curve(shape,
 /// cell.lean)`. `t` and `radius` work as in `gale_physics::effects::grass::grass_contact`. If
-/// the object doesn't touch the resting plant, the lean stays the same.
+/// the object doesn't touch the resting plant, the lean stays the same. The velocity of
+/// `surface` has no effect.
 ///
 /// The plant moves out as `grass_contact` would move it, so the same limits apply. It stops
 /// at its bend limit, even inside a deep object. An object that presses straight down on an
