@@ -12,6 +12,17 @@ gameplay physics, use an engine such as Rapier or Jolt.
 
 **Status:** early development. Expect breaking changes.
 
+## Read the book
+
+- [The Gale book](https://phayes.github.io/gale_physics/): what Gale does, and
+  a first shader.
+- [Building a frame](https://phayes.github.io/gale_physics/building_a_frame.html):
+  units, the order of the steps, and limits on the time step.
+- Reference: [collision](https://phayes.github.io/gale_physics/reference/collision.html),
+  [dynamics](https://phayes.github.io/gale_physics/reference/dynamics.html),
+  [fields](https://phayes.github.io/gale_physics/reference/fields.html) and
+  [strands](https://phayes.github.io/gale_physics/reference/strands.html).
+
 ## Use Gale
 
 Gale builds on [Nibe](https://github.com/phayes/nibe) and

@@ -1,0 +1,60 @@
+name: Book
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'shaders/**'
+      - '!shaders/**/*.test.wesl'
+      - 'docs/**'
+      - '!docs/contributing/**'
+      - '.github/workflows/book.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+# Let a deploy in progress finish. Skip queued runs that a newer one replaces.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      MDBOOK_VERSION: v0.5.4
+      RUST_SCRIPT_VERSION: 0.36.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install mdBook and rust-script
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL "https://github.com/rust-lang/mdBook/releases/download/${MDBOOK_VERSION}/mdbook-${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$RUNNER_TEMP/bin"
+          curl -sSfL "https://github.com/fornwall/rust-script/releases/download/${RUST_SCRIPT_VERSION}/rust-script-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check that the committed reference is up to date
+        run: |
+          rust-script docs/scripts/build_docs.rs
+          changes="$(git status --porcelain -- docs/src)"
+          if [ -n "$changes" ]; then
+            echo "::error::Run 'rust-script docs/scripts/build_docs.rs' and commit the result."
+            echo "$changes"
+            git diff -- docs/src
+            exit 1
+          fi
+      - run: mdbook build docs
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/book
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
