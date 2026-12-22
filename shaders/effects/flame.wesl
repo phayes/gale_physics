@@ -67,7 +67,8 @@
 //! rhythm, so the picture as a whole hardly ever repeats. Flames taller than about 2 m billow and
 //! roll in ways this doesn't show.
 //!
-//! Keep all lengths and speeds between 0.001 and 10,000.
+//! Keep the size and rise speed of a flame between 0.001 and 10,000, and wind and distances below
+//! 10,000.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import nibe_gpu::animation::spring::{SpringState_vec2f, damped_spring_vec2f};
@@ -146,7 +147,7 @@ const widest = 3.0;
 const highest = 1.6;
 
 /// Returns the state after `dt` seconds in air that moves at `air_velocity` metres per second. `dt`
-/// must be from 0 to 10,000 times `height / rise_speed`.
+/// must be 0, or from a millionth to 1,000 times `height / rise_speed`.
 ///
 /// Sample the wind about halfway up the flame, without the hot air of the fire itself. In steady
 /// wind the flame settles where it leans sideways by the wind speed divided by
@@ -164,7 +165,10 @@ public fn flame_step(state: FlameState, flame: Flame, air_velocity: vec3f, dt: f
     let lean = damped_spring_vec2f(state.lean.position, state.lean.velocity, goal, 2.6 * crossings_per_second, 0.45, dt);
 
     let time = wrap_to_period_f32(state.time + crossings_per_second * dt, pattern_period);
-    return FlameState(lean, time, wrap_to_period_f32(state.phase + flicker_rate(flame) * dt, 1.0));
+
+    // Drop whole flickers first, so that a long step doesn't round away the phase.
+    let flicker = fract(flicker_rate(flame) * dt);
+    return FlameState(lean, time, wrap_to_period_f32(state.phase + flicker, 1.0));
 }
 
 /// Returns the gas at a point. Set `offset` to the point minus the centre of the flame's base.
