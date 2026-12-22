@@ -40,6 +40,7 @@ import package::pond::{
 import package::rain::Drop;
 import package::rock::{rock_centre, rock_covers, rock_surface};
 import package::scene::{Scene, meadow_share, random};
+import package::shadow::fire_visibility;
 import package::smoke_trail::{Puff, puffs_per_trail, smoke_life};
 import package::snow::{snow_covers, snow_first, snow_level, snow_nearest_cell, snow_size, snow_spacing};
 import package::swing::{points_per_swing, swing_has_knot, swing_origin, swing_radius};
@@ -71,16 +72,20 @@ struct Vertex {
     @location(3) normal: vec3f,
     // 1 for things that give off their own light, otherwise 0.
     @location(4) glow: f32,
+    // Share of the firelight that reaches a thin object. Other surfaces find it for each pixel.
+    @location(5) firelit: f32,
 }
 
 // Returns a vertex of a thin object, such as a blade of grass, that catches light from all sides.
 fn vertex(point: vec3f, colour: vec3f, alpha: f32) -> Vertex {
-    return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour, alpha), point, colour, vec3f(0.0), 0.0);
+    // Many thin objects overlap, so one shadow for each vertex is cheaper than one for each pixel.
+    let firelit = fire_visibility(scene, point, vec2u(0u));
+    return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour, alpha), point, colour, vec3f(0.0), 0.0, firelit);
 }
 
 // Returns a vertex of an opaque surface. Multiply its colour by `light` to get the colour in daylight.
 fn surface_vertex(point: vec3f, normal: vec3f, colour: vec3f, light: f32) -> Vertex {
-    return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour * light, 1.0), point, colour, normal, 0.0);
+    return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour * light, 1.0), point, colour, normal, 0.0, 1.0);
 }
 
 // Returns a vertex of a flat sheet that looks the same from both sides.
@@ -275,7 +280,7 @@ fn charred_vertex(point: vec3f, normal: vec3f, ash: f32) -> Vertex {
 
     // Glow where a slowly drifting noise is high. Less air reaches the outside, so it stays dark.
     let offset = (point - campfire_centre) / campfire_radius;
-    let patches = gradient_noise_3d(5.0 * offset + vec3f(0.0, 0.25 * f32(scene.frame) / 60.0, 0.0), 11u);
+    let patches = gradient_noise_3d(5.0 * offset + vec3f(0.0, 0.25 * campfire.glow_time, 0.0), 11u);
     let inside = 1.0 - smoothstep(0.4, 1.2, length(offset));
     let heat = smoothstep(0.0, 0.5, patches + 0.35 * inside - 0.25 * normal.y) * inside;
     if scene.has_fire != 0u {
@@ -612,7 +617,11 @@ fn is_covered(place: vec2f) -> bool {
 @fragment
 fn paint(input: Vertex) -> @location(0) vec4f {
     let normal = normalize_or_zero_vec3f(input.normal);
-    let lit = lit_colour(scene, input.daylight.rgb, input.colour, firelight(scene, input.point, normal));
+    var fire = firelight(scene, input.point, normal) * input.firelit;
+    if any(normal != vec3f(0.0)) && any(fire > vec3f(0.004)) {
+        fire *= fire_visibility(scene, input.point, vec2u(input.position.xy));
+    }
+    let lit = lit_colour(scene, input.daylight.rgb, input.colour, fire);
     let colour = mix(lit, input.daylight.rgb, input.glow);
 
     // Blend distant colours towards the sky while preserving opacity.

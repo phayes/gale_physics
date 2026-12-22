@@ -26,8 +26,8 @@ In each frame, after advancing the wind:
    fire, add [`flame_push`](reference/effects/flame.md#flame_push).
 2. Build a [`Plume`](reference/fields/plume.md#plume) that leans like the flames: use the
    position in `FlameState.lean` as its `lean`, and `rise_speed` as its `speed`.
-3. Call [`pop_step`](reference/effects/ember.md#pop_step) once, and start a burst of embers
-   for each pop.
+3. Draw the number of [pops](reference/effects/ember.md#pops) in this frame, and start a burst
+   of embers for each.
 4. Move the embers with
    [`particle_step_3d`](reference/dynamics/particle.md#particle_step_3d). Pass the wind plus
    [`plume_velocity`](reference/fields/plume.md#plume_velocity) as the velocity of the
@@ -77,6 +77,50 @@ the lights of your engine. If your engine has shadows for such lights, they danc
 fire. Leave out the fire's own logs, which would block the light at its source.
 
 After a pop, brighten the light for a moment.
+
+## Cast shadows
+
+If your engine has no shadows for the fire, use the distance functions that you already
+have for collisions. Nibe's `light::soft_shadow` steps from a lit point towards the fire and
+watches how closely it passes the objects. This gives soft edges that sharpen where an
+object touches the ground.
+
+Write a function that returns the distance to the nearest object, and call it in the loop:
+
+```wesl
+import gale_physics::effects::flame::FlameLight;
+import nibe_gpu::light::soft_shadow::{
+    soft_shadow_begin, soft_shadow_done, soft_shadow_point, soft_shadow_step, soft_shadow_visibility,
+};
+import nibe_gpu::sdf::primitives::{sdf_capsule_3d, sdf_sphere};
+
+// Replace this with your own objects. Take the smallest of their distances.
+fn scene_distance(point: vec3f) -> f32 {
+    let person = sdf_capsule_3d(point, vec3f(1.0, 0.3, 0.0), vec3f(1.0, 1.4, 0.0), 0.3);
+    return min(person, sdf_sphere(point - vec3f(-1.5, 0.2, 0.5), 0.5));
+}
+
+// Returns 0 in full shadow and 1 in full light. Multiply the firelight at `point` by it.
+fn fire_visibility(point: vec3f, fire: vec3f, light: FlameLight) -> f32 {
+    let centre = fire + light.centre;
+    var ray = soft_shadow_begin(point, centre, light.radius, 0.05, 0.05, distance(point, centre));
+    for (var i = 0u; i < 32u && !soft_shadow_done(ray); i++) {
+        ray = soft_shadow_step(ray, scene_distance(soft_shadow_point(ray)));
+    }
+    return soft_shadow_visibility(ray);
+}
+```
+
+- **Leave out the fire's logs and stones**, and the ground if it is flat.
+- **Only calculate shadows where the firelight is visible.** Skip them by day and far from
+  the fire.
+- **Make far objects cheap.** Away from a complex shape, the distance to a box around it is
+  enough. Switch to the exact distance once the box is nearer than the light's radius.
+
+Grass, leaves and other things without a distance function receive shadows but don't cast
+them. Shadows of thin walls can be too light. The
+[shadow example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/shadow.wesl)
+includes a stored distance field and hides bands in the soft edges.
 
 ## Keep it fast
 

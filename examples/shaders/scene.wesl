@@ -48,7 +48,7 @@ public struct Scene {
     mist_drift: vec3f,
 }
 
-/// Uniform data for one fixed step of the pond and snow simulations. A frame can contain zero
+/// Uniform data for one fixed step of the pond, snow and mist simulations. A frame can contain zero
 /// or more steps. Match this layout when writing the buffer in `demo/main.js`.
 public struct GridStep {
     /// Time to simulate in this step, in seconds.

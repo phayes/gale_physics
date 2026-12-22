@@ -34,9 +34,10 @@ const EFFECTS = {
   flag: { entry: 'step_flag', stride: 32, binding: 9, count: () => 32 * 16, perGroup: 512, vertices: 6, scratch: true },
 };
 
-// Run pond, snow and mist at a fixed step length. The mist has no mesh, because `volume.wesl` draws it. For each step, dispatch the entry points in
+// Run pond, snow and mist at a fixed step length. For each step, dispatch the entry points in
 // `passes` in order, including repeated passes. Each pass reads one buffer and writes the
-// other, then swaps their roles. Match `size` to the stored grid dimensions in the shader.
+// other, then swaps their roles. Match `size` to the stored grid dimensions in the shader. The mist
+// has no mesh, because `volume.wesl` draws it.
 const GRIDS = {
   pond: { passes: ['step_pond'], stride: 12, binding: 10, size: [128, 128], vertices: 127 * 127 * 6 },
   snow: { passes: ['press_snow', 'spread_snow', 'spread_snow'], stride: 20, binding: 11, size: [160, 160], vertices: 201 * 161 * 6 },
@@ -55,20 +56,19 @@ const GRID_READERS = { leaves: { pond: 2, snow: 11 }, smoke_trail: { snow: 11 },
 
 // Set `count` to the product of the three dimensions in `rock_grid_size` and match the
 // read binding in `rock.wesl`. Match `vertices` to the mesh in `rock_vertex` in `draw.wesl`.
-// List effects that sample the rock during simulation in `steps` and those that sample it
-// while drawing in `drawings`.
+// List effects that sample the rock during simulation in `steps`. All drawings read it for its
+// shadow in the firelight.
 const ROCK = {
   count: 33 ** 3,
   binding: 13,
   vertices: 48 * 24 * 6,
   steps: ['grass', 'leaves', 'smoke_trail', 'embers', 'rain', 'ferns'],
-  drawings: ['grass', 'ferns'],
 };
 
 // Set `bytes` to the size of `Campfire` in `campfire.wesl` and match its binding. Match
 // `vertices` and `parts` to `campfire_vertex` in `draw.wesl`. List the effects that read the fire
 // during simulation in `steps`. All drawings read it for the firelight.
-const CAMPFIRE = { bytes: 64, binding: 14, vertices: 8 * 5 * 6, parts: 9 + 34 + 10,steps: ['leaves', 'smoke_trail', 'embers'] };
+const CAMPFIRE = { bytes: 64, binding: 14, vertices: 8 * 5 * 6, parts: 9 + 34 + 10, steps: ['leaves', 'smoke_trail', 'embers'] };
 
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
 const SCENE_BYTES = 256;
@@ -340,10 +340,11 @@ async function main() {
     entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, { binding: 1, resource: { buffer: campfireBuffer } }],
   });
 
-  const sceneGroup = (pipeline) => device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, campfireEntry],
-  });
+  // Every drawing reads the fire for its light and the rock for its shadow.
+  const rockBuffer = device.createBuffer({ label: 'rock', size: ROCK.count * 4, usage: GPUBufferUsage.STORAGE });
+  const rockEntry = { binding: ROCK.binding, resource: { buffer: rockBuffer } };
+  const drawEntries = [{ binding: 0, resource: { buffer: sceneBuffer } }, rockEntry, campfireEntry];
+  const sceneGroup = (pipeline) => device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: drawEntries });
   const campfireGroup = sceneGroup(campfire);
   const groundGroup = sceneGroup(ground);
   const capsuleGroup = sceneGroup(capsule);
@@ -352,8 +353,6 @@ async function main() {
 
   // Bake the stationary rock once before the first frame. The bake shader writes the grid
   // at binding 0. Simulation and drawing read the same buffer at `ROCK.binding`.
-  const rockBuffer = device.createBuffer({ label: 'rock', size: ROCK.count * 4, usage: GPUBufferUsage.STORAGE });
-  const rockEntry = { binding: ROCK.binding, resource: { buffer: rockBuffer } };
   const bake = await device.createComputePipelineAsync({
     label: 'bake_rock',
     layout: 'auto',
@@ -369,12 +368,9 @@ async function main() {
   bakePass.dispatchWorkgroups(Math.ceil(ROCK.count / 64));
   bakePass.end();
   device.queue.submit([bakeEncoder.finish()]);
-  const rockGroup = device.createBindGroup({
-    layout: rock.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, rockEntry, campfireEntry],
-  });
+  const rockGroup = sceneGroup(rock);
 
-  // Each grid starts with two zeroed buffers for still water or untouched snow. After each
+  // Each grid starts with two zeroed buffers for still water, untouched snow or even mist. After each
   // pass, `newest` identifies the buffer to read next.
   const grids = {};
   const stepSpacing = Math.max(GRID_STEP_BYTES, device.limits.minUniformBufferOffsetAlignment);
@@ -395,11 +391,7 @@ async function main() {
     }));
     const draw = drawings[name] && copies.map((buffer) => device.createBindGroup({
       layout: drawings[name].getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: sceneBuffer } },
-        { binding, resource: { buffer } },
-        campfireEntry,
-      ],
+      entries: [...drawEntries, { binding, resource: { buffer } }],
     }));
     grids[name] = { copies, step, draw, newest: 0, isNew: true };
   }
@@ -407,7 +399,7 @@ async function main() {
 
   // Simulation and drawing share one buffer per effect. Restarting replaces it with a zeroed
   // buffer. On the first update, plants start at rest, hair starts straight, the flag starts
-  // flat and the swing starts pulled to one side. A zero lifetime starts a new particle.
+  // flat and the swing starts pulled to one side. Leaves, rain, embers and smoke appear bit by bit.
   const states = {};
   function restart(names) {
     for (const name of names) {
@@ -433,7 +425,7 @@ async function main() {
 
       // Bind the latest snow and water buffers after recording the grid passes.
       states[name].step = GRID_READERS[name] ? null : group(steps[name], 1, ROCK.steps.includes(name), CAMPFIRE.steps.includes(name), stepReads);
-      states[name].draw = drawings[name] && group(drawings[name], binding, ROCK.drawings.includes(name), true, drawReads);
+      states[name].draw = drawings[name] && group(drawings[name], binding, true, true, drawReads);
     }
   }
   restart(supported);
