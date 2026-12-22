@@ -2,7 +2,7 @@
 //!
 //! Each instance draws a box or a curved surface divided into a `sheet_size` grid.
 
-import gale_physics::effects::floating::FloatingState;
+import gale_physics::dynamics::rigid_body::{RigidPose_3d, RigidState_3d, rigid_point_position_3d};
 import nibe_gpu::math::consts::tau;
 import nibe_gpu::math::vector::normalize_or_vec3f;
 import nibe_gpu::transforms::quaternion::quat_rotate;
@@ -20,7 +20,7 @@ import package::ocean_sky::{clear_sky, exposed, in_haze, sun, sunlight};
 
 @group(0) @binding(0) var<uniform> scene: OceanScene;
 @group(0) @binding(1) var<storage, read> view: View;
-@group(0) @binding(2) var<storage, read> objects: array<FloatingState>;
+@group(0) @binding(2) var<storage, read> objects: array<RigidState_3d>;
 
 // Match `SHEET_VERTICES` and `BOAT_INSTANCES` in `demo/ocean.js`.
 const sheet_size = vec2u(48u, 16u);
@@ -129,12 +129,12 @@ fn box_point(vertex: u32) -> array<vec3f, 2> {
     return array(place, normal);
 }
 
-fn on_screen(state: FloatingState, own: vec3f, normal: vec3f, kind: u32, colour: vec3f) -> Point {
-    let position = state.position + quat_rotate(state.orientation, own);
-    return Point(view.clip * vec4f(position, 1.0), position, quat_rotate(state.orientation, normal), own, kind, colour);
+fn on_screen(pose: RigidPose_3d, own: vec3f, normal: vec3f, kind: u32, colour: vec3f) -> Point {
+    let position = rigid_point_position_3d(pose, own);
+    return Point(view.clip * vec4f(position, 1.0), position, quat_rotate(pose.orientation, normal), own, kind, colour);
 }
 
-fn sheet_vertex(state: FloatingState, kind: u32, vertex: u32) -> Point {
+fn sheet_vertex(pose: RigidPose_3d, kind: u32, vertex: u32) -> Point {
     let cell = vec2u((vertex / 6u) % sheet_size.x, vertex / 6u / sheet_size.x);
     let corner = vertex % 6u;
     let step = vec2u(u32(corner == 1u || corner >= 4u), u32(corner == 2u || corner == 3u || corner == 5u));
@@ -146,13 +146,13 @@ fn sheet_vertex(state: FloatingState, kind: u32, vertex: u32) -> Point {
     let across_u = sheet_point(kind, saturate(uv + vec2f(small, 0.0))) - sheet_point(kind, saturate(uv - vec2f(small, 0.0)));
     let across_v = sheet_point(kind, saturate(uv + vec2f(0.0, small))) - sheet_point(kind, saturate(uv - vec2f(0.0, small)));
     let normal = normalize_or_vec3f(cross(across_u, across_v), vec3f(0.0, 1.0, 0.0));
-    return on_screen(state, own, normal, kind, vec3f(0.0));
+    return on_screen(pose, own, normal, kind, vec3f(0.0));
 }
 
 @vertex
 fn boat_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Point {
     if instance < kind_box {
-        return sheet_vertex(objects[0], instance, vertex);
+        return sheet_vertex(objects[0].pose, instance, vertex);
     }
 
     // A box needs only the first 36 vertices.
@@ -163,12 +163,12 @@ fn boat_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) inst
     let corner = box_point(vertex);
     var own = block.centre + block.half_size * corner[0];
     own.z += 0.5 * block.lean * corner[0].y;
-    return on_screen(objects[0], own, corner[1], kind_box, block.colour);
+    return on_screen(objects[0].pose, own, corner[1], kind_box, block.colour);
 }
 
 @vertex
 fn barrel_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Point {
-    return sheet_vertex(objects[instance + 1u], kind_barrel, vertex);
+    return sheet_vertex(objects[instance + 1u].pose, kind_barrel, vertex);
 }
 
 // Returns the colour of the surface.

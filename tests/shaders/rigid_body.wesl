@@ -1,0 +1,64 @@
+// Swing signs in the wind. Each hangs by its upper edge from a beam that can't move, and a stop
+// under the beam keeps it from twisting.
+
+import gale_physics::constraints::distance::{PointPair_3d, distance_error_3d};
+import gale_physics::dynamics::rigid_body::{
+    RigidBody_3d,
+    RigidPose_3d,
+    RigidState_3d,
+    rigid_correct_3d,
+    rigid_force_at_3d,
+    rigid_inverse_inertia_3d,
+    rigid_inverse_mass_at_3d,
+    rigid_load_add_3d,
+    rigid_point_position_3d,
+    rigid_push_3d,
+    rigid_step_3d,
+    rigid_turn_3d
+};
+import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
+import nibe_gpu::transforms::quaternion::quat_rotate;
+
+struct Street {
+    wind: vec3f,
+    dt: f32,
+}
+
+@group(0) @binding(0) var<uniform> street: Street;
+@group(0) @binding(1) var<storage, read_write> signs: array<RigidState_3d>;
+@group(0) @binding(2) var<storage, read> beams: array<RigidPose_3d>;
+
+const board = RigidBody_3d(1.0 / vec3f(0.1, 0.4, 0.5), 1.0 / 6.0);
+const beam = RigidBody_3d(vec3f(0.0), 0.0);
+const edge = vec3f(0.0, 0.3, 0.0);
+
+@compute @workgroup_size(64)
+fn step_signs(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= arrayLength(&signs) || id.x >= arrayLength(&beams) {
+        return;
+    }
+    let state = signs[id.x];
+    let support = beams[id.x];
+
+    // The wind pushes on both halves of the board.
+    let side = quat_rotate(state.pose.orientation, vec3f(0.25, 0.0, 0.0));
+    let load = rigid_load_add_3d(rigid_force_at_3d(side, street.wind), rigid_force_at_3d(-side, 0.8 * street.wind));
+    let moved = rigid_step_3d(state, board, load, vec3f(0.0, -9.81, 0.0), street.dt);
+
+    // Pull the edge back to the end of the beam.
+    let hook = rigid_point_position_3d(support, vec3f(0.0, 0.0, 1.0));
+    let offset = quat_rotate(moved.pose.orientation, edge);
+    let gap = distance_error_3d(PointPair_3d(hook, moved.pose.position + offset), 0.0);
+    let weight = rigid_inverse_mass_at_3d(moved.pose, board, offset, gap.direction)
+        + rigid_inverse_mass_at_3d(support, beam, hook - support.position, gap.direction);
+    let pull = xpbd_multiplier_change_f32(gap.value, weight, 0.0, 0.0, street.dt);
+    var pose = rigid_push_3d(moved.pose, board, offset, pull * gap.direction);
+
+    // Turn the board back in line with the beam.
+    let axis = vec3f(0.0, 1.0, 0.0);
+    let twisted = quat_rotate(pose.orientation, vec3f(0.0, 0.0, 1.0)).x;
+    let turning = xpbd_multiplier_change_f32(twisted, rigid_inverse_inertia_3d(pose, board, axis), 1e-4, 0.0, street.dt);
+    pose = rigid_turn_3d(pose, board, turning * axis);
+
+    signs[id.x] = rigid_correct_3d(moved, pose, street.dt);
+}

@@ -23,7 +23,7 @@ their shore. The open sea does neither, so a boat leaves no wake on it.
 |---|---|---|
 | Waves | [`effects::ocean`](reference/effects/ocean.md) | 48 bytes per grid point, and textures of the finished surface |
 | Lingering foam | [`ocean_foam_step`](reference/effects/ocean.md#ocean_foam_step) | One number per grid point |
-| Boats and barrels | [`effects::floating`](reference/effects/floating.md) | 64 bytes per object |
+| Boats and barrels | [`effects::floating`](reference/effects/floating.md) and [`dynamics::rigid_body`](reference/dynamics/rigid_body.md) | 64 bytes per object |
 
 Measure distances in metres, time in seconds and mass in kilograms. The y axis points up.
 
@@ -48,9 +48,9 @@ The sea depends only on the time. Wrap your clock at the `repeat_time` that you 
 ## Float a boat
 
 Describe the hull as a few boxes, and give it a mass and a
-[moment of inertia](reference/effects/floating.md#floatingbody). In every step, find the water at
+[moment of inertia](reference/dynamics/rigid_body.md#rigidbody_3d). In every step, find the water at
 each box, add up the loads and call
-[`floating_step`](reference/effects/floating.md#floating_step).
+[`rigid_step_3d`](reference/dynamics/rigid_body.md#rigid_step_3d).
 
 - **Find the height of the water** at a fixed place with the repeated guess that the
   [ocean's introduction](reference/effects/ocean.md) describes.
@@ -59,7 +59,7 @@ each box, add up the loads and call
   boat drags against waves that should carry it.
 - **Leave out waves shorter than a box.** Read a smaller copy of the displacement whose grid
   spacing is about half the box. Tiny ripples can't move a hull.
-- **Drive it** with [`floating_force_at`](reference/effects/floating.md#floating_force_at) at the
+- **Drive it** with [`rigid_force_at_3d`](reference/dynamics/rigid_body.md#rigid_force_at_3d) at the
   propeller. Turn the force to steer. Let the force fade when the propeller leaves the water.
 - **Use steps of 1/120 s or shorter.** If a frame takes longer, split it into equal steps, and
   blend the height of the water between the previous frame and this one.

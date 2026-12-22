@@ -1,7 +1,7 @@
 //! Draw the sky and the sea.
 
+import gale_physics::dynamics::rigid_body::RigidState_3d;
 import gale_physics::effects::ocean::{OceanSurface, ocean_fold, ocean_normal, ocean_surface_add};
-import gale_physics::effects::floating::FloatingState;
 import nibe_gpu::math::consts::pi;
 import nibe_gpu::noise::gradient::gradient_noise_2d;
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
@@ -17,7 +17,7 @@ import package::ocean_sky::{clear_sky, exposed, in_haze, sun, sunlight};
 @group(0) @binding(4) var details: texture_2d_array<f32>;
 @group(0) @binding(5) var lingering: texture_2d<f32>;
 @group(0) @binding(6) var repeating: sampler;
-@group(0) @binding(7) var<storage, read> objects: array<FloatingState>;
+@group(0) @binding(7) var<storage, read> objects: array<RigidState_3d>;
 
 // ---- Sky ----
 
@@ -160,7 +160,7 @@ fn paint_water(point: WaterPoint) -> @location(0) vec4f {
 
     // Hide the water inside the boat. Beside it, the hull blocks part of the reflected sky.
     let boat = objects[0];
-    let beside = quat_rotate(quat_conjugate(boat.orientation), point.position - boat.position);
+    let beside = quat_rotate(quat_conjugate(boat.pose.orientation), point.position - boat.pose.position);
     if inside_hull(beside) {
         discard;
     }

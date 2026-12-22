@@ -1,6 +1,6 @@
 //! Follow the boat with the camera and keep the foam grid centred on the camera.
 
-import gale_physics::effects::floating::FloatingState;
+import gale_physics::dynamics::rigid_body::RigidState_3d;
 import nibe_gpu::transforms::frame::look_at_basis;
 import nibe_gpu::transforms::projection::perspective_matrix_infinite_reversed;
 import nibe_gpu::transforms::quaternion::quat_rotate;
@@ -10,7 +10,7 @@ import package::ocean_scene::{OceanScene, View, foam_cells, foam_spacing, view_a
 @group(0) @binding(0) var<uniform> scene: OceanScene;
 @group(0) @binding(1) var<storage, read_write> view: View;
 @group(0) @binding(2) var displacement: texture_2d_array<f32>;
-@group(0) @binding(3) var<storage, read> objects: array<FloatingState>;
+@group(0) @binding(3) var<storage, read> objects: array<RigidState_3d>;
 
 // Returns the height of the sea at a fixed place.
 fn height_at(place: vec2f) -> f32 {
@@ -30,7 +30,7 @@ fn ease(seconds: f32) -> f32 {
 @compute @workgroup_size(1)
 fn place_camera() {
     // Start again behind the boat when the demo is reset.
-    let boat = objects[0];
+    let boat = objects[0].pose;
     if scene.frame == 0u {
         view.ahead = vec2f(0.0, -1.0);
         view.look_at = boat.position;

@@ -4,4 +4,5 @@
 
 - [`drag`](dynamics/drag.md)
 - [`particle`](dynamics/particle.md)
+- [`rigid_body`](dynamics/rigid_body.md)
 - [`spring`](dynamics/spring.md)

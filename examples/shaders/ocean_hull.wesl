@@ -3,14 +3,15 @@
 //! Measure positions in metres from each object's centre of mass. On the boat, the bow points
 //! along -z, y points up and x points right.
 
-import gale_physics::effects::floating::{FloatingBody, FloatingPart};
+import gale_physics::dynamics::rigid_body::RigidBody_3d;
+import gale_physics::effects::floating::FloatingPart;
 
 /// Half the hull length in metres. The bow is at `-half_length` and the stern at
 /// `half_length`.
 public const half_length = 3.5;
 
-/// Mass and inertia of the boat.
-public const boat_body = FloatingBody(2500.0, vec3f(9000.0, 9500.0, 2500.0));
+/// Inertia and mass of the boat, which weighs 2500 kg.
+public const boat_body = RigidBody_3d(1.0 / vec3f(9000.0, 9500.0, 2500.0), 1.0 / 2500.0);
 
 /// Number of boxes in `boat_part`.
 public const boat_parts = 8u;
@@ -23,7 +24,7 @@ public const engine_force = 4500.0;
 public const barrels = 7u;
 public const barrel_radius = 0.29;
 public const barrel_length = 0.88;
-public const barrel_body = FloatingBody(95.0, vec3f(9.0, 5.0, 9.0));
+public const barrel_body = RigidBody_3d(1.0 / vec3f(9.0, 5.0, 9.0), 1.0 / 95.0);
 
 /// Number of boxes in `barrel_part`.
 public const barrel_parts = 3u;

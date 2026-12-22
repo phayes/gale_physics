@@ -22,6 +22,7 @@
 - [dynamics](reference/dynamics.md)
   - [drag](reference/dynamics/drag.md)
   - [particle](reference/dynamics/particle.md)
+  - [rigid_body](reference/dynamics/rigid_body.md)
   - [spring](reference/dynamics/spring.md)
 - [effects](reference/effects.md)
   - [cloth](reference/effects/cloth.md)

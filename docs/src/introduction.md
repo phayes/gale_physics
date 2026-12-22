@@ -55,6 +55,7 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Something that swings back to its place | [`dynamics::spring`](reference/dynamics/spring.md) |
 | Particles, dust, falling leaves | [`dynamics::particle`](reference/dynamics/particle.md) |
 | Fast objects slowed by the air | [`dynamics::drag`](reference/dynamics/drag.md) |
+| Stiff objects that move, turn and hang from each other | [`dynamics::rigid_body`](reference/dynamics/rigid_body.md) |
 | Wind with gusts | [`fields::wind`](reference/fields/wind.md) |
 | Explosions, magnets, whirlwinds | [`fields::force`](reference/fields/force.md) |
 | Hot air above a fire | [`fields::plume`](reference/fields/plume.md) |

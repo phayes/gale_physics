@@ -8,23 +8,21 @@ Make boats, barrels and driftwood float, bob and tilt on moving water.
 
 Approximate the hull with boxes. At each step, sample the water height and velocity at
 each box's centre. Add up the forces and the turning effects they produce, then call
-`floating_step` once for the whole object.
+`rigid_step_3d` from `gale_physics::dynamics::rigid_body` once for the whole object.
 
 ```wesl
-import gale_physics::effects::floating::{
-    FloatingBody,
-    FloatingLoad,
-    FloatingPart,
-    FloatingState,
-    FloatingWater,
-    floating_load_add,
-    floating_part_load,
-    floating_part_position,
-    floating_step
+import gale_physics::dynamics::rigid_body::{
+    RigidBody_3d,
+    RigidLoad_3d,
+    RigidState_3d,
+    rigid_load_add_3d,
+    rigid_point_position_3d,
+    rigid_step_3d
 };
+import gale_physics::effects::floating::{FloatingPart, FloatingWater, floating_part_load};
 
 // A raft of 2 by 0.5 by 3 m that weighs 1200 kg, made of a left and a right half.
-const raft = FloatingBody(1200.0, vec3f(925.0, 1300.0, 425.0));
+const raft = RigidBody_3d(1.0 / vec3f(925.0, 1300.0, 425.0), 1.0 / 1200.0);
 const halves = array<FloatingPart, 2>(
     FloatingPart(vec3f(-0.5, 0.0, 0.0), vec3f(1.0, 0.5, 3.0), vec3f(1.0), vec3f(1.0)),
     FloatingPart(vec3f(0.5, 0.0, 0.0), vec3f(1.0, 0.5, 3.0), vec3f(1.0), vec3f(1.0)),
@@ -36,19 +34,18 @@ fn water_at(place: vec2f) -> FloatingWater {
 }
 
 // Water has 1000 kg per cubic metre.
-fn move_raft(state: FloatingState, dt: f32) -> FloatingState {
-    var load = FloatingLoad();
+fn move_raft(state: RigidState_3d, dt: f32) -> RigidState_3d {
+    var load = RigidLoad_3d();
     for (var i = 0u; i < 2u; i++) {
-        let water = water_at(floating_part_position(state, halves[i]).xz);
-        load = floating_load_add(load, floating_part_load(state, halves[i], water, 1000.0, 9.81));
+        let water = water_at(rigid_point_position_3d(state.pose, halves[i].centre).xz);
+        load = rigid_load_add_3d(load, floating_part_load(state, halves[i], water, 1000.0, 9.81));
     }
-    return floating_step(state, raft, load, 9.81, dt);
+    return rigid_step_3d(state, raft, load, vec3f(0.0, -9.81, 0.0), dt);
 }
 ```
 
-Start at rest with `FloatingState(position, vec4f(0.0, 0.0, 0.0, 1.0), vec3f(0.0), vec3f(0.0))`.
-To drive a boat, use `floating_force_at` for each push from the engine or rudder. Add
-these loads to the water's load before calling `floating_step`.
+To drive a boat, use `rigid_force_at_3d` for each push from the engine or rudder. Add these
+loads to the water's load before calling `rigid_step_3d`.
 
 Use metres, kilograms, seconds and radians. The y axis points up. The water isn't affected by
 the object, and objects don't collide with each other.
@@ -89,47 +86,6 @@ a drag rate of 300 per second before the mass adjustment.
 
 ## Structs
 
-### `FloatingState`
-
-```wesl
-public struct FloatingState {
-    position: vec3f,
-    orientation: vec4f,
-    velocity: vec3f,
-    spin: vec3f
-}
-```
-
-Where a floating object is and how it moves.
-
-- `position` Position of the centre of mass in metres.
-
-- `orientation` Orientation as a unit quaternion. It rotates the object's local axes into the scene's
-  axes. Start with `vec4f(0.0, 0.0, 0.0, 1.0)` for an upright object.
-
-- `velocity` Velocity of the centre of mass in m/s.
-
-- `spin` The direction gives the rotation axis in the scene. The length gives the speed in
-  radians per second.
-
-### `FloatingBody`
-
-```wesl
-public struct FloatingBody {
-    mass: f32,
-    inertia: vec3f
-}
-```
-
-How hard an object is to move and turn.
-
-- `mass` Mass in kg. Must be positive.
-
-- `inertia` Resistance to turning about each local axis, in kg m². Each moment of inertia must be
-  positive. Larger values make the object harder to turn. For a uniform solid box,
-  multiply `mass / 12` by the sum of the squares of the other two side lengths. For
-  example, use `mass / 12 * (s.y * s.y + s.z * s.z)` for the x axis.
-
 ### `FloatingPart`
 
 ```wesl
@@ -169,71 +125,28 @@ Water conditions at the horizontal position of a box's centre.
 
 - `velocity` Velocity of the water in m/s.
 
-### `FloatingLoad`
-
-```wesl
-public struct FloatingLoad {
-    force: vec3f,
-    torque: vec3f
-}
-```
-
-A force and its turning effect on the object, both in scene coordinates.
-
-- `force` Force in newtons.
-
-- `torque` Torque about the centre of mass in newton metres (N m).
-
 ## Functions
-
-### `floating_part_position`
-
-```wesl
-@must_use
-public fn floating_part_position(state: FloatingState, part: FloatingPart) -> vec3f
-```
-
-Returns the box centre in scene coordinates, in metres. Sample the water at its x and z
-coordinates.
-
-### `floating_force_at`
-
-```wesl
-@must_use
-public fn floating_force_at(offset: vec3f, force: vec3f) -> FloatingLoad
-```
-
-Returns the force and torque from a push at `offset`. Measure `offset` in metres from the
-centre of mass to the point of application. Express both `offset` and `force` along the
-scene's axes. Use newtons for `force`.
-
-### `floating_load_add`
-
-```wesl
-@must_use
-public fn floating_load_add(a: FloatingLoad, b: FloatingLoad) -> FloatingLoad
-```
-
-Returns the combined force and torque of two loads on the same object.
 
 ### `floating_part_load`
 
 ```wesl
 @must_use
 public fn floating_part_load(
-    state: FloatingState,
+    state: RigidState_3d,
     part: FloatingPart,
     water: FloatingWater,
     density: f32,
     gravity: f32,
-) -> FloatingLoad
+) -> RigidLoad_3d
 ```
 
-Returns the force and torque the water exerts on one box. Buoyancy lifts the box. Drag and
-damping resist motion relative to the water. A box above the water gets no load.
+Returns the force and torque the water exerts on one box, in newtons and newton metres (N m).
+Buoyancy lifts the box. Drag and damping resist motion relative to the water. A box above the
+water gets no load.
 
-Sample `water` at `floating_part_position`. Pass the water's `density` in kg per cubic
-metre (about 1000) and `gravity` in m/s² (9.81 on Earth).
+Sample `water` at the x and z coordinates of `rigid_point_position_3d(state.pose, part.centre)`.
+Pass the water's `density` in kg per cubic metre (about 1000) and `gravity` in m/s² (9.81 on
+Earth).
 
 The calculation treats the water as level across the box. Lift is exact for an upright
 box. For a tilted box partly under water, the error can reach 5% of the lift when fully
@@ -242,24 +155,3 @@ submerged.
 A single half-submerged box tends to return upright too strongly. For a box several times
 wider than it is tall, the turning effect is about 50% too strong. A narrower box can stay
 upright when it should tip over. Use several boxes across the hull to reduce this error.
-
-### `floating_step`
-
-```wesl
-@must_use
-public fn floating_step(
-    state: FloatingState,
-    body: FloatingBody,
-    load: FloatingLoad,
-    gravity: f32,
-    dt: f32,
-) -> FloatingState
-```
-
-Returns the object's new position, orientation, velocity and spin after `dt` seconds.
-Combine all loads except weight in `load`. The step applies gravity separately. Pass
-`gravity` in m/s², positive for a downward pull.
-
-Use short, fixed steps with `dt` at least 0. See the module introduction for how to choose
-a step. Turning more than a quarter of a radian per step can cause a gradual gain or loss
-of energy.
