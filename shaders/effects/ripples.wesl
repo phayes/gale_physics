@@ -1,4 +1,4 @@
-//! Water ripples and wakes on ponds and puddles, using the damped 2D wave equation.
+//! Simulate water ripples and wakes on ponds and puddles with the damped 2D wave equation.
 //!
 //! Divide the surface into square cells. A disturbance in one cell spreads to its neighbours as
 //! a ring of waves. A moving object can leave a wake as the water rises ahead of it and dips
