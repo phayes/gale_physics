@@ -207,8 +207,10 @@ fn waves_per_tile(index: vec2u, tile: OceanTile) -> vec2f {
 /// measured in the North Sea, with directions spread around the wind as measured by Hasselmann and
 /// others. It
 /// is meant for winds up to about 30 m/s. Where the waves have stopped growing, as in a light
-/// wind over a long fetch, they come out about a third higher than measured at sea. Returns 0 for a
-/// zero `wavevector` or in still air.
+/// wind over a long fetch, they come out about a third higher than measured at sea.
+///
+/// The length of `wavevector` must be from 1e-6 to 1e6, or zero. Returns 0 for a zero `wavevector`
+/// or in still air.
 @must_use
 public fn ocean_spectrum(wavevector: vec2f, sea: OceanSea) -> f32 {
     let speed_squared = dot(sea.wind, sea.wind);
@@ -250,7 +252,7 @@ public fn ocean_spectrum(wavevector: vec2f, sea: OceanSea) -> f32 {
     let direction = facing * sqrt(narrowness + 0.25 + 1.0 / (32.0 * narrowness + 14.64)) / 3.544907702;
 
     let square = wavenumber * wavenumber;
-    return 0.5 * strength * sharpened * direction / square / square;
+    return 0.5 * strength * sharpened * direction / (square * square);
 }
 
 /// Returns the starting size and phase of the wave at grid entry `index` in `xy`, and

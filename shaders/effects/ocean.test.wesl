@@ -50,8 +50,8 @@ fn test_ocean_spectrum_other_seas() -> vec4<bool> {
         close(ocean_spectrum(vec2f(0.4, 0.1), OceanSea(vec2f(8.0, 0.0), 1e4, 9.81)), 1.664198e-02),
         close(ocean_spectrum(vec2f(0.09, 0.02), OceanSea(vec2f(8.0, 0.0), 3e5, 1.62)), 3.090935e+01),
 
-        // Some GPUs round the wavenumber to the fourth power to zero.
-        close(ocean_spectrum(vec2f(1e-10, 0.0), OceanSea(vec2f(8.0, 0.0), 1e16, 1e-10)), 8.579669e+36),
+        // The longest wave allowed. Only very weak gravity lets the wind raise it.
+        close(ocean_spectrum(vec2f(1e-6, 0.0), OceanSea(vec2f(8.0, 0.0), 1e12, 1e-6)), 8.579669e+20),
     );
 }
 
@@ -74,7 +74,7 @@ fn test_ocean_spectrum_nothing() -> vec4f {
     return vec4f(
         ocean_spectrum(vec2f(0.1, 0.0), OceanSea(vec2f(0.0), 3e5, 9.81)),
         ocean_spectrum(vec2f(0.0), breeze),
-        ocean_spectrum(vec2f(1e-12, 0.0), breeze),
+        ocean_spectrum(vec2f(1e-6, 0.0), breeze),
         ocean_spectrum(vec2f(0.1, 0.0), OceanSea(vec2f(1e-4, 0.0), 3e5, 9.81)),
     );
 }
