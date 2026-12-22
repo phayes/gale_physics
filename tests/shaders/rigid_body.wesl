@@ -10,6 +10,7 @@ import gale_physics::dynamics::rigid_body::{
     rigid_force_at_3d,
     rigid_inverse_inertia_3d,
     rigid_inverse_mass_at_3d,
+    rigid_inverse_mass_matrix_3d,
     rigid_load_add_3d,
     rigid_point_position_3d,
     rigid_push_3d,
@@ -17,6 +18,7 @@ import gale_physics::dynamics::rigid_body::{
     rigid_turn_3d
 };
 import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
+import nibe_gpu::linalg::matrix::positive_definite_solve_3x3;
 import nibe_gpu::transforms::quaternion::quat_rotate;
 
 struct Street {
@@ -48,11 +50,19 @@ fn step_signs(@builtin(global_invocation_id) id: vec3u) {
     // Pull the edge back to the end of the beam.
     let hook = rigid_point_position_3d(support, vec3f(0.0, 0.0, 1.0));
     let offset = quat_rotate(moved.pose.orientation, edge);
-    let gap = distance_error_3d(PointPair_3d(hook, moved.pose.position + offset), 0.0);
-    let weight = rigid_inverse_mass_at_3d(moved.pose, board, offset, gap.direction)
-        + rigid_inverse_mass_at_3d(support, beam, hook - support.position, gap.direction);
-    let pull = xpbd_multiplier_change_f32(gap.value, weight, 0.0, 0.0, street.dt);
-    var pose = rigid_push_3d(moved.pose, board, offset, pull * gap.direction);
+    let matrix = rigid_inverse_mass_matrix_3d(moved.pose, board, offset)
+        + rigid_inverse_mass_matrix_3d(support, beam, hook - support.position);
+    let push = positive_definite_solve_3x3(matrix, hook - moved.pose.position - offset);
+    var pose = rigid_push_3d(moved.pose, board, offset, push);
+
+    // A rope of 0.8 m from the beam to the lower edge stops the board from swinging too far out.
+    let lower = quat_rotate(pose.orientation, -edge);
+    let rope = distance_error_3d(PointPair_3d(support.position, pose.position + lower), 0.8);
+    if rope.value > 0.0 {
+        let weight = rigid_inverse_mass_at_3d(pose, board, lower, rope.direction);
+        let pull = xpbd_multiplier_change_f32(rope.value, weight, 1e-6, 0.0, street.dt);
+        pose = rigid_push_3d(pose, board, lower, pull * rope.direction);
+    }
 
     // Turn the board back in line with the beam.
     let axis = vec3f(0.0, 1.0, 0.0);

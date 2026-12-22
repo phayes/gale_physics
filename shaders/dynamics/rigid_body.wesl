@@ -64,7 +64,7 @@
 //! ```
 //!
 //! For a constraint between two bodies, add up both inverse masses and give the bodies opposite
-//! pushes.
+//! pushes. For a joint, `rigid_inverse_mass_matrix_3d` closes the gap more tightly.
 //!
 //! ### Choose the step
 //!
@@ -184,10 +184,8 @@ public fn rigid_step_3d(
 
     // Update angular momentum from torque. Without torque, momentum stays constant even as a
     // tumbling body's spin changes.
-    // Keep `own_momentum` separate: Naga's Metal output doesn't compile without it.
     let axes = quat_to_mat3(start);
-    let own_momentum = (state.spin * axes) / body.inverse_inertia;
-    let momentum = axes * own_momentum + dt * load.torque;
+    let momentum = axes * ((state.spin * axes) / body.inverse_inertia) + dt * load.torque;
 
     // Refine the estimate of spin halfway through the step. Using the initial spin for the
     // entire step would speed up a tumbling body.
@@ -219,6 +217,36 @@ public fn rigid_inverse_mass_at_3d(
 ) -> f32 {
     let turning = rigid_inverse_inertia_3d(pose, body, cross(offset, direction));
     return body.inverse_mass * dot(direction, direction) + turning;
+}
+
+/// Returns the body's inverse mass at one point for all directions at once. For small turns, a push
+/// at that point moves it by the matrix times the push.
+///
+/// Use it to close a joint in all three directions with one push, which leaves smaller gaps than
+/// pushing along the gap alone. Add up the matrices of both bodies, and pass the sum and the gap to
+/// `nibe_gpu::linalg::matrix::positive_definite_solve_3x3`. The result is the push that moves the
+/// first body's point by the gap relative to the second body's point. At least one of the bodies
+/// must have a positive inverse mass.
+///
+/// `offset` leads from the centre of mass to the point, along the scene's axes. The matrix is
+/// symmetric up to rounding. For a single direction, `rigid_inverse_mass_at_3d` is cheaper.
+@must_use
+public fn rigid_inverse_mass_matrix_3d(pose: RigidPose_3d, body: RigidBody_3d, offset: vec3f) -> mat3x3f {
+    // Turning about each of the body's own axes moves the point along one of these arms.
+    let axes = quat_to_mat3(pose.orientation);
+    let arms = mat3x3f(cross(axes[0], offset), cross(axes[1], offset), cross(axes[2], offset));
+    let turning = mat3x3f(
+        body.inverse_inertia.x * arms[0],
+        body.inverse_inertia.y * arms[1],
+        body.inverse_inertia.z * arms[2],
+    );
+
+    // Add the movement of the whole body, which is the same in every direction.
+    var result = turning * transpose(arms);
+    result[0].x += body.inverse_mass;
+    result[1].y += body.inverse_mass;
+    result[2].z += body.inverse_mass;
+    return result;
 }
 
 /// Returns the body's inverse moment of inertia about `axis`: how easily it turns about that axis.

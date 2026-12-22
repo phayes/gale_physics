@@ -10,6 +10,7 @@ import gale_physics::dynamics::rigid_body::{
     rigid_force_at_3d,
     rigid_inverse_inertia_3d,
     rigid_inverse_mass_at_3d,
+    rigid_inverse_mass_matrix_3d,
     rigid_load_add_3d,
     rigid_point_position_3d,
     rigid_push_3d,
@@ -17,7 +18,13 @@ import gale_physics::dynamics::rigid_body::{
     rigid_turn_3d
 };
 import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
-import nibe_gpu::math::float::comparison::{approx_eq_abs_f32, approx_eq_abs_vec3f, approx_eq_rel_f32};
+import nibe_gpu::linalg::matrix::positive_definite_solve_3x3;
+import nibe_gpu::math::float::comparison::{
+    approx_eq_abs_f32,
+    approx_eq_abs_vec3f,
+    approx_eq_each_mat3x3f,
+    approx_eq_rel_f32
+};
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
 
 const upright = vec4f(0.0, 0.0, 0.0, 1.0);
@@ -28,6 +35,9 @@ const quarter = vec4f(0.0, 0.0, 0.70710678, 0.70710678);
 // A body of 2 kg with moments of inertia of 1, 4 and 2 kg m².
 const uneven = RigidBody_3d(vec3f(1.0, 0.25, 0.5), 0.5);
 const immovable = RigidBody_3d(vec3f(0.0), 0.0);
+
+// A unit quaternion up to rounding. Normalizing it again would change its last bits.
+const uneven_turn = vec4f(0.6, 0.0, 0.8000002, 0.0);
 
 fn still(pose: RigidPose_3d) -> RigidState_3d {
     return RigidState_3d(pose, vec3f(0.0), vec3f(0.0));
@@ -144,7 +154,7 @@ fn test_rigid_step_immovable() -> vec4<bool> {
         vec3f(0.0, 0.0, 3.1415927),
     );
     let next = rigid_step_3d(moving, immovable, load, vec3f(0.0, -9.81, 0.0), 0.5);
-    let pose = RigidPose_3d(vec3f(0.1, 0.2, 0.3), vec4f(0.1825742, 0.3651484, 0.5477226, 0.7302967));
+    let pose = RigidPose_3d(vec3f(0.1, 0.2, 0.3), uneven_turn);
     let rest = rigid_step_3d(still(pose), immovable, load, vec3f(0.0, -9.81, 0.0), 0.5);
     return vec4(
         all(next.velocity == moving.velocity) && all(next.spin == moving.spin),
@@ -187,16 +197,44 @@ fn test_rigid_inverse_mass_at() -> vec4<bool> {
     );
 }
 
-// After the quarter turn, the scene's x and y axes are the body's -y and x axes. Halfway between
-// them the result is (0.25 + 1) / 2. An axis twice as long gives 4 times as much.
+// After the quarter turn, the inverse inertia about the scene's axes is (0.25, 1, 0.5). Unit pushes along
+// x, y and z at (1, 3, 2) have torques of a = (0, 2, -3), b = (-2, 0, 1) and c = (3, -1, 0). Weigh the
+// products of two torques by the inverse inertia. For example, a with a gives 4 * 1 + 9 * 0.5 = 8.5 and
+// a with b gives -3 * 1 * 0.5 = -1.5. Then add the inverse mass of 0.5 on the diagonal.
+@expects(mat3x3f(vec3f(1.0), vec3f(1.0), vec3f(1.0)))
+fn test_rigid_inverse_mass_matrix() -> mat3x3f {
+    let matrix = rigid_inverse_mass_matrix_3d(RigidPose_3d(vec3f(7.0, 8.0, 9.0), quarter), uneven, vec3f(1.0, 3.0, 2.0));
+    let expected = mat3x3f(vec3f(9.0, -1.5, -2.0), vec3f(-1.5, 2.0, -1.5), vec3f(-2.0, -1.5, 3.75));
+    return approx_eq_each_mat3x3f(matrix, expected, 1e-5, 0.0);
+}
+
+// Solving with the matrix gives a push that moves the point by the whole gap in one go. The gap is small
+// enough for the point's curved path to stay within 2e-5 m of it.
+@expects(vec2(true))
+fn test_rigid_inverse_mass_matrix_closes_gap() -> vec2<bool> {
+    let pose = RigidPose_3d(vec3f(0.0), vec4f(0.1825742, -0.3651484, 0.5477226, 0.7302967));
+    let point = vec3f(0.5, 2.0, -1.0);
+    let offset = quat_rotate(pose.orientation, point);
+    let gap = vec3f(0.003, -0.002, 0.004);
+    let push = positive_definite_solve_3x3(rigid_inverse_mass_matrix_3d(pose, uneven, offset), gap);
+    let next = rigid_push_3d(pose, uneven, offset, push);
+    return vec2(
+        approx_eq_abs_vec3f(rigid_point_position_3d(next, point) - offset, gap, 2e-5),
+        distance(next.position, gap) > 1e-3,
+    );
+}
+
+// A third of a turn around (1, 1, 1) takes the body's x axis to the scene's y axis, y to z and z to x. The
+// scene's x, y and z axes then have inverse inertias of 0.5, 1 and 0.25. Halfway between x and y the
+// result is (0.5 + 1) / 2. An axis twice as long gives 4 times as much.
 @expects(vec4(true))
 fn test_rigid_inverse_inertia() -> vec4<bool> {
-    let pose = RigidPose_3d(vec3f(7.0, 8.0, 9.0), quarter);
+    let pose = RigidPose_3d(vec3f(7.0, 8.0, 9.0), vec4f(0.5));
     return vec4(
-        approx_eq_abs_f32(rigid_inverse_inertia_3d(pose, uneven, vec3f(1.0, 0.0, 0.0)), 0.25, 1e-6),
+        approx_eq_abs_f32(rigid_inverse_inertia_3d(pose, uneven, vec3f(1.0, 0.0, 0.0)), 0.5, 1e-6),
         approx_eq_abs_f32(rigid_inverse_inertia_3d(pose, uneven, vec3f(0.0, 1.0, 0.0)), 1.0, 1e-6),
-        approx_eq_abs_f32(rigid_inverse_inertia_3d(pose, uneven, vec3f(0.70710678, 0.70710678, 0.0)), 0.625, 1e-6),
-        approx_eq_abs_f32(rigid_inverse_inertia_3d(pose, uneven, vec3f(0.0, 0.0, 2.0)), 2.0, 1e-5),
+        approx_eq_abs_f32(rigid_inverse_inertia_3d(pose, uneven, vec3f(0.70710678, 0.70710678, 0.0)), 0.75, 1e-6),
+        approx_eq_abs_f32(rigid_inverse_inertia_3d(pose, uneven, vec3f(0.0, 0.0, 2.0)), 1.0, 1e-5),
     );
 }
 
@@ -208,12 +246,12 @@ fn test_rigid_push() -> vec4<bool> {
     let pose = RigidPose_3d(vec3f(0.0), quarter);
     let push = vec3f(0.001, 0.0, 0.0);
     let next = rigid_push_3d(pose, uneven, vec3f(0.0, 0.0, 2.0), push);
-    let held = rigid_push_3d(pose, immovable, vec3f(0.0, 0.0, 2.0), push);
+    let held = rigid_push_3d(RigidPose_3d(vec3f(0.1), uneven_turn), immovable, vec3f(0.0, 0.0, 2.0), push);
     return vec4(
         approx_eq_abs_vec3f(next.position, vec3f(0.0005, 0.0, 0.0), 1e-9),
         approx_eq_abs_vec3f(quat_rotate(next.orientation, vec3f(1.0, 0.0, 0.0)), vec3f(0.0, 1.0, 0.0), 1e-6),
         approx_eq_abs_vec3f(rigid_point_position_3d(next, vec3f(0.0, 0.0, 2.0)), vec3f(0.0045, 0.0, 1.999996), 1e-6),
-        all(held.position == pose.position) && all(held.orientation == pose.orientation),
+        all(held.position == vec3f(0.1)) && all(held.orientation == uneven_turn),
     );
 }
 
