@@ -1,0 +1,238 @@
+//! Bend grass and other short strands in the wind while keeping their roots fixed.
+//!
+//! Each blade starts upright at the root and curves towards the tip. Store just the
+//! tip's sideways offset and velocity (16 bytes). A damped spring pulls the blade
+//! upright while wind and contact push it aside.
+//!
+//! Call `blade_step` once per frame. For each point that might touch an object, build
+//! the curve, sample the surface at that point and call `blade_contact`. Rebuild the
+//! curve before testing the next point because contact can move it.
+//!
+//! ```wesl
+//! import gale_physics::collision::surface::surface_from_grad_3d;
+//! import gale_physics::dynamics::spring::spring_from_stiffness;
+//! import gale_physics::strands::blade::{BladeContactLimits, BladeShape, blade_contact, blade_curve, blade_step};
+//! import nibe_gpu::animation::spring::SpringState_vec2f;
+//! import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
+//! import nibe_gpu::sdf::gradient::sdf_sphere_grad;
+//!
+//! // Apply wind with a drag rate of 2 per second, then test the moved tip
+//! // against a stationary ball of radius 0.3.
+//! fn sway(shape: BladeShape, blade: SpringState_vec2f, wind: vec3f, ball: vec3f, dt: f32) -> SpringState_vec2f {
+//!     let spring = spring_from_stiffness(24.0, 2.5, 1.0);
+//!     let wind_drag = 2.0;
+//!     let moved = blade_step(shape, blade, wind_drag * wind, spring, dt);
+//!
+//!     let tip = quadratic_bezier_point_vec3f(blade_curve(shape, moved.position), 1.0);
+//!     let surface = surface_from_grad_3d(sdf_sphere_grad(tip - ball, 0.3), vec3f(0.0));
+//!     return blade_contact(shape, moved, 1.0, 0.01, surface, BladeContactLimits(0.2, 10.0));
+//! }
+//! ```
+//!
+//! ### Limits of the model
+//!
+//! The straight line from root to tip stays one blade length long and at least about 18
+//! degrees above the ground plane. The curved blade stretches as it bends. Its length
+//! increases by about 4% at a sideways offset of half the blade length and by about 16%
+//! at the bend limit.
+//!
+//! Use one length unit throughout and measure time in seconds.
+
+import gale_physics::collision::surface::SurfaceSample_3d;
+import gale_physics::dynamics::spring::{SpringParams, anchored_spring_step_vec2f};
+import nibe_gpu::animation::spring::SpringState_vec2f;
+import nibe_gpu::curve::bezier::QuadraticBezier_vec3f;
+
+// The tip can move sideways by at most this fraction of the blade length.
+const max_bend = 0.95;
+
+// Ignore contacts where a unit change in tip offset moves the contact point less than
+// this far along the surface normal.
+const min_leverage = 0.001;
+
+/// Fixed root, length and local directions of a blade. Use three mutually perpendicular
+/// unit vectors for `side`, `forward` and `up`.
+public struct BladeShape {
+    /// Fixed root position in length units.
+    root: vec3f,
+    /// Positive distance from root to tip in length units.
+    length: f32,
+    /// Direction of positive x offsets of the tip.
+    side: vec3f,
+    /// Direction of positive y offsets of the tip.
+    forward: vec3f,
+    /// Growth direction at the root.
+    up: vec3f,
+}
+
+/// Caps on the response to one contact. Near the root, even a small overlap can require
+/// a large swing of the tip. These caps soften that swing. Changes from multiple calls
+/// in one frame add up.
+public struct BladeContactLimits {
+    /// Maximum change in tip offset in length units. Must be nonnegative. Try one fifth
+    /// of the blade length.
+    offset: f32,
+    /// Maximum change in tip velocity in length units per second. Must be nonnegative.
+    velocity: f32,
+}
+
+// Returns the height above the root using the fixed root-to-tip distance. Beyond the
+// bend limit, use the height at the limit.
+fn tip_height(shape: BladeShape, offset: vec2f) -> f32 {
+    let bend = offset / shape.length;
+    return shape.length * sqrt(1.0 - min(dot(bend, bend), max_bend * max_bend));
+}
+
+/// Returns a quadratic Bézier curve from the root at `t = 0` to the tip at `t = 1`.
+///
+/// Use the blade state's `position` as `offset`. Its components measure tip
+/// displacement along `shape.side` and `shape.forward` in length units. Its length must
+/// be at most 0.95 times `shape.length`. All state updates in this module enforce that
+/// limit.
+@must_use
+public fn blade_curve(shape: BladeShape, offset: vec2f) -> QuadraticBezier_vec3f {
+    let middle = shape.root + shape.up * (0.5 * shape.length);
+    let tip = shape.root
+        + shape.side * offset.x
+        + shape.forward * offset.y
+        + shape.up * tip_height(shape, offset);
+    return QuadraticBezier_vec3f(shape.root, middle, tip);
+}
+
+/// Returns the blade state with sideways tip displacement capped at 95% of the blade
+/// length. At or beyond the cap, the tip also loses the velocity component that would
+/// bend it farther. Below the cap the state stays unchanged.
+///
+/// Call this after editing the state yourself. Both `blade_step` and `blade_contact`
+/// already apply it.
+@must_use
+public fn blade_limit(shape: BladeShape, state: SpringState_vec2f) -> SpringState_vec2f {
+    let limit = max_bend * shape.length;
+    let bend = length(state.position);
+    if bend < limit {
+        return state;
+    }
+    let outward = state.position / bend;
+    let outward_speed = max(dot(state.velocity, outward), 0.0);
+    return SpringState_vec2f(outward * limit, state.velocity - outward * outward_speed);
+}
+
+/// Returns the tip offset and velocity after `dt` seconds. Store them in `state` along
+/// the blade's `side` and `forward` axes, in length units and length units per second.
+///
+/// Pass external `acceleration` such as wind in length units per second squared. Only
+/// the components along those two axes contribute. Account for gravity when choosing
+/// spring stiffness and leave it out of this acceleration.
+///
+/// Steady acceleration shifts the spring's balance point by
+/// `acceleration / (omega * omega)` along each axis, subject to `blade_limit`.
+///
+/// Use nonnegative `dt`. Zero applies only `blade_limit` to `state`. Follow the
+/// limits for `spring` and `dt` in `gale_physics::dynamics::spring`. The spring alone
+/// must move the tip by at most 2^60 length units.
+@must_use
+public fn blade_step(
+    shape: BladeShape,
+    state: SpringState_vec2f,
+    acceleration: vec3f,
+    spring: SpringParams,
+    dt: f32,
+) -> SpringState_vec2f {
+    return blade_limit(shape, anchored_spring_step_vec2f(state, sideways(shape, acceleration), spring, dt));
+}
+
+/// Returns the blade state after testing one point for contact. Start with a tip offset
+/// within `blade_limit`.
+///
+/// Choose `t` from 0 at the root to 1 at the tip. Sample `surface` there on
+/// `blade_curve(shape, state.position)`. Use half the local thickness as `radius`, a
+/// nonnegative length.
+///
+/// When `surface.distance` exceeds `radius`, there is no contact. Otherwise the blade
+/// bends to clear the overlap. If the point moves into the surface, the response tries
+/// to match the surface's velocity along the normal. There is no bounce or friction.
+///
+/// `limits` caps both changes. The position correction is accurate for shallow
+/// overlaps. Deep or capped corrections may need several calls.
+///
+/// A zero normal or too little leverage skips the contact response. This happens when
+/// moving the tip sideways moves the point less than 0.001 times as far along the
+/// normal. For example, a side contact in the first 3% of the curve has too little
+/// leverage. A foot pressing straight down can pass through a perfectly upright blade.
+/// Give it a small steady sideways acceleration in `blade_step` to prevent this.
+///
+/// Every call enforces `blade_limit`, even without contact. This can remove more
+/// velocity than `limits` allows. At maximum bend the blade may still overlap the
+/// surface.
+@must_use
+public fn blade_contact(
+    shape: BladeShape,
+    state: SpringState_vec2f,
+    t: f32,
+    radius: f32,
+    surface: SurfaceSample_3d,
+    limits: BladeContactLimits,
+) -> SpringState_vec2f {
+    let depth = radius - surface.distance;
+    if depth < 0.0 {
+        return blade_limit(shape, state);
+    }
+
+    let old_leverage = contact_leverage(shape, state.position, t, surface.normal);
+    let old_slope = length(old_leverage);
+    if old_slope < min_leverage {
+        return blade_limit(shape, state);
+    }
+
+    // Estimate the smallest offset change x that clears the overlap. As the tip leans
+    // farther it drops faster, helping a downward push and resisting a lift. Solve
+    // slope * x + curvature * x^2 / 2 = depth.
+    let push = old_leverage / old_slope;
+    let height = tip_height(shape, state.position);
+    let along = dot(state.position, push);
+    let lean = along / height;
+    let normal_up = dot(surface.normal, shape.up);
+    let curvature = -normal_up * t * t * (1.0 + lean * lean) / height;
+    let root = sqrt(max(old_slope * old_slope + 2.0 * curvature * depth, 0.0));
+    var offset_change = 2.0 * depth / (old_slope + root);
+
+    // When lifting, stop at the farthest reachable point along the normal. The tip
+    // follows a circle in the push and up plane. At the extreme, its radius aligns with
+    // the projection of the normal onto that plane.
+    if normal_up > 0.0 {
+        let normal_push = dot(surface.normal, shape.side * push.x + shape.forward * push.y);
+        let furthest = length(vec2f(along, height)) * normal_push / length(vec2f(normal_push, normal_up));
+        offset_change = clamp(offset_change, 0.0, max(furthest - along, 0.0));
+    }
+    offset_change = min(offset_change, limits.offset);
+    let target_position = state.position + push * offset_change;
+    let moved = blade_limit(shape, SpringState_vec2f(target_position, state.velocity));
+
+    // Recompute leverage at the new position to find the smallest velocity change that
+    // stops the approach.
+    let leverage = contact_leverage(shape, moved.position, t, surface.normal);
+    let slope = length(leverage);
+    if slope < min_leverage {
+        return moved;
+    }
+    let approach_speed = max(dot(surface.normal, surface.velocity) - dot(leverage, moved.velocity), 0.0);
+    let velocity_change = min(approach_speed / slope, limits.velocity);
+
+    // Apply the limit again to the original target. The clamped position can round just
+    // inside the limit and let outward velocity survive.
+    return blade_limit(
+        shape,
+        SpringState_vec2f(target_position, moved.velocity + leverage / slope * velocity_change),
+    );
+}
+
+// Returns the rate of motion along the normal for each component of tip offset. The tip
+// drops as it bends outward. The point at t moves t^2 times as far as the tip.
+fn contact_leverage(shape: BladeShape, offset: vec2f, t: f32, normal: vec3f) -> vec2f {
+    return t * t * (sideways(shape, normal) - dot(normal, shape.up) * offset / tip_height(shape, offset));
+}
+
+// Projects the vector onto the blade's side and forward axes.
+fn sideways(shape: BladeShape, vector: vec3f) -> vec2f {
+    return vec2f(dot(vector, shape.side), dot(vector, shape.forward));
+}
