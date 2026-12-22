@@ -12,8 +12,12 @@ const message = document.querySelector('#message');
 // Draw one instance per element. `count` gives the total number of elements and
 // `perGroup` gives the number updated by one workgroup. Effects marked `scratch`
 // require the WGSL feature `unrestricted_pointer_parameters` to share workgroup memory.
+//
+// `meadow` has nothing to draw itself. The grass reads its buffer, as `drawReads` says, so it
+// must come first.
 const EFFECTS = {
-  grass: { entry: 'step_grass', stride: 16, binding: 1, count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
+  meadow: { entry: 'step_meadow', stride: 24, count: () => 96 * 96, perGroup: 64 },
+  grass: { entry: 'step_grass', stride: 16, binding: 1, drawReads: { meadow: 12 },count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
   leaves: { entry: 'step_leaves', stride: 48, binding: 2, count: () => 4000, perGroup: 64, vertices: 6 },
   sparks: { entry: 'step_sparks', stride: 32, binding: 3, count: () => 6000, perGroup: 64, vertices: 6 },
   rain: { entry: 'step_rain', stride: 32, binding: 4, count: () => 20000, perGroup: 64, vertices: 6 },
@@ -40,7 +44,7 @@ const SNOW_SPACING = 0.04;
 // Other effects that read the cells of a grid, with the binding in their compute shader.
 const GRID_READERS = { leaves: { pond: 2, snow: 3 } };
 
-const SCRATCH_FEATURE ='unrestricted_pointer_parameters';
+const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
 const SCENE_BYTES = 224;
 const SAMPLES = 4;
 const MAX_FRAME_DT = 1 / 30;
@@ -303,21 +307,23 @@ async function main() {
   // spawn on the first update.
   const states = {};
   function resize(name) {
-    const { stride, binding, count } = EFFECTS[name];
+    const { stride, binding, count, drawReads = {} } = EFFECTS[name];
     states[name]?.buffer.destroy();
     const items = count();
     const buffer = device.createBuffer({ label: name, size: items * stride, usage: GPUBufferUsage.STORAGE });
-    const group = (pipeline, slot) => device.createBindGroup({
+    const group = (pipeline, slot, reads = {}) => device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: sceneBuffer } },
         { binding: slot, resource: { buffer } },
+        ...Object.entries(reads).map(([other, at]) => ({ binding: at, resource: { buffer: states[other].buffer } })),
       ],
     });
 
     // Effects that read a grid need a new group whenever its newest copy changes.
     const step = GRID_READERS[name] ? null : group(steps[name], 1);
-    states[name] = { items, buffer, step, draw: group(drawings[name], binding) };
+    const draw = drawings[name] && group(drawings[name], binding, drawReads);
+    states[name] = { items, buffer, step, draw };
   }
   supported.forEach(resize);
   const readerGroup = (name) => device.createBindGroup({
@@ -334,10 +340,12 @@ async function main() {
   const timer = timed ? new GpuTimer(device) : null;
   controls.addEventListener('submit', (event) => event.preventDefault());
   controls.addEventListener('change', (event) => {
-    if (event.target.name === 'blades') resize('grass');
-
     // Reset the effect when it resumes because the capsule may have moved.
-    if (event.target.checked) (GRIDS[event.target.name] ? resetGrid : resize)(event.target.name);
+    const { name, checked } = event.target;
+    if (checked) (GRIDS[name] ? resetGrid : resize)(name);
+
+    // The grass reads the meadow's buffer, and its distant blades stand still meanwhile.
+    if (name === 'blades' || name === 'meadow') resize('grass');
     timer?.reset();
   });
 
@@ -410,6 +418,7 @@ async function main() {
     integers.set([40, 40, 40], 48);
     signed.set(snowWindow, 52);
     integers[54] = Number(controls.snow.checked);
+    integers[55] = Number(controls.meadow.checked);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -529,7 +538,8 @@ async function main() {
     if (active.includes('flag')) draw(stand, standGroup, 6, 1);
     if (active.includes('ropes')) draw(stand, standGroup, 6, 3, 1);
     const isTransparent = (name) => name === 'sparks' || name === 'rain';
-    const order = [...active.filter((name) => !isTransparent(name)), ...active.filter(isTransparent)];
+    const drawn = active.filter((name) => drawings[name]);
+    const order = [...drawn.filter((name) => !isTransparent(name)), ...drawn.filter(isTransparent)];
     for (const name of order) draw(drawings[name], states[name].draw, EFFECTS[name].vertices, states[name].items);
     pass.end();
     timer?.resolve(encoder);

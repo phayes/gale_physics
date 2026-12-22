@@ -34,6 +34,8 @@ public struct Scene {
     snow_window: vec2i,
     /// 1 while the snow is switched on, otherwise 0.
     has_snow: u32,
+    /// 1 while distant grass shares one grid, otherwise 0.
+    has_meadow: u32,
 }
 
 /// Uniform data for one step of an effect that runs on a grid. These effects run a fixed

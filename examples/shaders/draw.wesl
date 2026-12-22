@@ -2,13 +2,15 @@
 //! vertex shaders build the geometry without advancing the simulation.
 
 import gale_physics::dynamics::particle::ParticleState_3d;
-import gale_physics::effects::grass::grass_curve;
+import gale_physics::effects::grass::{GrassShape, grass_curve};
 import gale_physics::effects::soft_ground::GroundCell;
+import gale_physics::effects::vegetation::{VegetationCell, vegetation_bend};
 import gale_physics::effects::water::WaterCell;
 import nibe_gpu::animation::spring::{SpringState_vec2f, SpringState_vec3f};
 import nibe_gpu::curve::bezier::{quadratic_bezier_point_vec3f, quadratic_bezier_tangent_vec3f};
 import nibe_gpu::diff::stencil::central_gradient_2d;
 import nibe_gpu::geom::triangle::triangle_normal;
+import nibe_gpu::math::interpolation::bilinear_vec2f;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import nibe_gpu::memory::index::flatten_2d;
 import nibe_gpu::transforms::quaternion::{quat_from_rotation_vector, quat_rotate};
@@ -17,6 +19,7 @@ import package::flag::{flag_columns, flag_corner, flag_rows};
 import package::grass::blade_shape;
 import package::hair::points_per_strand;
 import package::leaves::Leaf;
+import package::meadow::{meadow_grid_place, meadow_length, meadow_share, meadow_size};
 import package::pond::{pond_covers, pond_level, pond_low, pond_size, pond_spacing};
 import package::rain::Drop;
 import package::ropes::{points_per_rope, rope_anchor, rope_radius};
@@ -46,6 +49,7 @@ import package::trees::{TreePoint, points_per_tree, tree_parent, tree_radius};
 @group(0) @binding(9) var<storage> flag_points: array<ParticleState_3d>;
 @group(0) @binding(10) var<storage> pond_cells: array<WaterCell>;
 @group(0) @binding(11) var<storage> snow_cells: array<GroundCell>;
+@group(0) @binding(12) var<storage> meadow_cells: array<VegetationCell>;
 
 // Keep the world position for haze and the projected position for rasterization.
 struct Vertex {
@@ -99,12 +103,28 @@ fn capsule_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return vertex(centre + normal * scene.capsule_radius, vec3f(0.85, 0.42, 0.25) * light, 1.0);
 }
 
+// Returns the bend of the shared grid at a blade's root, for a blade of this shape.
+fn meadow_bend(shape: GrassShape) -> vec2f {
+    let place = meadow_grid_place(shape.root.xz);
+    let low = min(vec2u(place), meadow_size - 2u);
+    let first = flatten_2d(low, meadow_size);
+    let bend = bilinear_vec2f(
+        meadow_cells[first].sway.position,
+        meadow_cells[first + 1u].sway.position,
+        meadow_cells[first + meadow_size.x].sway.position,
+        meadow_cells[first + meadow_size.x + 1u].sway.position,
+        place - vec2f(low),
+    );
+    return vegetation_bend(shape, bend, meadow_length);
+}
+
 // Draw each blade as a camera-facing strip of seven vertices. Narrow the strip to a
 // single point at the tip.
 @vertex
 fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blade: u32) -> Vertex {
     let shape = blade_shape(blade);
-    let curve = grass_curve(shape, blade_states[blade].position);
+    let bend = mix(blade_states[blade].position, meadow_bend(shape), meadow_share(scene, shape.root));
+    let curve = grass_curve(shape, bend);
     let t = f32(index / 2u) / 3.0;
     let point = quadratic_bezier_point_vec3f(curve, t);
     let tangent = quadratic_bezier_tangent_vec3f(curve, t);
@@ -119,7 +139,7 @@ fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blad
     // Vary the green by blade, shade the root and brighten blades as they lean.
     let tint = random(blade, 0u, 9u);
     let green = mix(vec3f(0.24, 0.42, 0.10), vec3f(0.52, 0.62, 0.20), tint.x);
-    let lean = length(blade_states[blade].position) / shape.length;
+    let lean = length(bend) / shape.length;
     return vertex(point + across * half_width, green * mix(0.25, 1.0, t) * (0.8 + 0.5 * lean), 1.0);
 }
 
