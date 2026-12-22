@@ -175,6 +175,18 @@ fn test_wind_advance_wraps_rounded_quotients() -> vec3f {
     return wind_advance(wind, 1.0).drift;
 }
 
+// Take 512 steps backwards from x = 1, each of 2^-10 + 2^-20. Every sum fits in an f32, so the
+// drift must end at exactly 1 - 512 * (2^-10 + 2^-20) = 0.49951171875.
+@expects(vec3f(0.49951171875, 2.0, 0.5))
+fn test_wind_advance_keeps_small_steps_backwards() -> vec3f {
+    var wind = sample_wind(2.0, 1.5);
+    wind.velocity = vec3f(-0.00097751617431640625, 0.0, 0.0);
+    for (var i = 0u; i < 512u; i++) {
+        wind = wind_advance(wind, 1.0);
+    }
+    return wind.drift;
+}
+
 // Check that advancing preserves the wind settings while the pattern travels.
 @expects(true)
 fn test_wind_advance_keeps_other_fields() -> bool {
