@@ -1,0 +1,26 @@
+[package]
+name = "gale_physics"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Composable GPU visual physics for WESL shaders: springs, particles, wind and contact with signed distance fields"
+include = ["/src", "/shaders", "/build.rs", "/wesl.toml", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+# Nibe is a git dependency, which crates.io does not accept.
+publish = false
+
+[dependencies]
+wesl-core = "0.1.0"
+# The generated Rust refers to both shader packages. Keep these versions
+# identical to the ones in build-dependencies.
+nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "7f15e0dc098c0e19a126f5e4e6bc375d1d24fccc" }
+workgroup = "0.1"
+
+[build-dependencies]
+wesl = { version = "=0.6.0", features = ["package"] }
+nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "7f15e0dc098c0e19a126f5e4e6bc375d1d24fccc" }
+workgroup = "0.1"
+
+[dev-dependencies]
+wesl = "=0.6.0"
+# A released Naga, so the tests show that applications need no compiler fork.
+naga = { version = "31.0.1", features = ["wgsl-in"] }

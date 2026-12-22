@@ -1,0 +1,5 @@
+/target
+.DS_Store
+.claude/worktrees/
+# Local overrides, such as a patch that points Nibe at a sibling checkout.
+/.cargo/config.toml

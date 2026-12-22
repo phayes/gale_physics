@@ -1,0 +1,84 @@
+# Contributing to Gale
+
+Gale follows the conventions of Nibe, the library it builds on. Read these
+Nibe guides first. They apply here except where this page differs:
+
+- [Writing shader contracts](https://github.com/phayes/nibe/blob/master/docs/contributing/contracts.md):
+  what to promise callers, and how to state numerical limits.
+- [Style guide](https://github.com/phayes/nibe/blob/master/docs/contributing/style_guide.md):
+  wording of comments and documentation.
+- [Writing tests](https://github.com/phayes/nibe/blob/master/docs/contributing/testing.md):
+  the niffer test format. Ignore the parts about templates.
+
+With the usual side-by-side checkouts, the same files are in
+`../nibe/docs/contributing/`.
+
+## What differs from Nibe
+
+- **No templates.** Write WESL directly in `shaders/`, with tests beside it in
+  `*.test.wesl`. Write out 2D and 3D versions by hand and keep them together.
+- **No documentation tags.** Leave out Nibe's `@family` and `@variant` lines.
+- **Links in comments** use a plain code span, such as `particle_step_3d`.
+
+## What belongs in Gale
+
+A function belongs in Gale when it describes physical behavior: a force, a
+time step, a collision response, a constraint. Mathematics, geometry, noise and
+distance functions belong in Nibe. When Gale needs something general that Nibe
+lacks, add it to Nibe first.
+
+Gale functions:
+
+- take and return plain values. They never take pointers and never declare
+  buffers, textures or workgroup memory;
+- take the time step as `dt`, in seconds;
+- document the units of each parameter, and the range of inputs they support;
+- return the state unchanged when an input gives no usable direction, such as
+  a contact without a normal, and say so in their documentation.
+
+## Add or change a function
+
+1. Search Gale and Nibe for something that already does the job.
+2. Write the function and its documentation in the module it belongs to.
+3. Write tests beside it with independently derived expected values. Show the
+   derivation in a comment. See [the rules for tests](../../AGENTS.md#make-each-test-able-to-fail).
+4. Call every public function from `tests/shaders/<module>.wesl`. The linker
+   drops unused functions, so one that nothing calls is never validated.
+   Names must be unique across that directory.
+
+## Check your change
+
+Install [niffer](https://github.com/phayes/niffer) with:
+
+```sh
+cargo install --locked --git https://github.com/phayes/niffer niffer
+```
+
+Then run:
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo doc --locked --all-features --no-deps
+niffer check
+niffer test
+```
+
+`niffer test` needs a GPU. To run one module's tests, pass its path, such as
+`niffer test dynamics::spring`. Read the totals: skipped tests are not passes.
+Report checks that could not run.
+
+## Work on Nibe at the same time
+
+`Cargo.toml` pins Nibe to a commit. To try unreleased Nibe changes, create
+`.cargo/config.toml`, which git ignores:
+
+```toml
+[patch."https://github.com/phayes/nibe"]
+nibe_gpu = { path = "/path/to/nibe/crates/nibe_gpu" }
+```
+
+Cargo and niffer then use that checkout. Results with the patch are not final:
+once the Nibe change is pushed, update both `rev` values in `Cargo.toml`,
+delete the patch, and run every check again.

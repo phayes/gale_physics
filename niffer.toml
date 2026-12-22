@@ -1,0 +1,24 @@
+# Settings for niffer (https://github.com/phayes/niffer), which runs the
+# `*.test.wesl` files beside the library modules. `niffer check` compiles them
+# without a GPU; `niffer test` runs them on one.
+
+[library]
+name = "gale_physics"
+
+# Test against the versions Cargo resolves, not the sibling checkouts that
+# wesl.toml names.
+[packages]
+nibe_gpu = { cargo = "nibe_gpu" }
+workgroup = { cargo = "workgroup" }
+
+# Shaders with their own entry points and bindings. They are compiled, not run.
+[compile]
+dirs = ["tests/shaders"]
+
+# Only tests that take a lane argument repeat at these sizes.
+[workgroups]
+sizes = [1, 64]
+optional_sizes = []
+
+[[modes]]
+name = "default"

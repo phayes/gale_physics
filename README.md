@@ -1,0 +1,46 @@
+# Gale
+
+**Composable GPU visual physics for [WESL](https://wesl-lang.dev/) shaders.**
+
+Gale is a library of shader functions for effects that respond physically to a
+scene: grass that bends around a character, leaves in the wind, sparks and rain
+that bounce. You import functions into your own compute shaders. Your
+application keeps control of the buffers, dispatches and rendering.
+
+Effects react to gameplay objects, but never push back on them. If you need
+gameplay physics, use an engine such as Rapier or Jolt.
+
+**Status:** early development. Expect breaking changes.
+
+## Use Gale
+
+Gale builds on [Nibe](https://github.com/phayes/nibe) and
+[workgroup](https://github.com/phayes/workgroup). Register all three packages
+with the `wesl` compiler:
+
+```rust
+let mut resolver = wesl::resolver::StandardResolver::new("my_shaders");
+for package in gale_physics::shader_packages() {
+    resolver.add_package(package);
+}
+```
+
+Then import functions by module path:
+
+```wesl
+import gale_physics::dynamics::spring::spring_from_stiffness;
+```
+
+Every function takes and returns plain values, so Gale works with released
+versions of wgpu and with browsers that support WebGPU.
+
+## Develop
+
+See the [contributor guide](docs/contributing/index.md). The
+[design proposal](https://github.com/phayes/nibe/blob/master/docs/dev/roadmap_gale_physics.md)
+describes where the project is heading.
+
+## License
+
+Licensed under either [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at
+your option.

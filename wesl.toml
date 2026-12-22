@@ -1,0 +1,11 @@
+edition = "2026_pre"
+package-manager = "cargo"
+root = "shaders"
+# Tests live beside the library but are not part of the package.
+exclude = ["**/*.test.wesl"]
+
+# Editors resolve imports from sibling checkouts. Cargo and niffer use the
+# versions in Cargo.lock.
+[dependencies]
+nibe_gpu = { path = "../nibe" }
+workgroup = { path = "../workgroup" }

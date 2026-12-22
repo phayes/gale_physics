@@ -1,0 +1,3 @@
+interface:
+  display_name: "Add Gale Functions"
+  short_description: "Coordinate Astra workers and Claude Fable review"

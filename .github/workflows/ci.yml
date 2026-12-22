@@ -1,0 +1,21 @@
+name: CI
+# Runs only when started by hand from the Actions tab or `gh workflow run`.
+on:
+  workflow_dispatch:
+jobs:
+  checks:
+    # Runs no GPU tests: the runner has no GPU adapter.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo doc --locked --all-features --no-deps
+      - name: Install niffer
+        run: cargo install --locked --git https://github.com/phayes/niffer niffer
+      # Validates every shader test without a GPU.
+      - run: niffer check
