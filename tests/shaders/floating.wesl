@@ -34,9 +34,11 @@ fn step_barrels(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let state = barrels[id.x];
-    var load = floating_force_at(vec3f(0.0, 0.4, 0.0), vec3f(5.0, 0.0, 0.0));
+    let top = FloatingPart(vec3f(0.0, 0.4, 0.0), vec3f(0.1), vec3f(0.0), vec3f(0.0));
+    let to_top = floating_part_position(state, top) - state.position;
+    var load = floating_force_at(to_top, vec3f(5.0, 0.0, 0.0));
     for (var i = 0u; i < 3u; i++) {
-        let part = FloatingPart(vec3f(0.0, 0.3 * f32(i) - 0.3, 0.0), vec3f(0.5, 0.3, 0.5), vec3f(1.0), 1.0);
+        let part = FloatingPart(vec3f(0.0, 0.3 * f32(i) - 0.3, 0.0), vec3f(0.5, 0.3, 0.5), vec3f(1.0), vec3f(1.0));
         let water = water_at(floating_part_position(state, part).xz);
         load = floating_load_add(load, floating_part_load(state, part, water, 1000.0, 9.81));
     }

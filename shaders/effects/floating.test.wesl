@@ -33,7 +33,7 @@ fn tilted(angle: f32) -> vec4f {
 // under water has none or all of its lift.
 @expects(vec4(true))
 fn test_floating_upright_box() -> vec4<bool> {
-    let part = FloatingPart(vec3f(0.5, -0.2, 0.3), vec3f(2.0, 1.0, 3.0), vec3f(1.0), 1.0);
+    let part = FloatingPart(vec3f(0.5, -0.2, 0.3), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
     let load = floating_part_load(at_rest(vec3f(7.0, 0.0, 8.0), upright), part, still, 1000.0, 9.81);
     let dry = floating_part_load(at_rest(vec3f(0.0, 0.8, 0.0), upright), part, still, 1000.0, 9.81);
     let sunk = floating_part_load(at_rest(vec3f(0.0, -9.0, 0.0), upright), part, still, 1000.0, 9.81);
@@ -50,7 +50,7 @@ fn test_floating_upright_box() -> vec4<bool> {
 @expects(vec3(true))
 fn test_floating_box_on_its_side() -> vec3<bool> {
     let state = at_rest(vec3f(1.0, 2.0, 3.0), tilted(1.5707963));
-    let part = FloatingPart(vec3f(0.4, 0.0, 0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), 1.0);
+    let part = FloatingPart(vec3f(0.4, 0.0, 0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
     let load = floating_part_load(state, part, FloatingWater(2.9, vec3f(0.0)), 1000.0, 9.81);
     return vec3(
         approx_eq_abs_vec3f(floating_part_position(state, part), vec3f(1.0, 2.4, 3.0), 1e-5),
@@ -61,12 +61,57 @@ fn test_floating_box_on_its_side() -> vec3<bool> {
 
 // A box of 2 by 1 by 3 m tilts by 0.05 radians with 0.2 m under water along its middle. The exact
 // centre of the submerged shape is 0.0634 m to the lower side, where buoyancy turns the box
-// upright again. The estimate is within a fifth of that.
-@expects(true)
-fn test_floating_tilted_box_rights_itself() -> bool {
-    let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), 1.0);
-    let load = floating_part_load(at_rest(vec3f(0.0, 0.29963, 0.0), tilted(0.05)), part, still, 1000.0, 9.81);
-    return approx_eq_rel_f32(load.torque.z / load.force.y, -0.0634, 0.2);
+// upright again. The estimate is within a tenth of that, and within 1% of the exact lift of
+// 11772 N.
+@expects(vec2(true))
+fn test_floating_tilted_box_rights_itself() -> vec2<bool> {
+    let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
+    let load =floating_part_load(at_rest(vec3f(0.0, 0.29963, 0.0), tilted(0.05)), part, still, 1000.0, 9.81);
+    return vec2(
+        approx_eq_rel_f32(load.force.y, 11772.0, 0.01),
+        approx_eq_rel_f32(load.torque.z / load.force.y, -0.0634, 0.1),
+    );
+}
+
+// Returns the work in joules that buoyancy does on a box while it moves in a straight line from
+// one tilt and height to another.
+fn buoyancy_work(start: vec2f, end: vec2f) -> f32 {
+    let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
+    let step =(end - start) / 200.0;
+    var work = 0.0;
+    for (var i = 0; i < 200; i++) {
+        let place = start + (f32(i) + 0.5) * step;
+        let load = floating_part_load(at_rest(vec3f(0.0, place.y, 0.0), tilted(place.x)), part, still, 1000.0, 9.81);
+        work += dot(vec2f(load.torque.z, load.force.y), step);
+    }
+    return work;
+}
+
+// Raise a tilted box, straighten it, lower it and tilt it again. Buoyancy may not gain energy on
+// the way round, though it does thousands of joules of work on the way up.
+@expects(vec2(true))
+fn test_floating_buoyancy_creates_no_energy() -> vec2<bool> {
+    let up = buoyancy_work(vec2f(0.8, 0.0), vec2f(0.8, 0.25));
+    let back = buoyancy_work(vec2f(0.8, 0.25), vec2f(0.0, 0.25))
+        + buoyancy_work(vec2f(0.0, 0.25), vec2f(0.0))
+        + buoyancy_work(vec2f(0.0), vec2f(0.8, 0.0));
+    return vec2(up > 5000.0, abs(up + back) < 2.0);
+}
+
+// A long object that tumbles freely keeps its energy of (1 * 1² + 10 * 2²) / 2 = 20.5 J, while its
+// spin moves from its y axis to its z axis and back.
+@expects(vec2(true))
+fn test_floating_step_keeps_energy() -> vec2<bool> {
+    let body = FloatingBody(1.0, vec3f(1.0, 10.0, 10.0));
+    var state = FloatingState(vec3f(0.0), upright, vec3f(0.0), vec3f(1.0, 2.0, 0.0));
+    var own_spin = vec3f(0.0);
+    var most_z = 0.0;
+    for (var i = 0u; i < 2400u; i++) {
+        state = floating_step(state, body, FloatingLoad(), 0.0, 1.0 / 120.0);
+        own_spin = quat_rotate(vec4f(-state.orientation.xyz, state.orientation.w), state.spin);
+        most_z = max(most_z, own_spin.z);
+    }
+    return vec2(approx_eq_rel_f32(0.5 * dot(body.inertia, own_spin * own_spin), 20.5, 1e-3), most_z > 1.9);
 }
 
 // A turned, moving and spinning box deep in a current, against the separate calculation.
@@ -78,11 +123,11 @@ fn test_floating_drag_in_a_current() -> vec2<bool> {
         vec3f(0.5, -0.3, 1.0),
         vec3f(0.2, 0.1, -0.4),
     );
-    let part = FloatingPart(vec3f(0.5, -0.2, 0.3), vec3f(2.0, 1.0, 3.0), vec3f(1.0, 0.8, 0.1), 0.7);
+    let part = FloatingPart(vec3f(0.5, -0.2, 0.3), vec3f(2.0, 1.0, 3.0), vec3f(1.0, 0.8, 0.1), vec3f(0.7, 0.3, 0.2));
     let load = floating_part_load(state, part, FloatingWater(0.1, vec3f(0.3, 0.1, 0.0)), 1000.0, 9.81);
     return vec2(
-        approx_eq_abs_vec3f(load.force, vec3f(-1009.2927, 62449.978, -3908.8142), 0.5),
-        approx_eq_abs_vec3f(load.torque, vec3f(-10813.436, 2118.2002, 36633.995), 0.5),
+        approx_eq_abs_vec3f(load.force, vec3f(6.7814, 60938.119, -1179.1999), 0.5),
+        approx_eq_abs_vec3f(load.torque, vec3f(-10707.272, 694.0593, 35805.684), 0.5),
     );
 }
 
@@ -135,7 +180,7 @@ fn test_floating_step_tumbling() -> vec2<bool> {
 const cube = FloatingBody(400.0, vec3f(66.7));
 
 fn bob(start: f32, damping: f32, dt: f32, steps: u32) -> vec3f {
-    let part = FloatingPart(vec3f(0.0), vec3f(1.0), vec3f(0.0), damping);
+    let part = FloatingPart(vec3f(0.0), vec3f(1.0), vec3f(0.0), vec3f(damping));
     var state = at_rest(vec3f(0.0, start, 0.0), upright);
     var lowest = start;
     var highest = -9.0;
@@ -172,7 +217,7 @@ fn test_floating_bobs_and_settles() -> vec4<bool> {
 fn test_floating_longest_step() -> vec2<bool> {
     let safe = bob(0.12, 0.0, 1.8 / 4.9523, 2000u);
     let too_long = bob(0.12, 0.0, 2.2 / 4.9523, 2000u);
-    return vec2(safe.y > 0.11 && 0.2 > safe.y, too_long.y > 0.5);
+    return vec2(safe.x < 0.09 && safe.y > 0.11 && 0.2 > safe.y, too_long.y > 0.5);
 }
 
 // Returns how upright a boat is after it starts with a tilt of 0.5 radians: 1 when level, and
@@ -183,7 +228,7 @@ fn right_after(keel: f32, seconds: u32) -> f32 {
     for (var i = 0u; i < 120u * seconds; i++) {
         var load = FloatingLoad();
         for (var side = -1.0; side < 2.0; side += 2.0) {
-            let part = FloatingPart(vec3f(0.3 * side, keel, 0.0), vec3f(0.6, 1.0, 3.0), vec3f(1.0), 1.0);
+            let part = FloatingPart(vec3f(0.3 * side, keel, 0.0), vec3f(0.6, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
             load = floating_load_add(load, floating_part_load(state, part, still, 1000.0, 9.81));
         }
         state = floating_step(state, body, load, 9.81, 1.0 / 120.0);
@@ -204,7 +249,7 @@ fn test_floating_rights_itself_or_rolls_over() -> vec2<bool> {
 @expects(vec2(true))
 fn test_floating_drag_slows_and_carries() -> vec2<bool> {
     let body = FloatingBody(1000.0, vec3f(200.0, 400.0, 400.0));
-    let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 1.0), vec3f(1.0, 0.0, 0.0), 0.0);
+    let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 1.0), vec3f(1.0, 0.0, 0.0), vec3f(0.0));
     var moving = FloatingState(vec3f(0.0), upright, vec3f(2.0, 0.0, 0.0), vec3f(0.0));
     var carried = at_rest(vec3f(0.0), upright);
     let current = FloatingWater(0.0, vec3f(2.0, 0.0, 0.0));
