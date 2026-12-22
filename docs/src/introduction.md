@@ -60,6 +60,7 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Flames of candles, torches and campfires | [`effects::flame`](reference/effects/flame.md) |
 | Embers and glowing hot objects | [`effects::ember`](reference/effects/ember.md) |
 | Thin trails of smoke | [`effects::smoke`](reference/effects/smoke.md) |
+| Low mist over the ground | [`effects::mist`](reference/effects/mist.md) |
 | Your own connected objects | [`solvers::xpbd`](reference/solvers/xpbd.md) and [`constraints`](reference/constraints.md) |
 
 [Building a frame](building_a_frame.md) explains units, the order of the steps in
