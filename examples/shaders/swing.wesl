@@ -30,7 +30,7 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 @group(0) @binding(2) var<storage> tree_points: array<TreePoint>;
 
 /// Number of points in the rope. The first is tied to the limb and the last is the bottom
-/// knot. Match this value in `demo/main.js` and `examples/link_demo.rs`.
+/// knot. Match this value in `demo/main.js`, `demo/benchmark.js` and `examples/link_demo.rs`.
 public const points_per_swing = 32u;
 
 /// Place that the stored positions are measured from, in metres. It lies near the limb, which
@@ -39,7 +39,7 @@ public const swing_origin = vec3f(4.0, 2.6, -2.5);
 
 const spacing = 0.07;
 const drag_rate = 0.1;
-const steps_per_frame = 10u;
+const steps_per_frame = 16u;
 
 /// Returns whether a big knot sits at this point: one in the middle and one at the bottom.
 @must_use

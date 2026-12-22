@@ -15,7 +15,6 @@ import gale_physics::effects::rigged_tree::{
     rigged_tree_end,
     rigged_tree_ok,
     rigged_tree_pose,
-    rigged_tree_push,
     rigged_tree_step
 };
 import gale_physics::fields::wind::wind_velocity;
@@ -23,7 +22,7 @@ import nibe_gpu::animation::spring::SpringState_vec3f;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import nibe_gpu::transforms::affine::Similarity;
 import nibe_gpu::transforms::quaternion::quat_identity;
-import package::scene::{Scene, capsule_surface, random};
+import package::scene::{Scene, random};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
 /// State of one tree point and the segment (bone) connecting it to its parent. Each
@@ -40,10 +39,10 @@ public struct TreePoint {
 // The swing's rope after its last update, starting at the limb.
 @group(0) @binding(2) var<storage> swing_points: array<ParticleState_3d>;
 
-/// Number of points in each tree. Match this value in `demo/main.js` and
+/// Number of points in each tree. Match this value in `demo/main.js`, `demo/benchmark.js` and
 /// `examples/link_demo.rs`.
 public const points_per_tree = 64u;
-/// Number of the limb point that carries the swing.
+/// Number of the limb point that carries the swing. Match this value in `demo/benchmark.js`.
 public const swing_limb_point = 8u;
 
 /// First point that carries leaves. The trunk and the inner part of the limb are bare.
@@ -166,10 +165,7 @@ fn step_tree(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
     state = rigged_tree_step(tree, links, point, state, force, scene.dt, ctx);
 
-    // Push the tree around the capsule, then work out where to draw it.
-    let moved = rigged_tree_pose(tree, links, point, state.position, root, ctx);
-    let surface = capsule_surface(scene, moved.translation);
-    state = rigged_tree_push(tree, links, point, state, tree_radius(ctx.index), surface, 0.2, ctx);
+    // The capsule only reaches the thick trunk, which would not give way, so leave out contact.
     let drawn = rigged_tree_pose(tree, links, point, state.position, root, ctx);
     if rigged_tree_ok(tree, links) && has_point {
         tree_points[slot] = TreePoint(state, drawn);
