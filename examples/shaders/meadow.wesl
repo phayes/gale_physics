@@ -50,8 +50,8 @@ fn step_meadow(@builtin(global_invocation_id) id: vec3u) {
     let wind = wind_velocity(shape.root + vec3f(0.0, 0.5 * meadow_length, 0.0), scene.wind);
     var cell = vegetation_step(shape, cells[id.x], wind_drag_rate * wind, grass_spring(), 0.3, scene.dt);
 
-    // Widen the capsule by half the diagonal of a cell, so it cannot slip between two plants.
-    // It stands upright and is taller than the grass, so it never passes overhead.
+    // Widen the capsule by half the diagonal of a cell, so it cannot slip between two upright
+    // plants. It stands upright and is taller than the grass, so it never passes overhead.
     const radius = 0.71 * spacing;
     let limits = GrassContactLimits(0.2 * meadow_length, 8.0);
     let tip = quadratic_bezier_point_vec3f(grass_curve(shape, cell.sway.position), 1.0);

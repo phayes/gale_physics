@@ -123,7 +123,11 @@ fn meadow_bend(shape: GrassShape) -> vec2f {
 @vertex
 fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blade: u32) -> Vertex {
     let shape = blade_shape(blade);
-    let bend = mix(blade_states[blade].position, meadow_bend(shape), meadow_share(scene, shape.root));
+    let share = meadow_share(scene, shape.root);
+    var bend = blade_states[blade].position;
+    if share > 0.0 {
+        bend = mix(bend, meadow_bend(shape), share);
+    }
     let curve = grass_curve(shape, bend);
     let t = f32(index / 2u) / 3.0;
     let point = quadratic_bezier_point_vec3f(curve, t);

@@ -33,7 +33,7 @@ const EFFECTS = {
 // order. All steps are equally long, so a frame runs as many as fit into its time.
 const GRIDS = {
   pond: { passes: ['step_pond'], stride: 12, binding: 10, size: [128, 128], vertices: 127 * 127 * 6 },
-  snow: { passes: ['press_snow', 'spread_snow', 'spread_snow'], stride: 20, binding: 11, size: [128, 128], vertices: 201 * 161 * 6 },
+  snow: { passes: ['press_snow', 'spread_snow', 'spread_snow'], stride: 20, binding: 11, size: [192, 192], vertices: 201 * 161 * 6 },
 };
 const GRID_DT = 1 / 120;
 const GRID_STEP_BYTES = 24;
@@ -322,8 +322,8 @@ async function main() {
 
     // Effects that read a grid need a new group whenever its newest copy changes.
     const step = GRID_READERS[name] ? null : group(steps[name], 1);
-    const draw = drawings[name] && group(drawings[name], binding, drawReads);
-    states[name] = { items, buffer, step, draw };
+    const drawGroup = () => drawings[name] && group(drawings[name], binding, drawReads);
+    states[name] = { items, buffer, step, drawGroup, draw: drawGroup() };
   }
   supported.forEach(resize);
   const readerGroup = (name) => device.createBindGroup({
@@ -344,8 +344,10 @@ async function main() {
     const { name, checked } = event.target;
     if (checked) (GRIDS[name] ? resetGrid : resize)(name);
 
-    // The grass reads the meadow's buffer, and its distant blades stand still meanwhile.
-    if (name === 'blades' || name === 'meadow') resize('grass');
+    if (name === 'blades') resize('grass');
+
+    // Point the grass at the meadow's new buffer. Its blades keep their motion.
+    if (name === 'meadow') states.grass.draw = states.grass.drawGroup();
     timer?.reset();
   });
 

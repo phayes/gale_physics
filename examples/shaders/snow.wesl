@@ -29,7 +29,7 @@ import package::scene::{GridStep, Scene};
 @group(0) @binding(3) var<storage, read_write> new_cells: array<GroundCell>;
 
 /// Number of stored cells along x and z.
-public const snow_window_size = vec2u(128u, 128u);
+public const snow_window_size = vec2u(192u, 192u);
 /// Distance between the centres of neighbouring cells, in metres.
 public const snow_spacing = 0.04;
 /// First cell of the snow along x and z. Cell (0, 0) starts at the centre of the field.
