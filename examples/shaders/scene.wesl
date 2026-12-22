@@ -89,14 +89,6 @@ public fn past_capsule_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> 
     return capsule_surface(scene, point + scene.capsule_velocity * seconds_ago);
 }
 
-/// Returns the smaller signed distance sample at `point`. The stationary ground wins a
-/// tie with the capsule.
-@must_use
-public fn scene_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
-    let ground = SurfaceSample_3d(point.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
-    return surface_nearest_3d(ground, capsule_surface(scene, point));
-}
-
 /// Returns the ground or capsule sample with the smaller signed distance at `point`,
 /// `seconds_ago` seconds before the frame ends. Ties favour the ground.
 @must_use

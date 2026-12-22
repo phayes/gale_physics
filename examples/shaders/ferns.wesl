@@ -1,13 +1,16 @@
-//! Sway ferns in the wind and part them around the capsule, with one spring per frond.
+//! Sway ferns in the wind and part them around the capsule and the rock, with one spring per
+//! frond.
 //!
 //! Each invocation simulates one frond. Allocate 32 bytes per frond and start the buffer at
 //! zero for ferns at rest.
 
+import gale_physics::collision::surface::surface_nearest_3d;
 import gale_physics::dynamics::spring::SpringParams;
 import gale_physics::effects::plant::{PlantContactLimits, PlantStem, plant_contact, plant_step};
 import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::animation::spring::SpringState_vec3f;
 import nibe_gpu::transforms::quaternion::{quat_from_rotation_vector, quat_identity, quat_rotate};
+import package::rock::rock_surface;
 import package::scene::{Scene, capsule_surface, field_size, random};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -53,8 +56,12 @@ fn step_ferns(@builtin(global_invocation_id) id: vec3u) {
     for (var i = 1u; i <= 2u; i++) {
         let t = 0.5 * f32(i);
         let point = base + quat_rotate(quat_from_rotation_vector(state.position), stem.direction) * (t * stem.length);
+        var surface = capsule_surface(scene, point);
+        if scene.has_rock != 0u {
+            surface = surface_nearest_3d(surface, rock_surface(point));
+        }
         let limits = PlantContactLimits(0.3, 12.0);
-        state = plant_contact(stem, state, quat_identity, t, frond_radius, capsule_surface(scene, point), limits);
+        state = plant_contact(stem, state, quat_identity, t, frond_radius, surface, limits);
     }
     frond_bends[id.x] = state;
 }

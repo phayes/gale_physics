@@ -5,12 +5,11 @@
 //! spawns on the first update.
 
 import gale_physics::collision::contact::{ContactMaterial, contact_resolve_3d};
-import gale_physics::collision::surface::surface_nearest_3d;
 import gale_physics::dynamics::drag::quadratic_drag_rate_3d;
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
 import gale_physics::fields::wind::wind_velocity;
-import package::rock::rock_surface;
-import package::scene::{Scene, field_size, gravity, random, scene_surface};
+import package::obstacles::obstacle_surface;
+import package::scene::{Scene, field_size, gravity, random};
 
 /// One raindrop or splash. Each array element occupies 32 bytes.
 public struct Drop {
@@ -65,18 +64,9 @@ fn step_rain(@builtin(global_invocation_id) id: vec3u) {
         let rate = quadratic_drag_rate_3d(state.velocity - wind, drag_coefficient);
         state = particle_step_3d(state, gravity, wind, rate, dt);
 
-        // The scene holds the capsule at frame end. Subtract the travel still to come
-        // so the collision uses its position at the end of this substep.
-        var now = scene;
-        let remaining = scene.dt - f32(i + 1u) * dt;
-        now.capsule_a -= scene.capsule_velocity * remaining;
-        now.capsule_b -= scene.capsule_velocity * remaining;
-
-        // Cap the remaining lifetime on impact. Later hits cannot extend the splash.
-        var surface = scene_surface(now, state.position);
-        if scene.has_rock != 0u {
-            surface = surface_nearest_3d(surface, rock_surface(state.position));
-        }
+        // Test against the capsule where it was at the end of this substep. Cap the remaining
+        // lifetime on impact. Later hits cannot extend the splash.
+        let surface = obstacle_surface(scene, state.position, scene.dt - f32(i + 1u) * dt);
         if surface.distance <= drop_radius {
             time_left = min(time_left, splash_time);
         }

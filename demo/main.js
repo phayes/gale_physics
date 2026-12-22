@@ -44,14 +44,18 @@ const GRID_STEP_BYTES = 32;
 const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 
 // Map each effect that reads a grid to the grid bindings in its compute shader.
-const GRID_READERS = { leaves: { pond: 2, snow: 3 } };
+const GRID_READERS = { leaves: { pond: 2, snow: 11 }, sparks: { snow: 11 }, rain: { snow: 11 } };
 
 // Set `count` to the product of the three dimensions in `rock_grid_size` and match the
 // read binding in `rock.wesl`. Match `vertices` to the mesh in `rock_vertex` in `draw.wesl`.
 // List effects that sample the rock during simulation in `steps` and those that sample it
 // while drawing in `drawings`.
 const ROCK = {
-  count: 33 ** 3, binding: 13, vertices: 48 * 24 * 6, steps: ['grass', 'leaves', 'rain'], drawings: ['grass', 'ferns'],
+  count: 33 ** 3,
+  binding: 13,
+  vertices: 48 * 24 * 6,
+  steps: ['grass', 'leaves', 'sparks', 'rain', 'ferns'],
+  drawings: ['grass', 'ferns'],
 };
 
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';

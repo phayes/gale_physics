@@ -3,7 +3,6 @@
 
 import gale_physics::dynamics::particle::ParticleState_3d;
 import gale_physics::effects::grass::{GrassShape, grass_curve};
-import gale_physics::effects::soft_ground::GroundCell;
 import gale_physics::effects::vegetation::{VegetationCell, vegetation_bend};
 import gale_physics::effects::water::WaterCell;
 import nibe_gpu::animation::spring::{SpringState_vec2f, SpringState_vec3f};
@@ -20,29 +19,21 @@ import package::grass::blade_shape;
 import package::hair::points_per_strand;
 import package::leaves::Leaf;
 import package::meadow::{meadow_grid_place, meadow_length, meadow_size};
+import package::obstacles::snow_drawn_height;
 import package::pond::{
     pond_covers,
-    pond_highest_wave,
     pond_level,
     pond_low,
     pond_size,
     pond_spacing,
+    pond_wall,
     pond_wall_thickness
 };
 import package::rain::Drop;
 import package::rock::{rock_centre, rock_covers, rock_surface};
 import package::ropes::{points_per_rope, rope_anchor, rope_radius};
 import package::scene::{Scene, meadow_share, random};
-import package::snow::{
-    snow_covers,
-    snow_first,
-    snow_is_stored,
-    snow_level,
-    snow_nearest_cell,
-    snow_size,
-    snow_slot,
-    snow_spacing
-};
+import package::snow::{snow_covers, snow_first, snow_level, snow_nearest_cell, snow_size, snow_spacing};
 import package::sparks::Spark;
 import package::trees::{TreePoint, points_per_tree, tree_parent, tree_radius};
 
@@ -57,7 +48,6 @@ import package::trees::{TreePoint, points_per_tree, tree_parent, tree_radius};
 @group(0) @binding(8) var<storage> tree_points: array<TreePoint>;
 @group(0) @binding(9) var<storage> flag_points: array<ParticleState_3d>;
 @group(0) @binding(10) var<storage> pond_cells: array<WaterCell>;
-@group(0) @binding(11) var<storage> snow_cells: array<GroundCell>;
 @group(0) @binding(12) var<storage> meadow_cells: array<VegetationCell>;
 
 // Keep the world position for haze and the projected position for rasterization.
@@ -361,22 +351,9 @@ fn pond_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return vertex(point, mix(deep, sky, mirror) + 0.6 * glint, 1.0);
 }
 
-// Draw one box per wall around the pool. The rim sits 2 cm above the highest allowed crest.
+// Draw one box per wall around the pool.
 @vertex
 fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) side: u32) -> Vertex {
-    // Two walls run along z and two along x. The first pair also covers the corners.
-    const thickness = pond_wall_thickness;
-    let extent = vec2f(pond_size) * pond_spacing;
-    let along_z = side < 2u;
-    let far = f32(side % 2u);
-    let centre = pond_low + select(vec2f(0.5, far), vec2f(far, 0.5), along_z) * extent
-        + select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), along_z) * (far - 0.5) * thickness;
-    let half_size = select(
-        vec2f(0.5 * extent.x, 0.5 * thickness),
-        vec2f(0.5 * thickness, 0.5 * extent.y + thickness),
-        along_z,
-    );
-
     // Build opposite faces in pairs along x, y and z, with the negative face first.
     let face = index / 6u;
     let direction = select(-1.0, 1.0, face % 2u == 1u);
@@ -390,19 +367,9 @@ fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) 
         place = place.yzx;
         normal = normal.yzx;
     }
-    const top = pond_level + pond_highest_wave + 0.02;
-    let point = vec3f(centre.x, 0.5 * top, centre.y) + place * vec3f(half_size.x, 0.5 * top, half_size.y);
+    let wall = pond_wall(side);
+    let point = wall.centre + place * wall.half_size;
     return vertex(point, vec3f(0.46, 0.44, 0.40) * (0.55 + 0.45 * max(dot(normal, sun), 0.0)), 1.0);
-}
-
-// Return snow height above the ground in metres. Repeat the nearest cell beyond the snow's edge
-// and use untouched height outside the stored window.
-fn snow_height(cell: vec2i) -> f32 {
-    let inside = snow_nearest_cell(cell);
-    if snow_is_stored(scene.snow_window, inside) {
-        return snow_level + snow_cells[snow_slot(inside)].height;
-    }
-    return snow_level;
 }
 
 // Join the snow cell centres and add a row of vertices at ground level around the perimeter to
@@ -420,14 +387,14 @@ fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
         - select(vec2f(0.0), vec2f(0.5), offset <= vec2i(0));
     let place = (vec2f(inside) + 0.5 + to_edge) * snow_spacing;
     let is_side = any(cell != inside);
-    let point = vec3f(place.x, select(snow_height(cell), 0.0, is_side), place.y);
+    let point = vec3f(place.x, select(snow_drawn_height(scene, cell), 0.0, is_side), place.y);
 
     // Reduce the sunlight in deeper tracks to give them a blue tint.
     let slope = central_gradient_2d(
-        snow_height(cell - vec2i(1, 0)),
-        snow_height(cell + vec2i(1, 0)),
-        snow_height(cell - vec2i(0, 1)),
-        snow_height(cell + vec2i(0, 1)),
+        snow_drawn_height(scene, cell - vec2i(1, 0)),
+        snow_drawn_height(scene, cell + vec2i(1, 0)),
+        snow_drawn_height(scene, cell - vec2i(0, 1)),
+        snow_drawn_height(scene, cell + vec2i(0, 1)),
         vec2f(snow_spacing),
     );
     var normal = normalize(vec3f(-slope.x, 1.0, -slope.y));

@@ -25,6 +25,33 @@ public const pond_highest_wave = 0.1;
 /// Thickness of the walls around the pool, in metres.
 public const pond_wall_thickness = 0.08;
 
+/// A wall of the pool, as an upright box.
+public struct PondWall {
+    /// Centre in world space, in metres.
+    centre: vec3f,
+    /// Half the size along x, y and z, in metres.
+    half_size: vec3f,
+}
+
+/// Returns wall `side`, from 0 to 3. The rim sits 2 cm above the highest allowed crest.
+@must_use
+public fn pond_wall(side: u32) -> PondWall {
+    // Two walls run along z and two along x. The first pair also covers the corners.
+    const thickness = pond_wall_thickness;
+    const half_height = 0.5 * (pond_level + pond_highest_wave + 0.02);
+    let extent = vec2f(pond_size) * pond_spacing;
+    let along_z = side < 2u;
+    let far = f32(side % 2u);
+    let centre = pond_low + select(vec2f(0.5, far), vec2f(far, 0.5), along_z) * extent
+        + select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), along_z) * (far - 0.5) * thickness;
+    let half_size = select(
+        vec2f(0.5 * extent.x, 0.5 * thickness),
+        vec2f(0.5 * thickness, 0.5 * extent.y + thickness),
+        along_z,
+    );
+    return PondWall(vec3f(centre.x, half_height, centre.y), vec3f(half_size.x, half_height, half_size.y));
+}
+
 /// Returns whether the enabled pool covers `place`, given as (x, z) in metres. Extend each side
 /// by `margin` metres. Use 0 for water alone or `pond_wall_thickness` to include the walls.
 @must_use

@@ -53,9 +53,6 @@ GPU time ([issue 4](https://github.com/phayes/gale_physics/issues/4)).
 - Demos of a pond, snow, a rock and a shared field of grass, where one moving
   shape disturbs grass, leaves, water and snow.
 
-Still to do: a smoother crest of snow around a moving object. Loose material
-settles in the first free cell, which leaves jagged teeth beside the object.
-
 ## 4. Smoke and fire
 
 Start with the effects that need no fluid solver:

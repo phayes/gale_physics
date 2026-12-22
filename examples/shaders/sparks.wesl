@@ -8,7 +8,8 @@ import gale_physics::dynamics::drag::quadratic_drag_rate_3d;
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
 import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::rand::sample::cone_direction;
-import package::scene::{Scene, gravity, random, scene_surface};
+import package::obstacles::obstacle_surface;
+import package::scene::{Scene, gravity, random};
 
 /// One spark in the fountain. Each array element occupies 32 bytes.
 public struct Spark {
@@ -57,10 +58,10 @@ fn step_sparks(@builtin(global_invocation_id) id: vec3u) {
     let rate = quadratic_drag_rate_3d(spark.velocity - wind, 0.08);
     var state = particle_step_3d(ParticleState_3d(spark.position, spark.velocity), gravity, wind, rate, scene.dt);
 
-    // Resolve the ground or capsule contact after moving. At 30 Hz the settling
+    // Resolve contact with the nearest obstacle after moving. At 30 Hz the settling
     // threshold is 9.8 / 30 / (1 - 0.5) ≈ 0.65 m/s. Use 0.7 m/s for this and faster
     // frame rates.
-    let surface = scene_surface(scene, state.position);
+    let surface = obstacle_surface(scene, state.position, 0.0);
     let material = ContactMaterial(
         0.5, // Keep half the approach speed (restitution).
         0.2, // Friction coefficient for sliding.
