@@ -1,10 +1,10 @@
 // Run the Gale examples in WebGPU. Generate the WGSL files in `demo/generated/` with
 // `cargo run --example link_demo` before serving the page.
 
+import { GpuTimer, SCRATCH_FEATURE, loadConstants, loadShader, loading, message, openDevice } from './common.js';
+
 const canvas = document.querySelector('#view');
 const controls = document.querySelector('#controls');
-const message = document.querySelector('#message');
-const loading = document.querySelector('#loading');
 
 // A demo embedded in another page is small, so it needs fewer blades of grass.
 if (document.documentElement.classList.contains('embed')) controls.blades.value = '25000';
@@ -72,7 +72,6 @@ const ROCK = {
 // read the fire in `steps`. Scene shaders also read it for lighting.
 const CAMPFIRE = { bytes: 64, binding: 14, vertices: 8 * 5 * 6, parts: 9 + 34 + 10, steps: ['leaves', 'smoke_trail', 'embers'] };
 
-const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
 const SCENE_BYTES = 240;
 
 // Match `day_sky` and `night_sky` in `lighting.wesl`.
@@ -80,27 +79,6 @@ const DAY_SKY = [0.60, 0.72, 0.82];
 const NIGHT_SKY = [0.035, 0.050, 0.095];
 const SAMPLES = 4;
 const MAX_FRAME_DT = 1 / 30;
-
-function fail(text) {
-  message.textContent = text;
-  throw new Error(text);
-}
-
-async function loadShader(device, name) {
-  const response = await fetch(`generated/${name}.wgsl`);
-  if (!response.ok) fail(`generated/${name}.wgsl is missing. Run: cargo run --example link_demo`);
-  const module = device.createShaderModule({ label: name, code: await response.text() });
-  const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
-  if (errors.length) fail(`${name}.wgsl:${errors[0].lineNum}: ${errors[0].message}`);
-  return module;
-}
-
-// Load the workgroup size and shared memory size for each effect that needs them.
-async function loadConstants() {
-  const response = await fetch('generated/constants.json');
-  if (!response.ok) fail('generated/constants.json is missing. Run: cargo run --example link_demo');
-  return response.json();
-}
 
 // Store matrices by column to match WGSL. Map the near and far planes to WebGPU depths
 // 0 and 1.
@@ -135,80 +113,8 @@ function multiply(a, b) {
   return out;
 }
 
-// Time the physics and drawing passes separately. Read timestamps asynchronously so
-// results can arrive a few frames later.
-class GpuTimer {
-  constructor(device) {
-    this.queries = device.createQuerySet({ type: 'timestamp', count: 4 });
-    this.resolved = device.createBuffer({ size: 32, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-    this.readback = device.createBuffer({ size: 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    this.samples = { physics: [], drawing: [] };
-    this.idle = true;
-  }
-
-  writes(first) {
-    return { querySet: this.queries, beginningOfPassWriteIndex: first, endOfPassWriteIndex: first + 1 };
-  }
-
-  resolve(encoder) {
-    this.copied = this.idle;
-    if (!this.copied) return;
-    encoder.resolveQuerySet(this.queries, 0, 4, this.resolved, 0);
-    encoder.copyBufferToBuffer(this.resolved, 0, this.readback, 0, 32);
-  }
-
-  async collect() {
-    if (!this.copied) return;
-    this.idle = false;
-    const { samples } = this;
-    try {
-      await this.readback.mapAsync(GPUMapMode.READ);
-      const [a, b, c, d] = new BigInt64Array(this.readback.getMappedRange().slice(0));
-      this.readback.unmap();
-
-      // Discard samples collected before a reset while the read was pending.
-      if (samples !== this.samples) return;
-      this.add('physics', Number(b - a) / 1e6);
-      this.add('drawing', Number(d - c) / 1e6);
-    } catch (error) {
-      console.warn('Could not read the GPU times.', error);
-    } finally {
-      this.idle = true;
-    }
-  }
-
-  add(name, milliseconds) {
-    const list = this.samples[name];
-    list.push(milliseconds);
-    if (list.length > 120) list.shift();
-  }
-
-  median(name) {
-    const list = [...this.samples[name]].sort((a, b) => a - b);
-    return list.length ? list[list.length >> 1] : NaN;
-  }
-
-  reset() {
-    this.samples = { physics: [], drawing: [] };
-  }
-}
-
 async function main() {
-  if (!navigator.gpu) fail('This browser has no WebGPU.');
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-  if (!adapter) fail('WebGPU found no graphics adapter.');
-  const timed = adapter.features.has('timestamp-query');
-  const device = await adapter.requestDevice({ requiredFeatures: timed ? ['timestamp-query'] : [] });
-  let lost = false;
-  device.lost.then((info) => {
-    lost = true;
-    loading.remove();
-    message.textContent = `The graphics device was lost. Reload the page to restart. ${info.message}`;
-  });
-  device.addEventListener('uncapturederror', (event) => {
-    message.textContent = event.error.message;
-    console.error(event.error.message);
-  });
+  const { device, timed, isLost } = await openDevice();
 
   const context = canvas.getContext('webgpu');
   const format = navigator.gpu.getPreferredCanvasFormat();
@@ -609,7 +515,7 @@ async function main() {
   let visible = true;
   new IntersectionObserver((entries) => { visible = entries.at(-1).isIntersecting; }).observe(canvas);
   function tick(now) {
-    if (lost) return;
+    if (isLost()) return;
 
     // Pause while an embedded demo is scrolled out of view.
     if (!visible) {
