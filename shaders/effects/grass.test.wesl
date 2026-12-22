@@ -3,13 +3,13 @@
 
 import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_grad_3d};
 import gale_physics::dynamics::spring::SpringParams;
-import gale_physics::effects::blade::{
-    BladeContactLimits,
-    BladeShape,
-    blade_contact,
-    blade_curve,
-    blade_limit,
-    blade_step
+import gale_physics::effects::grass::{
+    GrassContactLimits,
+    GrassShape,
+    grass_contact,
+    grass_curve,
+    grass_limit,
+    grass_step
 };
 import nibe_gpu::animation::spring::SpringState_vec2f;
 import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
@@ -19,27 +19,27 @@ import nibe_gpu::sdf::gradient::sdf_capsule_grad_3d;
 // For coordinates up to 15 this tolerance allows about 5 ULP at 15.
 const tolerance = 5e-6;
 
-const no_limits = BladeContactLimits(1000.0, 1000.0);
+const no_limits = GrassContactLimits(1000.0, 1000.0);
 
 // Place the root at (10, 0, 0). Use x for side, z for forward and y for up.
-fn blade() -> BladeShape {
-    return BladeShape(vec3f(10.0, 0.0, 0.0), 5.0, vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0));
+fn blade() -> GrassShape {
+    return GrassShape(vec3f(10.0, 0.0, 0.0), 5.0, vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0));
 }
 
 fn point_at(offset: vec2f, t: f32) -> vec3f {
-    return quadratic_bezier_point_vec3f(blade_curve(blade(), offset), t);
+    return quadratic_bezier_point_vec3f(grass_curve(blade(), offset), t);
 }
 
 // Check the root and the control point 2.5 above it. Bending by 3 along x leaves height
 // 4. Bending by -4 along z leaves height 3.
 @expects(vec4(true))
-fn test_blade_curve() -> vec4<bool> {
-    let curve = blade_curve(blade(), vec2f(3.0, 0.0));
+fn test_grass_curve() -> vec4<bool> {
+    let curve = grass_curve(blade(), vec2f(3.0, 0.0));
     return vec4(
         all(curve.p0 == vec3f(10.0, 0.0, 0.0)),
         approx_eq_abs_vec3f(curve.p1, vec3f(10.0, 2.5, 0.0), tolerance),
         approx_eq_abs_vec3f(curve.p2, vec3f(13.0, 4.0, 0.0), tolerance),
-        approx_eq_abs_vec3f(blade_curve(blade(), vec2f(0.0, -4.0)).p2, vec3f(10.0, 3.0, -4.0), tolerance),
+        approx_eq_abs_vec3f(grass_curve(blade(), vec2f(0.0, -4.0)).p2, vec3f(10.0, 3.0, -4.0), tolerance),
     );
 }
 
@@ -47,10 +47,10 @@ fn test_blade_curve() -> vec4<bool> {
 // (5, 0) is 3, so subtract 3 (0.6, 0.8). Keep inward velocity (-5, 0) and leave states
 // inside the limit unchanged.
 @expects(vec4(true))
-fn test_blade_limit() -> vec4<bool> {
-    let outward = blade_limit(blade(), SpringState_vec2f(vec2f(6.0, 8.0), vec2f(5.0, 0.0)));
-    let inward = blade_limit(blade(), SpringState_vec2f(vec2f(6.0, 8.0), vec2f(-5.0, 0.0)));
-    let within = blade_limit(blade(), SpringState_vec2f(vec2f(2.8, 3.8), vec2f(5.0, 1.0)));
+fn test_grass_limit() -> vec4<bool> {
+    let outward = grass_limit(blade(), SpringState_vec2f(vec2f(6.0, 8.0), vec2f(5.0, 0.0)));
+    let inward = grass_limit(blade(), SpringState_vec2f(vec2f(6.0, 8.0), vec2f(-5.0, 0.0)));
+    let within = grass_limit(blade(), SpringState_vec2f(vec2f(2.8, 3.8), vec2f(5.0, 1.0)));
     return vec4(
         approx_eq_abs_vec2f(outward.position, vec2f(2.85, 3.8), tolerance),
         approx_eq_abs_vec2f(outward.velocity, vec2f(3.2, -2.4), tolerance),
@@ -62,9 +62,9 @@ fn test_blade_limit() -> vec4<bool> {
 // At the exact limit, remove outward motion while preserving sideways and inward
 // motion.
 @expects(vec2(true))
-fn test_blade_limit_at_boundary() -> vec2<bool> {
-    let outward = blade_limit(blade(), SpringState_vec2f(vec2f(4.75, 0.0), vec2f(3.0, 2.0)));
-    let inward = blade_limit(blade(), SpringState_vec2f(vec2f(4.75, 0.0), vec2f(-3.0, 2.0)));
+fn test_grass_limit_at_boundary() -> vec2<bool> {
+    let outward = grass_limit(blade(), SpringState_vec2f(vec2f(4.75, 0.0), vec2f(3.0, 2.0)));
+    let inward = grass_limit(blade(), SpringState_vec2f(vec2f(4.75, 0.0), vec2f(-3.0, 2.0)));
     return vec2(
         approx_eq_abs_vec2f(outward.velocity, vec2f(0.0, 2.0), tolerance),
         approx_eq_abs_vec2f(inward.velocity, vec2f(-3.0, 2.0), tolerance),
@@ -74,10 +74,10 @@ fn test_blade_limit_at_boundary() -> vec2<bool> {
 // From (8, 100, 4) discard the vertical component. With omega = 2, the steady offset is
 // (8, 4) / 4 = (2, 1).
 @expects(true)
-fn test_blade_step_settles_in_wind() -> bool {
+fn test_grass_step_settles_in_wind() -> bool {
     var state = SpringState_vec2f(vec2f(0.0), vec2f(0.0));
     for (var i = 0u; i < 1200u; i++) {
-        state = blade_step(blade(), state, vec3f(8.0, 100.0, 4.0), SpringParams(2.0, 0.5), 1.0 / 60.0);
+        state = grass_step(blade(), state, vec3f(8.0, 100.0, 4.0), SpringParams(2.0, 0.5), 1.0 / 60.0);
     }
     return approx_eq_abs_vec2f(state.position, vec2f(2.0, 1.0), 1e-3)
         && approx_eq_abs_vec2f(state.velocity, vec2f(0.0), 1e-3);
@@ -86,19 +86,19 @@ fn test_blade_step_settles_in_wind() -> bool {
 // A strong wind pushes the blade to 4.75. After release it should swing past upright
 // before settling.
 @expects(vec3(true))
-fn test_blade_step_recovers_from_storm() -> vec3<bool> {
+fn test_grass_step_recovers_from_storm() -> vec3<bool> {
     let spring = SpringParams(2.0, 0.25);
     var state = SpringState_vec2f(vec2f(0.0), vec2f(0.0));
     var furthest = 0.0;
     for (var i = 0u; i < 600u; i++) {
-        state = blade_step(blade(), state, vec3f(400.0, 0.0, 0.0), spring, 1.0 / 60.0);
+        state = grass_step(blade(), state, vec3f(400.0, 0.0, 0.0), spring, 1.0 / 60.0);
         furthest = max(furthest, length(state.position));
     }
     let pressed = abs(state.position.x - 4.75) <= tolerance && furthest <= 4.75 + tolerance;
 
     var lowest = 0.0;
     for (var i = 0u; i < 1800u; i++) {
-        state = blade_step(blade(), state, vec3f(0.0), spring, 1.0 / 60.0);
+        state = grass_step(blade(), state, vec3f(0.0), spring, 1.0 / 60.0);
         lowest = min(lowest, state.position.x);
     }
     return vec3(pressed, lowest <= -1.0, length(state.position) <= 1e-3 && length(state.velocity) <= 1e-3);
@@ -110,13 +110,13 @@ fn test_blade_step_recovers_from_storm() -> vec3<bool> {
 fn remaining_overlap(t: f32, normal: vec3f) -> f32 {
     let before = point_at(vec2f(2.0, -1.0), t);
     let state = SpringState_vec2f(vec2f(2.0, -1.0), vec2f(0.0));
-    let after = blade_contact(blade(), state, t, 0.25, SurfaceSample_3d(0.24, normal, vec3f(0.0)), no_limits);
+    let after = grass_contact(blade(), state, t, 0.25, SurfaceSample_3d(0.24, normal, vec3f(0.0)), no_limits);
     let moved = dot(point_at(after.position, t) - before, normal);
     return 0.01 - moved;
 }
 
 @expects(vec4(true))
-fn test_blade_contact_clears_overlap() -> vec4<bool> {
+fn test_grass_contact_clears_overlap() -> vec4<bool> {
     return vec4(
         abs(remaining_overlap(1.0, vec3f(1.0, 0.0, 0.0))) <= 1e-4,
         abs(remaining_overlap(0.5, vec3f(0.6, 0.0, 0.8))) <= 1e-4,
@@ -128,40 +128,40 @@ fn test_blade_contact_clears_overlap() -> vec4<bool> {
 // A foot lowers the nearly upright tip from sqrt(5^2 - 0.01^2) by 0.01. The new offset
 // is about 0.31623. Ignoring curvature would push the blade all the way to its limit.
 @expects(true)
-fn test_blade_contact_pressed_from_above() -> bool {
+fn test_grass_contact_pressed_from_above() -> bool {
     let foot = SurfaceSample_3d(0.24, vec3f(0.0, -1.0, 0.0), vec3f(0.0));
     let state = SpringState_vec2f(vec2f(0.01, 0.0), vec2f(0.0));
-    let after = blade_contact(blade(), state, 1.0, 0.25, foot, no_limits);
+    let after = grass_contact(blade(), state, 1.0, 0.25, foot, no_limits);
     return abs(after.position.x - 0.31623) <= 0.01 && after.position.y == 0.0;
 }
 
 // At t = 0.5 the point drops 0.5^2 = 1/4 as far as the tip. Lowering it by 0.1 drops
 // the tip from 3 to 2.6 and gives offset sqrt(5^2 - 2.6^2) ≈ 4.27083.
 @expects(true)
-fn test_blade_contact_pressed_when_bent() -> bool {
+fn test_grass_contact_pressed_when_bent() -> bool {
     let foot = SurfaceSample_3d(0.15, vec3f(0.0, -1.0, 0.0), vec3f(0.0));
     let state = SpringState_vec2f(vec2f(4.0, 0.0), vec2f(0.0));
-    return abs(blade_contact(blade(), state, 0.5, 0.25, foot, no_limits).position.x - 4.27083) <= 0.005;
+    return abs(grass_contact(blade(), state, 0.5, 0.25, foot, no_limits).position.x - 4.27083) <= 0.005;
 }
 
 // After a large change in bend, the tip should match the foot's downward speed of 0.1
 // at the new offset.
 @expects(true)
-fn test_blade_contact_follows_foot() -> bool {
+fn test_grass_contact_follows_foot() -> bool {
     let down = vec3f(0.0, -1.0, 0.0);
     let foot = SurfaceSample_3d(0.24, down, 0.1 * down);
     let state = SpringState_vec2f(vec2f(0.01, 0.0), vec2f(0.0));
-    let after = blade_contact(blade(), state, 1.0, 0.25, foot, no_limits);
+    let after = grass_contact(blade(), state, 1.0, 0.25, foot, no_limits);
     return abs(speed_along(after, 1.0, down) - 0.1) <= 1e-3;
 }
 
 // An unreachable surface lifts the tip as high as possible. The blade should stop
 // upright to avoid swinging back and forth across that position.
 @expects(true)
-fn test_blade_contact_lifted_out_of_reach() -> bool {
+fn test_grass_contact_lifted_out_of_reach() -> bool {
     let lift = SurfaceSample_3d(-0.5, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
     let state = SpringState_vec2f(vec2f(0.25, 0.0), vec2f(0.0));
-    return length(blade_contact(blade(), state, 1.0, 0.25, lift, no_limits).position) <= 0.005;
+    return length(grass_contact(blade(), state, 1.0, 0.25, lift, no_limits).position) <= 0.005;
 }
 
 // The slope moves along its normal (0.8, 0.6, 0). The tip reaches farthest at 5 * (0.8,
@@ -169,10 +169,10 @@ fn test_blade_contact_lifted_out_of_reach() -> bool {
 // 0.6 * sqrt(5^2 - 3.9^2) ≈ 4.9973. Clearing 0.003 would exceed 5. Stop at the maximum,
 // where the slope can no longer accelerate the tip.
 @expects(vec2(true))
-fn test_blade_contact_stops_at_furthest_place() -> vec2<bool> {
+fn test_grass_contact_stops_at_furthest_place() -> vec2<bool> {
     let normal = vec3f(0.8, 0.6, 0.0);
     let state = SpringState_vec2f(vec2f(3.9, 0.0), vec2f(0.0));
-    let after = blade_contact(blade(), state, 1.0, 0.25, SurfaceSample_3d(0.247, normal, 0.1 * normal), no_limits);
+    let after = grass_contact(blade(), state, 1.0, 0.25, SurfaceSample_3d(0.247, normal, 0.1 * normal), no_limits);
     return vec2(
         approx_eq_abs_vec2f(after.position, vec2f(4.0, 0.0), tolerance),
         approx_eq_abs_vec2f(after.velocity, vec2f(0.0), tolerance),
@@ -183,10 +183,10 @@ fn test_blade_contact_stops_at_furthest_place() -> vec2<bool> {
 // Starting at (4.7, 0.24) gives direction (4.9, 0.24). Rounding the limited offset can
 // put it just inside the boundary.
 @expects(vec4(true))
-fn test_blade_contact_limits_bend() -> vec4<bool> {
+fn test_grass_contact_limits_bend() -> vec4<bool> {
     let surface = SurfaceSample_3d(0.05, vec3f(1.0, 0.0, 0.0), vec3f(1.0, 0.0, 0.0));
-    let straight = blade_contact(blade(), SpringState_vec2f(vec2f(4.7, 0.0), vec2f(0.0)), 1.0, 0.25, surface, no_limits);
-    let oblique = blade_contact(blade(), SpringState_vec2f(vec2f(4.7, 0.24), vec2f(0.0)), 1.0, 0.25, surface, no_limits);
+    let straight = grass_contact(blade(), SpringState_vec2f(vec2f(4.7, 0.0), vec2f(0.0)), 1.0, 0.25, surface, no_limits);
+    let oblique = grass_contact(blade(), SpringState_vec2f(vec2f(4.7, 0.24), vec2f(0.0)), 1.0, 0.25, surface, no_limits);
     let outward = vec2f(4.9, 0.24) / sqrt(24.0676);
     return vec4(
         approx_eq_abs_vec2f(straight.position, vec2f(4.75, 0.0), tolerance),
@@ -200,12 +200,12 @@ fn test_blade_contact_limits_bend() -> vec4<bool> {
 // offset is 0.025^2 * 4.5 / sqrt(4.75) ≈ 0.0013, above the cutoff. At t = 0.02 it is
 // only 0.0008.
 @expects(vec2(true))
-fn test_blade_contact_leverage_threshold() -> vec2<bool> {
+fn test_grass_contact_leverage_threshold() -> vec2<bool> {
     let lift = SurfaceSample_3d(0.249, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
     let bent = SpringState_vec2f(vec2f(4.5, 0.0), vec2f(0.0));
     return vec2(
-        blade_contact(blade(), bent, 0.025, 0.25, lift, no_limits).position.x < 4.0,
-        all(blade_contact(blade(), bent, 0.02, 0.25, lift, no_limits).position == vec2f(4.5, 0.0)),
+        grass_contact(blade(), bent, 0.025, 0.25, lift, no_limits).position.x < 4.0,
+        all(grass_contact(blade(), bent, 0.02, 0.25, lift, no_limits).position == vec2f(4.5, 0.0)),
     );
 }
 
@@ -225,14 +225,14 @@ fn speed_along(state: SpringState_vec2f, t: f32, normal: vec3f) -> f32 {
 // g = 0.75^2 (0.6 - 0.64 * 2 / sqrt(20), 0.48 + 0.64 / sqrt(20))
 // ≈ (0.176503, 0.350498). The velocity change is (0.68 - g · v) g / |g|^2.
 @expects(vec4(true))
-fn test_blade_contact_matches_surface_velocity() -> vec4<bool> {
+fn test_grass_contact_matches_surface_velocity() -> vec4<bool> {
     let normal = vec3f(0.6, 0.64, 0.48);
     let surface = SurfaceSample_3d(0.25, normal, vec3f(1.0, 0.5, -0.5));
     let surface_speed = 0.68;
     let approaching = SpringState_vec2f(vec2f(2.0, -1.0), vec2f(-2.0, 0.0));
-    let hit = blade_contact(blade(), approaching, 0.75, 0.25, surface, no_limits);
+    let hit = grass_contact(blade(), approaching, 0.75, 0.25, surface, no_limits);
     let leaving = SpringState_vec2f(vec2f(2.0, -1.0), vec2f(20.0, 20.0));
-    let missed = blade_contact(blade(), leaving, 0.75, 0.25, surface, no_limits);
+    let missed = grass_contact(blade(), leaving, 0.75, 0.25, surface, no_limits);
     return vec4(
         all(hit.position == vec2f(2.0, -1.0)),
         speed_along(approaching, 0.75, normal) < 0.0,
@@ -245,7 +245,7 @@ fn test_blade_contact_matches_surface_velocity() -> vec4<bool> {
 // Expect no change for a gap, a missing normal, a push along an upright blade or
 // contact too close to the root.
 @expects(vec4(true))
-fn test_blade_contact_without_effect() -> vec4<bool> {
+fn test_grass_contact_without_effect() -> vec4<bool> {
     let x = vec3f(1.0, 0.0, 0.0);
     let away = SurfaceSample_3d(0.251, x, vec3f(3.0));
     let lost = SurfaceSample_3d(-1.0, vec3f(0.0), vec3f(3.0));
@@ -260,17 +260,17 @@ fn test_blade_contact_without_effect() -> vec4<bool> {
 }
 
 fn unchanged(offset: vec2f, t: f32, surface: SurfaceSample_3d) -> bool {
-    let state = blade_contact(blade(), SpringState_vec2f(offset, vec2f(-3.0, 1.0)), t, 0.25, surface, no_limits);
+    let state = grass_contact(blade(), SpringState_vec2f(offset, vec2f(-3.0, 1.0)), t, 0.25, surface, no_limits);
     return all(state.position == offset) && all(state.velocity == vec2f(-3.0, 1.0));
 }
 
 // At t = 0.1 the required offset change is 1 / 0.1^2 = 100 and the speed change is 3 /
 // 0.1^2 = 300. Cap them at 0.5 and 2 respectively, both along x.
 @expects(vec2(true))
-fn test_blade_contact_limits() -> vec2<bool> {
-    let limits = BladeContactLimits(0.5, 2.0);
+fn test_grass_contact_limits() -> vec2<bool> {
+    let limits = GrassContactLimits(0.5, 2.0);
     let surface = SurfaceSample_3d(-0.75, vec3f(1.0, 0.0, 0.0), vec3f(3.0, 0.0, 0.0));
-    let state = blade_contact(blade(), SpringState_vec2f(vec2f(0.0), vec2f(0.0)), 0.1, 0.25, surface, limits);
+    let state = grass_contact(blade(), SpringState_vec2f(vec2f(0.0), vec2f(0.0)), 0.1, 0.25, surface, limits);
     return vec2(
         approx_eq_abs_vec2f(state.position, vec2f(0.5, 0.0), tolerance),
         approx_eq_abs_vec2f(state.velocity, vec2f(2.0, 0.0), tolerance),
@@ -284,17 +284,17 @@ fn test_blade_contact_limits() -> vec2<bool> {
 fn test_moving_capsule_pushes_blade() -> vec3<bool> {
     let dt = 1.0 / 120.0;
     let spring = SpringParams(4.0, 0.5);
-    let limits = BladeContactLimits(0.5, 50.0);
+    let limits = GrassContactLimits(0.5, 50.0);
     let sweep = vec3f(4.0, 0.0, 0.0);
     var state = SpringState_vec2f(vec2f(0.0), vec2f(0.0));
     var furthest = 0.0;
     var deepest = 0.0;
     for (var i = 0u; i < 1200u; i++) {
-        state = blade_step(blade(), state, vec3f(0.0), spring, dt);
+        state = grass_step(blade(), state, vec3f(0.0), spring, dt);
         let centre = vec3f(7.0, 4.0, 0.0) + sweep * (f32(i) * dt);
         for (var k = 1u; k <= 4u; k++) {
             let t = 0.25 * f32(k);
-            state = blade_contact(blade(), state, t, 0.05, pole(centre, sweep, point_at(state.position, t)), limits);
+            state = grass_contact(blade(), state, t, 0.05, pole(centre, sweep, point_at(state.position, t)), limits);
         }
         furthest = max(furthest, state.position.x);
         for (var k = 1u; k <= 4u; k++) {

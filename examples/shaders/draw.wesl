@@ -1,7 +1,7 @@
 //! Draw the ground, capsule and simulated objects from the latest state buffers. The
 //! vertex shaders build the geometry without advancing the simulation.
 
-import gale_physics::effects::blade::blade_curve;
+import gale_physics::effects::grass::grass_curve;
 import nibe_gpu::animation::spring::SpringState_vec2f;
 import nibe_gpu::curve::bezier::{quadratic_bezier_point_vec3f, quadratic_bezier_tangent_vec3f};
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
@@ -75,7 +75,7 @@ fn capsule_vertex(@builtin(vertex_index) index: u32) -> Vertex {
 @vertex
 fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blade: u32) -> Vertex {
     let shape = blade_shape(blade);
-    let curve = blade_curve(shape, blade_states[blade].position);
+    let curve = grass_curve(shape, blade_states[blade].position);
     let t = f32(index / 2u) / 3.0;
     let point = quadratic_bezier_point_vec3f(curve, t);
     let tangent = quadratic_bezier_tangent_vec3f(curve, t);

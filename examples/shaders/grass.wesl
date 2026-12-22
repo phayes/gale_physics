@@ -4,7 +4,7 @@
 //! grass. Both simulation and drawing recover each blade's shape from its index.
 
 import gale_physics::dynamics::spring::spring_from_stiffness;
-import gale_physics::effects::blade::{BladeContactLimits, BladeShape, blade_contact, blade_curve, blade_step};
+import gale_physics::effects::grass::{GrassContactLimits, GrassShape, grass_contact, grass_curve, grass_step};
 import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::animation::spring::SpringState_vec2f;
 import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
@@ -25,11 +25,11 @@ const wind_drag_rate = 1.5;
 /// Returns the fixed root, orientation and length for blade `index`. Separate random
 /// draws keep placement independent of length and facing.
 @must_use
-public fn blade_shape(index: u32) -> BladeShape {
+public fn blade_shape(index: u32) -> GrassShape {
     let place = random(index, 0u, 1u);
     let form = random(index, 0u, 2u);
     let angle = 6.2831853 * form.x;
-    return BladeShape(
+    return GrassShape(
         vec3f(place.x - 0.5, 0.0, place.y - 0.5) * field_size,
         mix(0.35, 0.65, form.y),
         vec3f(cos(angle), 0.0, sin(angle)),
@@ -50,7 +50,7 @@ fn step_grass(@builtin(global_invocation_id) id: vec3u) {
     // the acceleration that drives the spring.
     let wind = wind_velocity(shape.root + vec3f(0.0, 0.5 * shape.length, 0.0), scene.wind);
     let spring = spring_from_stiffness(stiffness, damping, 1.0);
-    var blade = blade_step(shape, blades[id.x], wind_drag_rate * wind, spring, scene.dt);
+    var blade = grass_step(shape, blades[id.x], wind_drag_rate * wind, spring, scene.dt);
 
     // Check the curve at t = 0.6 before testing its updated tip.
     blade = touch_capsule(shape, blade, 0.6);
@@ -59,9 +59,9 @@ fn step_grass(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // Tests the point at `t` against the capsule and returns the updated blade state.
-fn touch_capsule(shape: BladeShape, blade: SpringState_vec2f, t: f32) -> SpringState_vec2f {
+fn touch_capsule(shape: GrassShape, blade: SpringState_vec2f, t: f32) -> SpringState_vec2f {
     // Rebuild the curve after each contact so the next sample uses the new bend.
-    let point = quadratic_bezier_point_vec3f(blade_curve(shape, blade.position), t);
-    let limits = BladeContactLimits(0.2 * shape.length, 8.0);
-    return blade_contact(shape, blade, t, blade_radius, capsule_surface(scene, point), limits);
+    let point = quadratic_bezier_point_vec3f(grass_curve(shape, blade.position), t);
+    let limits = GrassContactLimits(0.2 * shape.length, 8.0);
+    return grass_contact(shape, blade, t, blade_radius, capsule_surface(scene, point), limits);
 }

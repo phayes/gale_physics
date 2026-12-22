@@ -51,7 +51,8 @@ Gale functions:
    derivation in a comment. See [the rules for tests](../../AGENTS.md#make-each-test-able-to-fail).
 4. Call every public function from `tests/shaders/<module>.wesl`. The linker
    drops unused functions, so one that nothing calls is never validated.
-   Names must be unique across that directory.
+   Names must be unique across that directory. If `examples/shaders/` already has a
+   file with the module's name, add a suffix, as in `grass_effect.wesl`.
 
 ## Check your change
 

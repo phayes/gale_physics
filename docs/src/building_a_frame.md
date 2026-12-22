@@ -66,7 +66,7 @@ Two values keep a deep contact from throwing objects across the scene:
 
 - `max_correction` in [`ContactMaterial`](reference/collision/contact.md#contactmaterial)
   is the furthest one contact may move a particle.
-- [`BladeContactLimits`](reference/effects/blade.md#bladecontactlimits) does the same for
+- [`GrassContactLimits`](reference/effects/grass.md#grasscontactlimits) does the same for
   the tip of a blade of grass, and also limits the change of its velocity.
 
 Small values look calm, but a fast shape can stay inside an object for several frames.

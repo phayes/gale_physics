@@ -46,7 +46,7 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Wind with gusts | [`fields::wind`](reference/fields/wind.md) |
 | Explosions, magnets, whirlwinds | [`fields::force`](reference/fields/force.md) |
 | Collisions with shapes | [`collision::surface`](reference/collision/surface.md), then [`collision::contact`](reference/collision/contact.md) |
-| Grass | [`effects::blade`](reference/effects/blade.md) |
+| Grass | [`effects::grass`](reference/effects/grass.md) |
 
 [Building a frame](building_a_frame.md) explains units, the order of the steps in
 a frame, and what limits the length of a step. The
