@@ -61,5 +61,10 @@ fn stored(low: vec3u, corner: vec3u) -> f32 {
 /// Pass the x and z coordinates in metres. A point exactly on the surface counts as outside.
 @must_use
 public fn rock_covers(scene: Scene, place: vec2f) -> bool {
-    return scene.has_rock != 0u && rock_surface(vec3f(place.x, 0.0, place.y)).distance < 0.0;
+    // The whole rock lies inside the grid, so skip the samples for places outside it.
+    let half_size = 0.5 * rock_spacing * vec2f(rock_grid_size.xz - 1u);
+    if scene.has_rock == 0u || any(abs(place - rock_centre.xz) > half_size) {
+        return false;
+    }
+    return rock_surface(vec3f(place.x, 0.0, place.y)).distance < 0.0;
 }

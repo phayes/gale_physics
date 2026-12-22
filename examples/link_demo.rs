@@ -7,7 +7,8 @@ use std::{error::Error, fs, path::Path};
 
 use workgroup::config::WorkgroupConfig;
 
-// Each effect has its own simulation shader. The shared `draw` shader renders them all.
+// Each effect has its own simulation shader. `bake_rock` runs once at startup, and the shared
+// `draw` shader renders everything.
 const SHADERS: [&str; 14] = [
     "meadow",
     "grass",

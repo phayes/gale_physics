@@ -47,8 +47,9 @@ const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 const GRID_READERS = { leaves: { pond: 2, snow: 3 } };
 
 // Set `count` to the product of the three dimensions in `rock_grid_size` and match the
-// read binding in `rock.wesl`. List effects that sample the rock during simulation in
-// `steps` and those that sample it while drawing in `drawings`.
+// read binding in `rock.wesl`. Match `vertices` to the mesh in `rock_vertex` in `draw.wesl`.
+// List effects that sample the rock during simulation in `steps` and those that sample it
+// while drawing in `drawings`.
 const ROCK = {
   count: 33 ** 3, binding: 13, vertices: 48 * 24 * 6, steps: ['grass', 'leaves', 'rain'], drawings: ['grass', 'ferns'],
 };

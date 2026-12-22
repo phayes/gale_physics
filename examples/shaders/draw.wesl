@@ -145,7 +145,7 @@ fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blad
     let across = normalize_or_zero_vec3f(cross(tangent, scene.camera - point));
     let half_width = 0.007 * (1.0 - t) * select(-1.0, 1.0, index % 2u == 1u);
 
-    // Shrink blades that would grow through the pool or the snow to a point.
+    // Shrink blades that would grow through the pool, the snow or the rock to a point.
     if is_covered(shape.root.xz) {
         return vertex(shape.root, vec3f(0.0), 1.0);
     }
@@ -257,7 +257,7 @@ fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond
     let stem = frond_stem(frond);
     let base = frond_base(frond);
 
-    // Shrink ferns that would grow through the pool or the snow to a point.
+    // Shrink ferns that would grow through the pool, the snow or the rock to a point.
     if is_covered(base.xz) {
         return vertex(base, vec3f(0.0), 1.0);
     }

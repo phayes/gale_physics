@@ -1,4 +1,4 @@
-//! Bend a field of grass in the wind and around a moving capsule.
+//! Bend a field of grass in the wind and around a moving capsule and a rock.
 //!
 //! Allocate 16 bytes per blade and start the buffer at zero for upright, stationary
 //! grass. Both simulation and drawing recover each blade's shape from its index.
