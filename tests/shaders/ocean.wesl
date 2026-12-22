@@ -95,11 +95,14 @@ fn add_columns(ctx: WorkgroupContext, @builtin(workgroup_id) id: vec3u) {
     }
 }
 
+// Write a square of the sea with points 10 cm apart. Each tile repeats across it.
 @compute @workgroup_size(8, 8)
 fn finish(@builtin(global_invocation_id) id: vec3u) {
+    let rest = 0.1 * vec2f(id.xy);
     var surface = OceanSurface();
     for (var tile = 0u; tile < 3u; tile++) {
-        surface = ocean_surface_add(surface, ocean_surface(sums[entry(id.xy, tile)]));
+        let nearest = vec2u(round(rest * f32(points) / tiles[tile].size)) % points;
+        surface = ocean_surface_add(surface, ocean_surface(sums[entry(nearest, tile)]));
     }
     let i = entry(id.xy, 0u);
     foam[i] = ocean_foam_step(foam[i], ocean_fold(surface), OceanFoam(0.7, 0.4, 3.0), settings.dt);

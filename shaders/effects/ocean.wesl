@@ -53,27 +53,32 @@
 //! import workgroup::context::WorkgroupContext;
 //!
 //! const points = 256u;
-//! const tile = OceanTile(120.0, points, 2.4, 16.0, 2u);
+//! const tiles = array<OceanTile, 3>(
+//!     OceanTile(800.0, points, 16.0, 1e6, 1u),
+//!     OceanTile(120.0, points, 2.4, 16.0, 2u),
+//!     OceanTile(18.0, points, 0.25, 2.4, 3u),
+//! );
 //!
 //! @group(0) @binding(0) var<uniform> time: f32;
 //! @group(0) @binding(1) var<storage> starts: array<vec4f>;
 //! @group(0) @binding(2) var<storage, read_write> half_done: array<mat4x2f>;
 //!
-//! // Dispatch one workgroup per row, with 64 invocations each.
+//! // Dispatch 256 by 3 workgroups, one for each row of each tile. Each must have exactly 64
+//! // invocations, a quarter of the points.
 //! @compute @workgroup_size(WORKGROUP_SIZE)
 //! fn add_rows(ctx: WorkgroupContext, @builtin(workgroup_id) id: vec3u) {
-//!     let row = id.x;
+//!     let row = (id.y * points + id.x) * points;
 //!     var waves: array<mat4x2f, 4>;
 //!     for (var k = 0u; k < 4u; k++) {
 //!         let column = fft_index(k, points, ctx);
-//!         let start = starts[row * points + column];
-//!         waves[k] = ocean_fields(start, vec2u(column, row), tile, 9.81, 1.2, 1200.0, time);
+//!         let index = vec2u(column, id.x);
+//!         waves[k] = ocean_fields(starts[row + column], index, tiles[id.y], 9.81, 1.2, 1200.0, time);
 //!     }
 //!     for (var field = 0u; field < 4u; field++) {
 //!         let line = mat4x2f(waves[0][field], waves[1][field], waves[2][field], waves[3][field]);
 //!         let sum = inverse_fft(line, points, ctx);
 //!         for (var k = 0u; k < 4u; k++) {
-//!             half_done[row * points + fft_index(k, points, ctx)][field] = sum[k];
+//!             half_done[row + fft_index(k, points, ctx)][field] = sum[k];
 //!         }
 //!     }
 //! }
@@ -115,10 +120,9 @@ import nibe_gpu::math::complex::{
     complex_mul_vec2f,
     complex_scale_mat4x2f
 };
+import nibe_gpu::math::consts::tau;
 import nibe_gpu::math::vector::normalize_or_vec3f;
 import nibe_gpu::rand::distribution::normal_pair;
-
-const tau = 6.283185307179586;
 
 // Beyond this value of `gravity * fetch / speed^2`, the waves have stopped growing.
 const full_growth = 22500.0;
@@ -142,10 +146,11 @@ public struct OceanTile {
     /// Grid points along each side. Use a power of two of at least 4.
     points: u32,
     /// Shortest wavelength in metres that belongs to this tile. Use at least
-    /// `2.9 * size / points`, so the grid can hold it in every direction.
+    /// `2 * size / (points - 2)`, the shortest wave that the grid can hold in every direction.
+    /// Twice that gives a smoother surface between grid points.
     shortest: f32,
     /// Waves of this length in metres or more are left out. Pass the `shortest` of the next
-    /// larger tile, or a very large number for the largest tile.
+    /// larger tile, or 1,000,000 for the largest tile.
     longest: f32,
     /// Selects the pattern. Use a different seed for each tile.
     seed: u32,
@@ -182,8 +187,12 @@ public struct OceanFoam {
 /// the negative axis, ending with -1 at `points - 1`, as `inverse_fft` in Nibe expects.
 @must_use
 public fn ocean_wavevector(index: vec2u, tile: OceanTile) -> vec2f {
-    let signed = vec2i(index) - select(vec2i(0), vec2i(i32(tile.points)), index > vec2u(tile.points / 2u));
-    return tau / tile.size * vec2f(signed);
+    return tau / tile.size * waves_per_tile(index, tile);
+}
+
+// Returns how many waves fit along each side of the tile, negative for the opposite direction.
+fn waves_per_tile(index: vec2u, tile: OceanTile) -> vec2f {
+    return vec2f(vec2i(index) - select(vec2i(0), vec2i(i32(tile.points)), index > vec2u(tile.points / 2u)));
 }
 
 /// Returns how strongly the wind raises the wave with this `wavevector`, as the variance of
@@ -197,7 +206,9 @@ public fn ocean_wavevector(index: vec2u, tile: OceanTile) -> vec2f {
 /// The strength follows JONSWAP, a [wave spectrum](https://en.wikipedia.org/wiki/Wave_spectrum)
 /// measured in the North Sea, with directions spread around the wind as measured by Hasselmann and
 /// others. It
-/// is meant for winds up to about 30 m/s. Returns 0 for a zero `wavevector` or in still air.
+/// is meant for winds up to about 30 m/s. Where the waves have stopped growing, as in a light
+/// wind over a long fetch, they come out about a third higher than measured at sea. Returns 0 for a
+/// zero `wavevector` or in still air.
 @must_use
 public fn ocean_spectrum(wavevector: vec2f, sea: OceanSea) -> f32 {
     let speed_squared = dot(sea.wind, sea.wind);
@@ -225,22 +236,21 @@ public fn ocean_spectrum(wavevector: vec2f, sea: OceanSea) -> f32 {
     let offset = (frequency_ratio - 1.0) / width;
     let sharpened = exp(-1.25 * ratio * ratio) * pow(3.3, exp(-0.5 * offset * offset));
 
-    // Spread the waves around the wind's direction, most narrowly at the peak.
+    // Spread the waves around the wind's direction, most narrowly near the peak. The published
+    // fits below and above the peak don't meet there. Taking the smaller one joins them just
+    // above the peak, so the waves don't jump when the wind changes.
     let above_peak = -2.33 - 1.45 * (peak_frequency - 1.17);
-    let narrowness = select(
-        9.77 * pow(frequency_ratio, above_peak),
-        6.97 * pow(frequency_ratio, 4.06),
-        frequency_ratio <= 1.0,
-    );
-    let along = dot(wavevector, sea.wind) / (wavenumber * sqrt(speed_squared));
-    let facing = pow(max(0.5 + 0.5 * along, 1e-20), narrowness);
+    let narrowness = min(6.97 * pow(frequency_ratio, 4.06), 9.77 * pow(frequency_ratio, above_peak));
+    let halfway = 0.5 * (wavevector / wavenumber + sea.wind / sqrt(speed_squared));
+    let along = dot(halfway, halfway);
+    let facing = select(0.0, pow(along, narrowness), along > 0.0);
 
     // Scale the directions to add up to 1. This stands in for a ratio of gamma functions
     // to within 0.3%.
     let direction = facing * sqrt(narrowness + 0.25 + 1.0 / (32.0 * narrowness + 14.64)) / 3.544907702;
 
     let square = wavenumber * wavenumber;
-    return 0.5 * strength * sharpened * direction / (square * square);
+    return 0.5 * strength * sharpened * direction / square / square;
 }
 
 /// Returns the starting size and phase of the wave at grid entry `index` in `xy`, and
@@ -256,8 +266,14 @@ public fn ocean_spectrum(wavevector: vec2f, sea: OceanSea) -> f32 {
 @must_use
 public fn ocean_start(index: vec2u, tile: OceanTile, sea: OceanSea) -> vec4f {
     let wavevector = ocean_wavevector(index, tile);
-    let wavenumber = length(wavevector);
-    let in_range = wavenumber * tile.shortest <= tau && wavenumber * tile.longest > tau;
+
+    // Compare whole numbers of waves, not rounded wavelengths. Then two tiles of different sizes
+    // agree on which of them holds a wave exactly at their shared limit.
+    let waves = waves_per_tile(index, tile);
+    let count_squared = dot(waves, waves);
+    let size_squared = tile.size * tile.size;
+    let in_range = count_squared * tile.shortest * tile.shortest <= size_squared
+        && count_squared * tile.longest * tile.longest > size_squared;
     if !in_range || any(index == vec2u(tile.points / 2u)) {
         return vec4f(0.0);
     }
@@ -298,13 +314,17 @@ fn ocean_cycles(wavenumber: f32, gravity: f32, repeat_time: f32) -> f32 {
 /// `inverse_fft`. Transform each of the four columns separately, along the rows and then along
 /// the columns of the grid. Then pass the four sums at each grid point to `ocean_surface`.
 ///
-/// - `start`: the result of `ocean_start` for the same `index` and `tile`.
+/// - `start`: the result of `ocean_start` for the same `index` and `tile`. If you make your own
+///   waves, the entry at `(points - index) % points` must hold the same value with `xy` and `zw`
+///   swapped. Row and column `points / 2` must be zero. Otherwise the four sums mix up their
+///   results.
 /// - `gravity`: the acceleration of gravity in m/s², as in `OceanSea`.
 /// - `sharpness`: how far the water moves sideways. 0 leaves smooth, rounded waves, 1 gives
 ///   crests of natural sharpness, and values up to about 1.5 look stormier. Larger values make
 ///   the surface fold through itself.
-/// - `repeat_time`: seconds after which the sea repeats, as in `ocean_frequency`. Must be
-///   positive. Try 1200.
+/// - `repeat_time`: seconds after which the sea repeats, as in `ocean_frequency`. Use 100 to
+///   10,000. Try 1200. A shorter time distorts the speed of long waves. A longer one makes short
+///   ripples move in visible jerks, because time itself is rounded.
 /// - `time`: seconds from 0 to `repeat_time`. Wrap your clock to stay in this range.
 ///
 /// The result includes the factor of `points * points` that cancels the scaling of the two

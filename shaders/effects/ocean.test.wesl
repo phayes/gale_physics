@@ -20,15 +20,14 @@ import gale_physics::effects::ocean::{
     ocean_wavevector
 };
 import nibe_gpu::collectives::fft::{fft_index, inverse_fft};
-import nibe_gpu::math::float::comparison::{approx_eq_abs_vec2f, approx_eq_abs_vec3f};
+import nibe_gpu::math::consts::tau;
+import nibe_gpu::math::float::comparison::{approx_eq_abs_vec2f, approx_eq_abs_vec3f, approx_eq_rel_f32};
 import workgroup::arena::allocation_ok;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::{SCRATCH_SIZE, scratch, scratch_acquire, scratch_max_missing, scratch_release};
 
-const tau = 6.283185307179586;
-
 fn close(value: f32, expected: f32) -> bool {
-    return abs(value / expected - 1.0) < 0.005;
+    return approx_eq_rel_f32(value, expected, 0.005);
 }
 
 // Cover waves with the wind, across it and against it, above and below the peak, wind
@@ -44,12 +43,27 @@ fn test_ocean_spectrum_reference() -> vec4<bool> {
     );
 }
 
-@expects(vec3(true))
-fn test_ocean_spectrum_other_seas() -> vec3<bool> {
-    return vec3(
+@expects(vec4(true))
+fn test_ocean_spectrum_other_seas() -> vec4<bool> {
+    return vec4(
         close(ocean_spectrum(vec2f(20.0, 5.0), OceanSea(vec2f(3.0, 0.0), 3e5, 9.81)), 5.649391e-09),
         close(ocean_spectrum(vec2f(0.4, 0.1), OceanSea(vec2f(8.0, 0.0), 1e4, 9.81)), 1.664198e-02),
         close(ocean_spectrum(vec2f(0.09, 0.02), OceanSea(vec2f(8.0, 0.0), 3e5, 1.62)), 3.090935e+01),
+
+        // Some GPUs round the wavenumber to the fourth power to zero.
+        close(ocean_spectrum(vec2f(1e-10, 0.0), OceanSea(vec2f(8.0, 0.0), 1e16, 1e-10)), 8.579669e+36),
+    );
+}
+
+// Between these two winds, the peak moves past the wave. Its strength across the wind may only
+// change a little. Directly against the wind there are no waves.
+@expects(vec3(true))
+fn test_ocean_spectrum_smooth_at_peak() -> vec3<bool> {
+    let wave = vec2f(0.0, 0.0942477796);
+    return vec3(
+        close(ocean_spectrum(wave, OceanSea(vec2f(7.950, 0.0), 3e5, 9.81)), 3.039628e-01),
+        close(ocean_spectrum(wave, OceanSea(vec2f(7.951, 0.0), 3e5, 9.81)), 3.034793e-01),
+        ocean_spectrum(vec2f(-2.0, 0.0), OceanSea(vec2f(8.0, 0.0), 3e5, 9.81)) == 0.0,
     );
 }
 
@@ -115,6 +129,11 @@ fn test_ocean_start_variance() -> vec2<bool> {
     return vec2(abs((with_wind + against) / 0.012816 - 1.0) < 0.1, with_wind > 5.0 * against);
 }
 
+// The compiler may round two copies of the same calculation differently.
+fn same_waves(a: vec4f, b: vec4f) -> bool {
+    return all(abs(a - b) <= 1e-5 * abs(b)) && all(b != vec4f(0.0));
+}
+
 // A wave and its opposite must agree on both sizes. The middle row and column, the zero wave and
 // waves outside the range are empty.
 @expects(vec4(true))
@@ -127,20 +146,28 @@ fn test_ocean_start_pairs() -> vec4<bool> {
     let empty = abs(ocean_start(vec2u(8u, 1u), tile, sea)) + abs(ocean_start(vec2u(1u, 8u), tile, sea))
         + abs(ocean_start(vec2u(0u), tile, sea)) + abs(ocean_start(vec2u(1u, 0u), tile, sea));
     return vec4(
-        all(wave == opposite.zwxy),
-        all(wave != vec4f(0.0)) && all(wave.xy != wave.zw),
-        all(on_axis == ocean_start(vec2u(13u, 0u), tile, sea).zwxy) && all(on_axis != vec4f(0.0)),
+        same_waves(wave, opposite.zwxy),
+        all(abs(wave.xy - wave.zw) > 1e-3 * abs(wave.xy)),
+        same_waves(on_axis, ocean_start(vec2u(13u, 0u), tile, sea).zwxy),
         all(empty == vec4f(0.0)),
     );
 }
 
-// Entry 4 of a 40 m tile is exactly 10 m long. Only the tile that starts there may hold it.
-@expects(vec2(true, false))
-fn test_ocean_start_shared_edge() -> vec2<bool> {
+// Entry 12 of a 48 m tile, entry 11 of a 44 m tile and entry 8 of a 32 m tile are all exactly 4 m
+// long. A tile that starts at 4 m holds the wave, and one that ends there doesn't.
+@expects(vec4(true, false, true, false))
+fn test_ocean_start_shared_edge() -> vec4<bool> {
     let sea = OceanSea(vec2f(8.0, 0.0), 3e5, 9.81);
-    let longer = ocean_start(vec2u(4u, 0u), OceanTile(40.0, 32u, 10.0, 100.0, 1u), sea);
-    let shorter = ocean_start(vec2u(4u, 0u), OceanTile(40.0, 32u, 4.0, 10.0, 1u), sea);
-    return vec2(any(longer != vec4f(0.0)), any(shorter != vec4f(0.0)));
+    let longer = ocean_start(vec2u(12u, 0u), OceanTile(48.0, 64u, 4.0, 100.0, 1u), sea);
+    let shorter = ocean_start(vec2u(11u, 0u), OceanTile(44.0, 64u, 2.0, 4.0, 1u), sea);
+    let other_longer = ocean_start(vec2u(11u, 0u), OceanTile(44.0, 64u, 4.0, 100.0, 1u), sea);
+    let other_shorter = ocean_start(vec2u(8u, 0u), OceanTile(32.0, 64u, 1.5, 4.0, 1u), sea);
+    return vec4(
+        any(longer != vec4f(0.0)),
+        any(shorter != vec4f(0.0)),
+        any(other_longer != vec4f(0.0)),
+        any(other_shorter != vec4f(0.0)),
+    );
 }
 
 // The direct sum for one wave and its opposite on a 50 m tile. With turns = cycles * time /
@@ -266,15 +293,19 @@ fn test_ocean_fields_wrap() -> vec3<bool> {
     );
 }
 
-// Each tile squeezes its water to 0.4 of its width. Together they fold it to -0.2.
-@expects(vec3(true))
-fn test_ocean_fold_of_two_tiles() -> vec3<bool> {
-    let one = OceanSurface(vec3f(1.0, 2.0, 3.0), vec2f(0.1, 0.2), vec3f(-0.6, 0.0, 0.0));
-    let both = ocean_surface_add(one, one);
-    return vec3(
-        abs(ocean_fold(one) - 0.4) < 1e-6 && abs(ocean_fold(both) + 0.2) < 1e-6,
-        all(both.displacement == vec3f(2.0, 4.0, 6.0)) && all(both.slopes == vec2f(0.2, 0.4)),
-        abs(ocean_fold(OceanSurface(vec3f(0.0), vec2f(0.0), vec3f(-0.2, 0.1, 0.05))) - 0.8775) < 1e-6,
+// Alone, the two tiles squeeze the water to 0.5 * 1.25 - 0.0625 = 0.5625 of its area and to
+// 0.25 - 0.015625 = 0.234375.
+// Together they fold it to -0.25 * 1.25 - 0.140625 = -0.453125.
+@expects(vec4(true))
+fn test_ocean_fold_of_two_tiles() -> vec4<bool> {
+    let one = OceanSurface(vec3f(1.0, 2.0, 3.0), vec2f(0.5, 0.25), vec3f(-0.5, 0.25, 0.25));
+    let other = OceanSurface(vec3f(10.0, 20.0, 30.0), vec2f(-1.0, 4.0), vec3f(-0.75, 0.0, 0.125));
+    let both = ocean_surface_add(one, other);
+    return vec4(
+        ocean_fold(one) == 0.5625 && abs(ocean_fold(other) - 0.234375) < 1e-6,
+        abs(ocean_fold(both) + 0.453125) < 1e-6,
+        all(both.displacement == vec3f(11.0, 22.0, 33.0)) && all(both.slopes == vec2f(-0.5, 4.25)),
+        all(both.stretch == vec3f(-1.25, 0.25, 0.375)),
     );
 }
 
