@@ -17,8 +17,10 @@ dirs = ["examples/shaders", "tests/shaders"]
 
 # Only tests that take a lane argument repeat at these sizes.
 [workgroups]
-sizes = [1, 64]
+sizes = [1, 7, 31, 64, 256]
 optional_sizes = []
+# Library code sees the same lane count as the test that calls it.
+size_overrides = ["workgroup::context::WORKGROUP_SIZE"]
 
 [[modes]]
 name = "default"

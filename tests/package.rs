@@ -29,6 +29,34 @@ fn shaders(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Compiles the shader module `name` in `dir` to WGSL. Registers the same packages as an
+/// application does.
+fn compile(dir: &Path, name: &str) -> String {
+    let mut resolver = wesl::resolver::StandardResolver::new(dir);
+    for package in gale_physics::shader_packages() {
+        resolver.add_package(package);
+    }
+    wesl::Compiler::default()
+        .with_resolver(resolver)
+        .compile_module(&format!("package::{name}").parse().unwrap())
+        .unwrap_or_else(|error| panic!("{name}: {error}"))
+        .to_string()
+}
+
+/// Validates WGSL with optional capabilities disabled to catch accidental dependencies on
+/// extra device features.
+fn validate(name: &str, wgsl: &str) -> (naga::Module, naga::valid::ModuleInfo) {
+    let module = naga::front::wgsl::parse_str(wgsl)
+        .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(wgsl)));
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    (module, info)
+}
+
 #[test]
 fn dependencies_are_shared_with_nibe() {
     let ours = gale_physics::gale_physics::PACKAGE.dependencies;
@@ -59,30 +87,42 @@ fn application_shaders_validate_without_extra_capabilities() {
         assert!(!files.is_empty(), "no shaders in {}", dir.display());
 
         for file in files {
-            // Register the same packages an application uses, then compile each module
-            // to WGSL.
             let name = file.file_stem().unwrap().to_str().unwrap();
-            let mut resolver = wesl::resolver::StandardResolver::new(&dir);
-            for package in gale_physics::shader_packages() {
-                resolver.add_package(package);
-            }
-            let wgsl = wesl::Compiler::default()
-                .with_resolver(resolver)
-                .compile_module(&format!("package::{name}").parse().unwrap())
-                .unwrap_or_else(|error| panic!("{name}: {error}"))
-                .to_string();
-
-            // Validate with optional capabilities disabled to catch accidental
-            // dependencies on extra device features.
-            let module = naga::front::wgsl::parse_str(&wgsl)
-                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(&wgsl)));
-            naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::empty(),
-            )
-            .validate(&module)
-            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+            validate(name, &compile(&dir, name));
         }
+    }
+}
+
+#[test]
+fn rope_uses_the_documented_workgroup_memory() {
+    let wgsl = compile(&root().join("tests/shaders"), "rope");
+    let (module, info) = validate("rope", &wgsl);
+
+    for lanes in [7, 64, 256] {
+        // Fix the workgroup size as an application does when it creates a pipeline.
+        let constants = workgroup::config::WorkgroupConfig::linear(lanes)
+            .pipeline_constants(&wesl::mangler::EscapeMangler)
+            .unwrap()
+            .into_iter()
+            .collect();
+        let (pipeline, _) = naga::back::pipeline_constants::process_overrides(
+            &module,
+            &info,
+            Some((naga::ShaderStage::Compute, "main")),
+            &constants,
+        )
+        .unwrap();
+
+        // Four words per point plus the allocator's 32 bytes, each rounded up to 16.
+        let mut layouts = naga::proc::Layouter::default();
+        layouts.update(pipeline.to_ctx()).unwrap();
+        let bytes: u32 = pipeline
+            .global_variables
+            .iter()
+            .filter(|(_, variable)| variable.space == naga::AddressSpace::WorkGroup)
+            .map(|(_, variable)| layouts[variable.ty].size.next_multiple_of(16))
+            .sum();
+        assert_eq!(bytes, lanes * 16 + 32, "{lanes} lanes");
     }
 }
 
