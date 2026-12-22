@@ -10,6 +10,7 @@ cells. This page explains what the grids have in common, and how to set one up.
 |---|---|---|---|
 | Ripples and wakes on still water | [`effects::ripples`](reference/effects/ripples.md) | Yes | 12 |
 | Tracks and footprints in snow, sand or mud | [`effects::soft_ground`](reference/effects/soft_ground.md) | Yes | 20 |
+| Low mist that parts around objects | [`effects::mist`](reference/effects/mist.md) | Yes | 16 |
 | Large areas of distant grass and crops | [`effects::vegetation`](reference/effects/vegetation.md) | No | 24 |
 
 Each function updates one cell. Your application owns the buffers and decides how
@@ -43,7 +44,8 @@ the same footstep would leave different tracks at different frame rates.
 In each step, use the position that your objects had at the end of that step, not at the
 end of the frame. Otherwise a fast object makes separate dents instead of a track.
 
-`vegetation` follows its springs exactly and can take one step per frame.
+`vegetation` follows its springs exactly and can take one step per frame. So can `mist`, as
+long as the wind crosses at most a quarter of a cell in it.
 
 ## Choose the size of the cells
 
@@ -54,6 +56,7 @@ it also doubles the number of steps, because a wave can only cross part of a cel
 |---|---|
 | Water | At most an eighth of the shortest wave that matters |
 | Soft ground | At most a quarter of the width of the smallest object |
+| Mist | 0.15 to 0.3 m, and at most the width of the smallest object |
 | Vegetation | 0.25 to 0.5 m for grass |
 
 ## Handle the edges
@@ -68,6 +71,8 @@ An object that pushes snow against such a wall piles it up high. Where the snow 
 off the edge, pass `GroundCell(0.0, 0.0, ground_open, 0.0, 0.0)` to
 [`ground_spread`](reference/effects/soft_ground.md#ground_spread) as the missing neighbour.
 A cell of zeros doesn't work here, because it counts as covered by an object.
+
+For mist, do pass a cell of zeros. It stands for an even layer that goes on beyond the edge.
 
 ## Follow the player
 

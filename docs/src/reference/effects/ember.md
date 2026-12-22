@@ -80,12 +80,12 @@ Returns the temperature of a glowing object after `dt` seconds, in kelvin. It mo
 `1000 * cooling_rate` kelvin per second. Hotter objects cool much faster and cooler ones much
 slower. Use about 0.7 for a charcoal ember 1 mm across and half that for one twice as wide.
 
-Both temperatures are in kelvin and must be from 0 to 100,000. `cooling_rate` and `dt` must be
-nonnegative.
+Both temperatures are in kelvin and must be from 0 to 100,000. `cooling_rate` must be from 0 to
+1,000 and `dt` from 0 to 100,000.
 
 Long steps cool hot objects too far and warm cold ones too little. At a rate of 0.7, an ember
-starting at 1800 K should reach 763 K after one second. At 60 steps per second it ends 5 K
-lower, and at 30 steps per second 9 K lower.
+starting at 1800 K should reach 763 K after one second. At 60 steps per second it ends about
+5 K lower, and at 30 steps per second about 9 K lower.
 
 ### `blackbody_colour`
 
@@ -102,7 +102,8 @@ Pass the temperature in kelvin. Colours run from deep red at 800 K through orang
 6500 K return the colour of the nearest end of that range.
 
 Glowing objects below about 1900 K are more saturated than sRGB can show. Their colour is the
-closest one without blue, and below about 960 K without green.
+closest one without blue, and below about 960 K without green. Each channel is accurate to
+about 0.01.
 
 ### `blackbody_brightness`
 
@@ -118,7 +119,7 @@ one at 1500 K. Choose the temperature that should have brightness 1 as `referenc
 to 6500 K.
 
 Objects below 800 K return 0, because they are too dim to see beside a fire. Above 6500 K the
-brightness stays at its value for 6500 K.
+brightness stays at its value for 6500 K. Results are accurate to about 1%.
 
 ### `pop_step`
 
@@ -141,5 +142,5 @@ A rate of 0 pauses the pops. The rate and `dt` must be nonnegative.
 Pass new random `bits` for each step and fire.
 
 A step reports at most 8 pops and drops the rest. Keep `pops_per_second * dt` at 3 or below, so
-that this loses less than 1% of them. Average gaps much longer than an hour may never end,
-because the change in each step gets too small to count.
+that this loses less than 1% of them. Unless it is 0, keep it above 0.00001 too. Smaller changes
+can be too small to count, so the fire might never pop.

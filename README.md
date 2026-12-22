@@ -7,8 +7,8 @@
 **Composable GPU visual physics for [WESL](https://wesl-lang.dev/) shaders.**
 
 Gale is a library of shader functions for effects that respond physically to a
-scene: grass that bends around a character, leaves in the wind, sparks and rain
-that bounce. You import functions into your own compute shaders. Your
+scene: grass that bends around a character, leaves in the wind, rain that
+bounces, and a campfire that leans with every gust. You import functions into your own compute shaders. Your
 application keeps control of the buffers, dispatches and rendering.
 
 Effects react to gameplay objects, but never push back on them. If you need
@@ -26,6 +26,8 @@ gameplay physics, use an engine such as Rapier or Jolt.
   which effect to choose, and how to set it up.
 - [Water, tracks and fields of grass](https://phayes.github.io/gale_physics/grids.html):
   effects that belong to a place, and grids that follow the player.
+- [Smoke, fire and mist](https://phayes.github.io/gale_physics/smoke_and_fire.html):
+  how to build and draw a campfire.
 - Reference: [collision](https://phayes.github.io/gale_physics/reference/collision.html),
   [constraints](https://phayes.github.io/gale_physics/reference/constraints.html),
   [dynamics](https://phayes.github.io/gale_physics/reference/dynamics.html),
@@ -59,8 +61,8 @@ not tested.
 ## See it move
 
 [`examples/shaders/`](examples/shaders) holds complete compute shaders for grass,
-leaves, sparks, rain, hair, ferns, a tree with a rope swing, a flag, a pond, snow and a rock
-that share a scene with one moving shape. The demo page runs them in a browser that supports WebGPU:
+leaves, rain, hair, ferns, a tree with a rope swing, a flag, a pond, snow, a rock, a campfire
+and mist that share a scene with one moving shape. The demo page runs them in a browser that supports WebGPU:
 
 ```sh
 cargo run --example link_demo

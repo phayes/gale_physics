@@ -28,8 +28,8 @@ change. For what works today, read
 
 ## 1. Independent elements: done
 
-Springs, particles, drag, wind, forces and contact, with demos of grass, leaves,
-sparks and rain.
+Springs, particles, drag, wind, forces and contact, with demos of grass, leaves
+and rain.
 
 ## 2. Connected elements: done
 
@@ -52,13 +52,15 @@ sparks and rain.
 
 ## 4. Smoke and fire
 
-Start with the effects that need no fluid solver:
+Done, without a fluid solver:
 
-1. Wispy smoke, carried by the existing wind functions.
-2. Haze and small flames, drawn as volumes of moving noise.
-3. Embers and pops, to complete a small campfire.
+- Flames that lean with the wind and part around objects.
+- Embers, pops and the hot air above a fire.
+- Thin trails of smoke.
+- Ground mist that drifts and parts around objects.
+- Demos of a campfire that lights the scene at night, and of mist.
 
-Then add a 3D grid solver for billowing smoke, and extend it to fireballs and
+Next, add a 3D grid solver for billowing smoke, and extend it to fireballs and
 large fires. See [issue 1](https://github.com/phayes/gale_physics/issues/1) for
 smoke and [issue 2](https://github.com/phayes/gale_physics/issues/2) for fire.
 

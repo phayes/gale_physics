@@ -7,7 +7,7 @@
 Lift smoke, embers and leaves in the column of hot air above a fire.
 
 The air rises fastest on the centre line. Higher up, the column widens, slows and cools as it
-mixes with the air around it.
+mixes with the air around it. Its radius grows by 0.12 for each unit of height.
 
 ```wesl
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
@@ -23,6 +23,9 @@ fn drift(ember: ParticleState_3d, fire: vec3f, plume: Plume, wind: Wind, dt: f32
 
 The speeds and temperatures follow measurements of air well above a fire. Close to the
 flames they are only a rough estimate. The y axis points up.
+
+Keep the radius and the distances from the fire between 0.001 and 100,000 length units, or at
+zero for a distance. Keep `lean` below 1,000.
 
 ## Structs
 
@@ -43,7 +46,8 @@ The shape and strength of a column of hot air.
   air rising along the centre line and drifting with that wind stays on it. Use zero
   for still air.
 
-- `radius` Radius of the column at the fire, in length units. Must be positive.
+- `radius` Radius of the column at the fire, in length units. Must be positive. At this distance from
+  the centre line, speed and heating have dropped to 37% of their values on the line.
 
 - `speed` Upward air speed at the centre of the fire, in length units per second. Must be positive.
   About 2 to 4 m/s suits a campfire.

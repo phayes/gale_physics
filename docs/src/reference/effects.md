@@ -4,10 +4,13 @@
 
 - [`cloth`](effects/cloth.md)
 - [`ember`](effects/ember.md)
+- [`flame`](effects/flame.md)
 - [`grass`](effects/grass.md)
+- [`mist`](effects/mist.md)
 - [`plant`](effects/plant.md)
 - [`rigged_tree`](effects/rigged_tree.md)
 - [`ripples`](effects/ripples.md)
 - [`rope`](effects/rope.md)
+- [`smoke`](effects/smoke.md)
 - [`soft_ground`](effects/soft_ground.md)
 - [`vegetation`](effects/vegetation.md)
