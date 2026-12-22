@@ -7,7 +7,7 @@ Edit shaders in `shaders/` directly. Gale has no templates or generated shaders.
 
 Search Nibe before writing a helper. A function that is useful without physics
 belongs in Nibe: report it instead of adding it here. Use source code to
-establish current behavior; the design proposal in Nibe describes plans.
+establish current behavior; the [roadmap](ROADMAP.md) describes plans.
 
 ## Make each test able to fail
 

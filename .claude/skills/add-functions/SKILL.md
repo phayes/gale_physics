@@ -10,9 +10,7 @@ design and write the functions, in new modules or in existing ones. Never
 push.
 
 **Arguments:** a list of modules or functions to add, or a request to pick some
-from the [design proposal](https://github.com/phayes/nibe/blob/master/docs/dev/roadmap_gale_physics.md)
-(`../nibe/docs/dev/roadmap_gale_physics.md` in side-by-side checkouts). If
-neither is given, ask.
+from the [roadmap](../../../ROADMAP.md). If neither is given, ask.
 
 **Without workers:** the user may ask you to write the functions yourself. Then
 skip the worker steps, commit each module separately, and put every commit

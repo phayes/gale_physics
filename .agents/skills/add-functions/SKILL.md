@@ -12,9 +12,9 @@ repository root.
 ## Plan independent assignments
 
 Read `AGENTS.md` and `docs/contributing/index.md` first. Consult the
-[design proposal](https://github.com/phayes/nibe/blob/master/docs/dev/roadmap_gale_physics.md)
-for plans. Check the source for current behavior. Ask what to add if
-the user supplied neither a target nor a request to choose from the proposal.
+[roadmap](../../../ROADMAP.md) for plans. Check the source for current
+behavior. Ask what to add if the user supplied neither a target nor a request
+to choose from the roadmap.
 
 A function that is useful without physics belongs in Nibe. Report it to the
 user as a candidate for Nibe and leave it out of the assignments.

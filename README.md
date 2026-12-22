@@ -66,8 +66,7 @@ Then open <http://localhost:4180>.
 ## Develop
 
 See the [contributor guide](docs/contributing/index.md). The
-[design proposal](https://github.com/phayes/nibe/blob/master/docs/dev/roadmap_gale_physics.md)
-describes where the project is heading.
+[roadmap](ROADMAP.md) describes where the project is heading.
 
 ## License
 
