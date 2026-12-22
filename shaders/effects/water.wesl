@@ -86,7 +86,8 @@
 //!
 //! For a raindrop, lower `height` by a small amount in the cell that `water_step` returns.
 //! Don't change the cell that you pass to it: its neighbours would still see the old height,
-//! and the water level would slowly rise.
+//! and the water level would slowly rise. Each drop lowers the average level a little. Damping
+//! brings it back, so use some damping where it rains for long.
 //!
 //! For drawing, get the slope of the surface from neighbouring heights with
 //! `nibe_gpu::diff::stencil::central_gradient_2d`. To let leaves land on the water, pass the
