@@ -163,6 +163,18 @@ fn test_wind_advance_keeps_small_drift() -> vec3f {
     return wind_advance(wind, 1.0).drift;
 }
 
+// Along x, 25 units at a repeat distance of 3 leave exactly 1, although 25 / 3 is rounded.
+// Along y, the pattern moves back by far less than the rounding of 32. The drift must wrap to
+// 0 and not to 32.
+@expects(vec3f(1.0, 0.0, 0.0))
+fn test_wind_advance_wraps_rounded_quotients() -> vec3f {
+    var wind = sample_wind(2.0, 1.5);
+    wind.period.x = 3.0;
+    wind.drift = vec3f(0.0);
+    wind.velocity = vec3f(25.0, -1e-8, 0.0);
+    return wind_advance(wind, 1.0).drift;
+}
+
 // Check that advancing preserves the wind settings while the pattern travels.
 @expects(true)
 fn test_wind_advance_keeps_other_fields() -> bool {

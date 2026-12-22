@@ -95,7 +95,10 @@ public fn wind_advance(wind: Wind, dt: f32) -> Wind {
     let remainder = fma(-wind.period, round(movement / wind.period), movement);
     let travelled = wind.drift + remainder;
     var next = wind;
-    next.drift = travelled - wind.period * floor(travelled / wind.period);
+    let wrapped = travelled - wind.period * floor(travelled / wind.period);
+
+    // Rounding can end exactly at the repeat distance, which is the same place as 0.
+    next.drift = select(wrapped, vec3f(0.0), wrapped >= wind.period);
     return next;
 }
 
