@@ -7,6 +7,12 @@ on:
       - '!shaders/**/*.test.wesl'
       - 'docs/**'
       - '!docs/contributing/**'
+      - 'demo/**'
+      - 'examples/**'
+      - 'src/**'
+      - 'build.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/book.yml'
   workflow_dispatch:
 permissions:
@@ -43,6 +49,10 @@ jobs:
             exit 1
           fi
       - run: mdbook build docs
+      - name: Add the demo to the book
+        run: |
+          cargo run --locked --example link_demo
+          cp -R demo target/book/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: target/book

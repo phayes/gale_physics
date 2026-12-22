@@ -6,6 +6,9 @@ const controls = document.querySelector('#controls');
 const message = document.querySelector('#message');
 const loading = document.querySelector('#loading');
 
+// A demo embedded in another page is small, so it needs fewer blades of grass.
+if (document.documentElement.classList.contains('embed')) controls.blades.value = '25000';
+
 // Each effect updates one buffer. Set `entry` to the compute entry point and `stride` to the
 // size in bytes of one array element. For effects drawn directly, `binding` selects the buffer
 // in `draw.wesl`.
@@ -603,8 +606,18 @@ async function main() {
   let last = performance.now();
   let shown = last;
   let frames = 0;
+  let visible = true;
+  new IntersectionObserver((entries) => { visible = entries.at(-1).isIntersecting; }).observe(canvas);
   function tick(now) {
     if (lost) return;
+
+    // Pause while an embedded demo is scrolled out of view.
+    if (!visible) {
+      shown = now;
+      frames = 0;
+      requestAnimationFrame(tick);
+      return;
+    }
 
     // Clamp the step to 1 ms through 1/30 s. After a long pause the simulation slows
     // down instead of taking one large step.

@@ -39,7 +39,18 @@
   }
   @keyframes spin { to { transform: rotate(1turn); } }
   @media (prefers-reduced-motion: reduce) { #loading span::before { animation-duration: 6s; } }
+
+  /* With `?embed` in the address, show only the scene and any messages. Let a finger scroll
+     the page that holds the demo. */
+  .embed canvas { touch-action: pan-y; }
+  .embed form { width: auto; right: 16px; }
+  .embed form:not(:has(#message:not(:empty), #notice:not(:empty))) { display: none; }
+  .embed form > :not(#message, #notice) { display: none; }
+  .embed #loading { inset: 0; }
 </style>
+<script>
+  if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embed');
+</script>
 </head>
 <body>
 <canvas id="view" tabindex="0" role="application" aria-label="A field of grass in the wind, with a moving capsule and the effects that are switched on. Drag, or use the arrow keys, to move the capsule."></canvas>

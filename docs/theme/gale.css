@@ -26,6 +26,28 @@ main pre code {
     overflow-wrap: anywhere;
 }
 
+.gale-demo {
+    margin: 2em 0;
+}
+
+.gale-demo iframe {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border: 0;
+    border-radius: 8px;
+}
+
+.gale-demo figcaption {
+    font-size: 0.9em;
+}
+
+@media print {
+    .gale-demo {
+        display: none;
+    }
+}
+
 main > h1 + ul {
     columns: 19rem;
     padding-left: 0;

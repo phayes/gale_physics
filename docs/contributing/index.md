@@ -78,9 +78,20 @@ mdbook build docs
 The last two update the reference in `docs/src/reference/` from the comments in
 `shaders/`. Commit the result. They need `cargo install rust-script mdbook`.
 
-When a change to the book or the shaders reaches `master`, GitHub publishes
-[the book](https://phayes.github.io/gale_physics/). Publishing fails if the
-committed reference is out of date.
+The book's first page shows the demo from `demo/`. To see it in a local copy of the
+book, add the demo after each `mdbook build`:
+
+```sh
+cargo run --locked --example link_demo
+cp -R demo target/book/
+python3 -m http.server 4181 --bind 127.0.0.1 --directory target/book
+```
+
+Then open <http://localhost:4181>.
+
+When a change to the book, the shaders or the demo reaches `master`, GitHub publishes
+[the book](https://phayes.github.io/gale_physics/) and the demo. Publishing fails if
+the committed reference is out of date.
 
 `niffer test` needs a GPU. To run one module's tests, pass its path, such as
 `niffer test dynamics::spring`. Read the totals: skipped tests are not passes.

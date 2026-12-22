@@ -6,6 +6,17 @@ bounces, and a campfire that leans with every gust. You import its functions int
 [WESL](https://wesl-lang.dev/) compute shaders. Your application keeps control
 of the buffers, the dispatches and the rendering.
 
+<figure class="gale-demo">
+<iframe src="demo/index.html?embed" title="Gale demo: a windy meadow with a campfire, a pond, a flag and a tree" loading="lazy"></iframe>
+<figcaption>
+
+Drag in the scene to move the capsule, or
+[open the demo fullscreen](demo/index.html) to change the wind and switch effects on and
+off. It needs a browser with WebGPU.
+
+</figcaption>
+</figure>
+
 Most functions take plain values and return plain values. A step takes a state
 and a time step, and returns the new state. You decide how to store it. Ropes,
 cloth and rigged trees also use memory shared by a workgroup, as

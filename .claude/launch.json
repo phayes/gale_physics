@@ -6,6 +6,12 @@
       "runtimeExecutable": "python3",
       "runtimeArgs": ["-m", "http.server", "4180", "--bind", "127.0.0.1", "--directory", "demo"],
       "port": 4180
+    },
+    {
+      "name": "gale-book",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "4181", "--bind", "127.0.0.1", "--directory", "target/book"],
+      "port": 4181
     }
   ]
 }

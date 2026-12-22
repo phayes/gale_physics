@@ -14,6 +14,9 @@ application keeps control of the buffers, dispatches and rendering.
 Effects react to gameplay objects, but never push back on them. If you need
 gameplay physics, use an engine such as Rapier or Jolt.
 
+**[Open the demo fullscreen](https://phayes.github.io/gale_physics/demo/)** in a browser
+with WebGPU.
+
 **Status:** early development. Expect breaking changes.
 
 ## Read the book
@@ -62,8 +65,9 @@ not tested.
 
 [`examples/shaders/`](examples/shaders) holds complete compute shaders for grass,
 leaves, rain, hair, ferns, a tree with a rope swing, a flag, a pond, snow, a rock and a
-campfire that share a scene with one moving shape. The demo page runs them in a browser that
-supports WebGPU:
+campfire that share a scene with one moving shape. The
+[demo](https://phayes.github.io/gale_physics/demo/) runs them in a browser that supports
+WebGPU. To run it from your own checkout:
 
 ```sh
 cargo run --example link_demo
