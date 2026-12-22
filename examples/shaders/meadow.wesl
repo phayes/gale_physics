@@ -1,8 +1,7 @@
-//! Bend the distant grass with one coarse grid instead of simulating every blade.
+//! Simulate distant grass with one sample plant per grid cell.
 //!
-//! Each cell simulates one sample plant, and drawing blends the four samples around a blade.
-//! Close to the camera, blades keep their own motion. Start with a zeroed buffer for upright,
-//! still plants.
+//! Start with a zeroed buffer for still, upright plants. When drawing a distant blade, blend
+//! the four samples around its root. Nearby blades keep their own motion.
 
 import gale_physics::effects::grass::{GrassContactLimits, grass_contact, grass_curve};
 import gale_physics::effects::vegetation::{VegetationCell, vegetation_shape, vegetation_step};
@@ -23,14 +22,14 @@ public const meadow_length = average_blade_length;
 // Distance between the centres of neighbouring cells, in metres.
 const spacing = field_size / f32(meadow_size.x);
 
-/// Returns where a place lies on the grid, in cells from the centre of the first cell along
-/// x and z. Places outside the outermost centres move to the nearest of them.
+/// Returns grid coordinates for a world position (x, z) in metres. The first cell centre is (0,
+/// 0). Each axis counts cells and stops at the outermost centres.
 @must_use
 public fn meadow_grid_place(place: vec2f) -> vec2f {
     return clamp((place + 0.5 * field_size) / spacing - 0.5, vec2f(0.0), vec2f(meadow_size - 1u));
 }
 
-// Update one cell.
+// Update the sample plant at the centre of one cell.
 @compute @workgroup_size(64)
 fn step_meadow(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= arrayLength(&cells) {
@@ -43,9 +42,9 @@ fn step_meadow(@builtin(global_invocation_id) id: vec3u) {
     let wind = wind_velocity(shape.root + vec3f(0.0, 0.5 * meadow_length, 0.0), scene.wind);
     var cell = vegetation_step(shape, cells[id.x], wind_drag_rate * wind, grass_spring(), 0.0, scene.dt);
 
-    // Widen the capsule by half the diagonal of a cell, so that blades between two plants move
-    // aside in time. It is taller than the grass, so it never passes overhead. Single blades
-    // stand up again behind it, so leave out `vegetation_trample` here too.
+    // Extend contact by about half a cell diagonal to catch the capsule between sample plants.
+    // The capsule stays on the ground, so it cannot pass overhead. Skip `vegetation_trample` to
+    // let distant grass spring back like nearby blades.
     const radius = 0.71 * spacing;
     let limits = GrassContactLimits(0.2 * meadow_length, 8.0);
     let tip = quadratic_bezier_point_vec3f(grass_curve(shape, cell.sway.position), 1.0);

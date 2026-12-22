@@ -1,6 +1,7 @@
-// Expected values come from the exact solution for a critically damped spring. Released at
-// rest a distance d from its balance point, it is still d * (1 + w t) * exp(-w t) away after
-// t seconds. For w t = 2 that is 3 * exp(-2) = 0.40600585 of d.
+// For a critically damped spring released from rest a distance d from equilibrium, the
+// remaining distance after t seconds is d * (1 + w t) * exp(-w t). Here w is the spring
+// frequency in radians per second. At w t = 2 the remaining fraction is 3 * exp(-2) =
+// 0.40600585 of d.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import gale_physics::dynamics::spring::SpringParams;
@@ -29,9 +30,9 @@ fn test_vegetation_shape_axes() -> vec2<bool> {
     );
 }
 
-// Upright plants cover 1 - 0.40600585 = 0.59399415 of the way to the lean in half a second.
-// With recovery, the lean halves in that time, because the rate is 2 ln(2). The plants aim
-// for its value in the middle of the step, 1 / sqrt(2) of the start.
+// In half a second the tip travels 1 - 0.40600585 = 0.59399415 of the way from upright to its
+// target. A recovery rate of 2 ln(2) halves the lean in that time. The target halfway through
+// the step is therefore 1 / sqrt(2) times the initial lean.
 @expects(vec3(true))
 fn test_vegetation_step_moves_to_lean() -> vec3<bool> {
     let shape = vegetation_shape(vec3f(0.0), 1.0);
@@ -45,9 +46,9 @@ fn test_vegetation_step_moves_to_lean() -> vec3<bool> {
     );
 }
 
-// While the lean fades at a rate of 4 (the same as omega), a plant that starts on it lags
-// behind: x = 0.5 * (1 + w t + (w t)^2 / 2) * exp(-w t). After one second w t = 4 and
-// x = 0.5 * 13 * exp(-4) = 0.11905. Steps of 1/20 s come close.
+// The tip starts at the resting lean and lags as it fades at rate 4, equal to omega. The
+// continuous solution is x = 0.5 * (1 + w t + (w t)^2 / 2) * exp(-w t). After one second w t =
+// 4 and x = 0.5 * 13 * exp(-4) = 0.11905. Steps of 1/20 s should come close.
 @expects(true)
 fn test_vegetation_step_follows_fading_lean() -> bool {
     let shape = vegetation_shape(vec3f(0.0), 1.0);
@@ -79,10 +80,10 @@ fn test_vegetation_step_limits_total_bend() -> bool {
     return approx_eq_abs_vec2f(cell.sway.position, vec2f(0.95, 0.0), 1e-6);
 }
 
-// A wall lies 0.25 deep in the resting plant's tip, plus a radius of 0.05. Clearing it takes
-// the lean from 0.1 to 0.4 along x. A rate of 8 ln(2) for a quarter of a second covers 3/4 of
-// that. The other axis and the swing stay the same, and so does the lean 0.06 away from the
-// wall.
+// The resting tip is 0.25 inside the wall and has radius 0.05. Clearing it would move the x
+// lean from 0.1 to 0.4. At 8 ln(2) per second, a quarter of a second covers 3/4 of that change,
+// reaching 0.325. The other axis and sway stay unchanged. A gap of 0.06 leaves the lean
+// unchanged too.
 @expects(vec3(true))
 fn test_vegetation_trample() -> vec3<bool> {
     let shape = vegetation_shape(vec3f(0.0), 1.0);
@@ -108,8 +109,8 @@ fn test_vegetation_trample_without_contact() -> bool {
     return all(bitcast<vec2u>(cell.lean) == bitcast<vec2u>(lean));
 }
 
-// The middle of the plant, t = 0.5, moves a quarter as far as the tip. Clearing 0.1 there
-// takes a lean of 0.4. An object that would need more than the bend limit stops at 0.95.
+// At t = 0.5 the middle moves a quarter as far sideways as the tip. Clearing 0.1 there requires
+// a lean of 0.4. A deeper overlap still cannot bend the plant past 0.95.
 @expects(vec2(true))
 fn test_vegetation_trample_middle_and_limit() -> vec2<bool> {
     let shape = vegetation_shape(vec3f(0.0), 1.0);
@@ -141,9 +142,9 @@ fn test_vegetation_trample_ignores_wind() -> vec3<bool> {
     return vec3(abs(cell.sway.position.x - 0.2) < 2e-3, abs(cell.lean.x) < 1e-6, abs(cell.lean.y - 0.3) < 2e-3);
 }
 
-// The grid's plants are 2 long and bend by 0.6 along x and 0.8 along z. A plant 0.5 long
-// bends a quarter as far: (0.15, 0.2). Its side points along z and its forward along -x. The
-// tip must end up in the same direction in the world.
+// Sample plants of length 2 bend by 0.6 along x and 0.8 along z. A blade of length 0.5 bends a
+// quarter as far, (0.15, 0.2) in world coordinates. Its side points along z and its forward
+// axis along -x, so the local offset must be (0.2, -0.15).
 @expects(vec2(true))
 fn test_vegetation_bend_turns_and_scales() -> vec2<bool> {
     let shape = GrassShape(vec3f(0.0), 0.5, vec3f(0.0, 0.0, 1.0), vec3f(-1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0));
@@ -167,9 +168,9 @@ fn test_vegetation_bend_on_slope() -> bool {
 // A wall moves along x at 1 unit per second and pushes the plant ahead of it for half a
 // second, to x = 0.5. Its normal is horizontal, so the tip follows it exactly.
 //
-// With trampling at a rate of 6, the lean chases a bend that grows as t, and ends at
-// 0.5 - (1 - exp(-3)) / 6 = 0.342. Steps of 1/64 s add 0.007. The plant stays there after
-// the wall is gone, and then recovers. Without trampling, it stands up at once.
+// At a trampling rate of 6, the lean follows a target equal to time t. It reaches 0.5 - (1 -
+// exp(-3)) / 6 = 0.342 in continuous time. Steps of 1/64 s add 0.007. After release the plant
+// settles at that lean until recovery starts. Without trampling it springs back upright.
 @expects(vec4(true))
 fn test_vegetation_path() -> vec4<bool> {
     let trampled = push_and_release(6.0);

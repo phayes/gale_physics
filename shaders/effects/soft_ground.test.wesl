@@ -22,8 +22,9 @@ fn unpressed(height: f32, loose: f32, ceiling: f32, exit_distance: f32) -> Groun
     return GroundCell(height, loose, ceiling, exit_distance, 0.0);
 }
 
-// Pressing from 0.1 to -0.1 pushes the rim of 0.1 aside whole. A quarter of the untouched
-// 0.1 below packs down, and 0.175 in total joins the 0.01 that was already loose.
+// Pressing from 0.1 to -0.1 displaces the whole 0.1 rim. A quarter of the untouched 0.1 below
+// packs down. The remaining 0.075 brings the displaced amount to 0.175, added to the 0.01
+// already loose.
 @expects(vec4(true))
 fn test_ground_press() -> vec4<bool> {
     let cell = ground_press(unpressed(0.1, 0.01, ground_open, 3.0), -0.1, material);
@@ -35,9 +36,9 @@ fn test_ground_press() -> vec4<bool> {
     );
 }
 
-// Material that fell back into a mark 0.1 deep doesn't pack again: pressing it from -0.04 to
-// -0.1 frees all 0.06. Going on to -0.14 packs a quarter of the new 0.04. A mark that slid
-// to -0.12 on its own only packs from there.
+// Sand sliding into a mark 0.1 deep keeps the old packing depth. Pressing from -0.04 to -0.1
+// frees all 0.06. Pressing on to -0.14 packs a quarter of the new 0.04. If sliding alone
+// lowered the surface to -0.12, packing starts there.
 @expects(vec3(true))
 fn test_ground_press_again() -> vec3<bool> {
     let fallen = GroundCell(-0.04, 0.0, ground_open, 0.0, -0.1);
@@ -66,8 +67,8 @@ fn test_ground_press_limits() -> vec4<bool> {
     );
 }
 
-// Loose material fills the room below the object first: 0.05 of the 0.08 fits. In the open
-// everything settles.
+// Only 0.05 of the 0.08 loose material fits below the object. It settles before any material
+// spreads. In the open, all 0.08 settles.
 @expects(vec2(true))
 fn test_ground_spread_settles() -> vec2<bool> {
     let below = unpressed(-0.1, 0.08, -0.05, 2.0);
@@ -80,9 +81,9 @@ fn test_ground_spread_settles() -> vec2<bool> {
     );
 }
 
-// A full cell 1.5 cells from an exit gives each closer neighbour a quarter of its loose
-// material times the difference in distance: 1.5 - 0.7071 along x and 1.5 - 1 along z. It
-// takes a quarter of the 0.4 from the neighbour that is over a cell further away.
+// The full cell is 1.5 cells from an exit. Each closer neighbour receives a quarter of its
+// loose material times the distance difference, 1.5 - 0.7071 along x and 1.5 - 1 along z. The
+// neighbour more than a cell farther away sends a full quarter of its 0.4 back.
 //
 // Its closest neighbours are 0.7071 cells from an exit along x and 1 along z. The distance u
 // measured in a straight line solves (u - 0.7071)^2 + (u - 1)^2 = 1. The new distance lies
@@ -117,9 +118,10 @@ fn test_ground_spread_first_pass() -> vec2<bool> {
     return vec2(abs(centre.loose - 0.11715729) < 1e-6, abs(side.loose - 0.070710678) < 1e-6);
 }
 
-// At a rate of 10 for 0.0693 s, half of the excess slides, an eighth of it to each
-// neighbour. With a slope of 0.5 and cells of 0.1, 0.05 stays in place along the sides and
-// 0.0707 across corners. The 0.4 high cell loses (0.35 + 0.3292893) / 16 to two lower cells.
+// At a rate of 10 for 0.0693 s, half the excess height can slide, split into eighths for the
+// neighbours. A slope of 0.5 across cells of width 0.1 allows differences of 0.05 across a side
+// and 0.0707 across a corner. The cell at 0.4 loses (0.35 + 0.3292893) / 16 to the two lower
+// cells.
 @expects(vec3(true))
 fn test_ground_slump_flows() -> vec3<bool> {
     let open = vec4f(ground_open);
@@ -144,8 +146,8 @@ fn test_ground_slump_slow() -> bool {
     return abs(cell.height / 1.25e-9 - 1.0) < 1e-3;
 }
 
-// Two neighbours want to add 0.0219 each to a cell with room for 0.016. Each may fill an
-// eighth of the room, 0.002. Seen from the other side, the giver loses the same 0.002.
+// Each of two neighbours could supply 0.0219, but only 0.016 fits. Each fills one eighth of
+// that space, 0.002. The same transfer must reduce the donor's height by 0.002.
 @expects(vec2(true))
 fn test_ground_slump_stops_at_object() -> vec2<bool> {
     let open = vec4f(ground_open);
@@ -183,8 +185,8 @@ fn test_ground_press_ignores_sliding() -> vec2<bool> {
     );
 }
 
-// The pressed height recovers with the mark, so the fresh half of it packs again. Under an
-// object it stays, also when the object rests on loose material higher up.
+// As the mark recovers, its packing threshold rises too. The fresh half can pack again. Contact
+// keeps the threshold fixed even when the object rests on loose material above the old mark.
 @expects(vec3(true))
 fn test_ground_refill_packs_again() -> vec3<bool> {
     let dt = 0.34657359;
@@ -198,7 +200,7 @@ fn test_ground_refill_packs_again() -> vec3<bool> {
     );
 }
 
-// The estimated way out stops growing at 65536 cells where there is none.
+// With no exit, the estimated distance must stop growing at 65536 cells.
 @expects(true)
 fn test_ground_spread_without_exit() -> bool {
     let far = unpressed(0.0, 0.1, 0.0, 65536.0);
@@ -253,7 +255,8 @@ fn spread_all(copy: u32, size: i32) {
     }
 }
 
-// Returns the total volume, in cells, of the first copy: (settled, loose).
+// Sum settled and loose heights separately in the first copy. Multiplying each sum by one
+// cell's area gives the corresponding volume relative to untouched ground.
 fn volume(size: i32) -> vec2f {
     var total = vec2f(0.0);
     for (var i = 0u; i < u32(size * size); i++) {
@@ -294,8 +297,9 @@ fn stamp_jittering(steps: u32, lift: f32) {
     }
 }
 
-// The foot covers 51 cells, so it removes 51 * 0.05 = 2.55, of which 70% (1.785) must end up
-// around it. After 6 steps most is still on its way. After 48 steps, 0.4 s, it is all out.
+// The foot covers 51 cells and displaces 51 * 0.05 = 2.55 in total height. Of this, 70% (1.785)
+// should form the rim and 0.765 packs down. After 6 steps most of the rim is still loose. After
+// 48 steps (0.4 s) nearly all of it should have settled.
 @buffer(cells, 5760u, 0u)
 @expects(vec4(true))
 fn test_ground_footprint_volume() -> vec4<bool> {
@@ -311,9 +315,9 @@ fn test_ground_footprint_volume() -> vec4<bool> {
     );
 }
 
-// A foot that trembles by 0.002 presses the same material again and again. It must not pack
-// more than a still one, which removes 0.765. Material does fall back under it: after an even
-// number of steps the foot is up, and some cells below it have risen.
+// Lifting the foot by 0.002 every other step should pack no more than the 0.765 lost under a
+// still foot. Some material must settle beneath it. After an even number of steps the foot is
+// up, so some covered cells should have risen.
 @buffer(cells, 5760u, 0u)
 @expects(vec2(true))
 fn test_ground_trembling_foot_keeps_rim() -> vec2<bool> {
@@ -351,8 +355,9 @@ fn test_ground_footprint_rim() -> vec4<bool> {
     );
 }
 
-// Slides a 4 x 4 block 0.8 high on a 16 x 16 grid with cells of 0.1. It must collapse until
-// no slope exceeds 0.5 in any of the eight directions, without losing its 12.8 of volume.
+// Let a 4 x 4 block of height 0.8 spread on a 16 x 16 grid with cell width 0.1. All eight
+// directions should reach slopes of at most 0.5 within tolerance. The sum of heights must stay
+// at 4 * 4 * 0.8 = 12.8.
 @buffer(cells, 2560u, 0u)
 @expects(vec4(true))
 fn test_ground_slump_pile() -> vec4<bool> {
@@ -393,7 +398,8 @@ fn test_ground_slump_pile() -> vec4<bool> {
     );
 }
 
-// At a slope of 0 and any rate, stripes and single cells fade and never swap sides.
+// With the slope threshold at 0 and sliding at its fastest, raised stripes and a single raised
+// cell should fade without becoming lower than their neighbours.
 @buffer(cells, 640u, 0u)
 @expects(vec2(true))
 fn test_ground_slump_never_flips() -> vec2<bool> {
@@ -477,8 +483,8 @@ fn test_ground_random_objects() -> vec4<bool> {
     );
 }
 
-// Contact that flickers in a checkerboard and never presses the ground, followed by a flat
-// object over the whole grid, must not leave a pattern when it lifts.
+// Touch alternate cells in a checkerboard without pressing them down. Then press the whole grid
+// with a flat object. Loose material must build up and leave no pattern after release.
 @buffer(cells, 640u, 0u)
 @expects(vec2(true))
 fn test_ground_flicker_leaves_no_pattern() -> vec2<bool> {

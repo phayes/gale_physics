@@ -1,10 +1,11 @@
-//! A layer of snow that keeps the capsule's tracks.
+//! Leave tracks in the snow as the capsule moves across the field.
 //!
-//! The snow stays in place and is larger than the grid that stores its marks. The grid is a
-//! window that follows the capsule along the snow, and marks outside it are forgotten. Each cell
-//! of the snow always uses the same slot, so the window moves without copying anything. A
-//! slot that comes into the window still holds a mark from somewhere else. For this reason,
-//! every read first checks that the cell was in the window when the buffer was written.
+//! The snow covers more ground than the buffer can store. Keep a window of cells around the
+//! capsule and forget tracks outside it.
+//!
+//! Each cell maps to a fixed buffer slot, so the window can move without copying tracks.
+//! Distant cells share slots. Check the window used to write the buffer before reading a slot,
+//! or an old track may reappear in a new place.
 //!
 //! Start with zeroed buffers for untouched snow.
 
@@ -32,18 +33,18 @@ import package::scene::{GridStep, Scene};
 public const snow_window_size = vec2u(160u, 160u);
 /// Distance between the centres of neighbouring cells, in metres.
 public const snow_spacing = 0.04;
-/// First cell of the snow along x and z. Cell (0, 0) starts at the centre of the field.
+/// First snow cell along x and z. Cell (0, 0) starts at the field centre.
 public const snow_first = vec2i(30, -40);
 /// Number of cells that the snow covers along x and z.
 public const snow_size = vec2i(200, 160);
 /// Height of the untouched snow above the ground, in metres.
 public const snow_level = 0.25;
 
-// Leave a thin layer at the bottom of the tracks. Let the snow slide quickly, so it doesn't
-// pile up in a steep crest around the moving capsule.
+// Leave a thin layer under the deepest tracks. Let steep rims slide down quickly as the capsule
+// moves.
 const snow = GroundMaterial(0.23, 0.8, 1.0, 40.0);
 
-/// Returns whether the snow is switched on and covers a place, given as x and z in metres.
+/// Returns whether snow is enabled and covers the position (x, z) in metres.
 @must_use
 public fn snow_covers(scene: Scene, place: vec2f) -> bool {
     let low = vec2f(snow_first) * snow_spacing;
@@ -56,14 +57,14 @@ public fn snow_nearest_cell(cell: vec2i) -> vec2i {
     return clamp(cell, snow_first, snow_first + snow_size - 1);
 }
 
-/// Returns whether `cell` is stored while the window starts at the cell `window`. All other
-/// cells hold untouched snow.
+/// Returns whether `cell` lies in the window whose first cell is `window`. Treat snow outside
+/// that window as untouched.
 @must_use
 public fn snow_is_stored(window: vec2i, cell: vec2i) -> bool {
     return box_contains_point_2d_i32(Box_2d_i32(window, window + vec2i(snow_window_size) - 1), cell);
 }
 
-/// Returns where a stored cell lies in the buffer.
+/// Returns the buffer index for a cell. Check `snow_is_stored` before reading it.
 @must_use
 public fn snow_slot(cell: vec2i) -> u32 {
     return flatten_2d(wrap_index_2d(cell, snow_window_size), snow_window_size);
@@ -71,7 +72,8 @@ public fn snow_slot(cell: vec2i) -> u32 {
 
 const untouched = GroundCell(0.0, 0.0, ground_open, 0.0, 0.0);
 
-// Read a cell from a buffer that was written while the window started at `window`.
+// Read tracks only where the old window included this cell. Newly visible snow starts
+// untouched.
 fn read(window: vec2i, cell: vec2i) -> GroundCell {
     if snow_is_stored(window, cell) {
         return old_cells[snow_slot(cell)];
@@ -79,8 +81,7 @@ fn read(window: vec2i, cell: vec2i) -> GroundCell {
     return untouched;
 }
 
-// Read a neighbour for the pass that spreads loose snow. Past the edge there is always room,
-// so snow that the capsule pushes over the edge falls off and is gone.
+// Leave room beyond the snow's edge so loose snow can fall off during spreading.
 fn neighbour_or_drop(window: vec2i, cell: vec2i, offset: vec2i) -> GroundCell {
     let other = cell + offset;
     if any(other != snow_nearest_cell(other)) {
@@ -89,15 +90,14 @@ fn neighbour_or_drop(window: vec2i, cell: vec2i, offset: vec2i) -> GroundCell {
     return read(window, other);
 }
 
-// Read a neighbour for sliding. At the edge of the snow, the cell itself takes its place, so
-// the edge stays upright.
+// For sliding, repeat the current cell at a missing neighbour to keep the edge vertical.
 fn neighbour(window: vec2i, cell: vec2i, offset: vec2i) -> GroundCell {
     let other = cell + offset;
     return read(window, select(cell, other, all(other == snow_nearest_cell(other))));
 }
 
-// Return the height of the capsule's lower end above a cell, measured from the untouched
-// snow. Its rounded end is part of a sphere.
+// Look upwards for the capsule's rounded base. Return its height relative to untouched snow or
+// `ground_open` if the ray misses.
 fn underside(cell: vec2i) -> f32 {
     let centre = scene.capsule_a - scene.capsule_velocity * step.seconds_ago;
     let place = (vec2f(cell) + 0.5) * snow_spacing;
@@ -106,8 +106,8 @@ fn underside(cell: vec2i) -> f32 {
     return select(ground_open, bottom.y + hit.x - snow_level, hit.x <= hit.y);
 }
 
-// Let the snow slide and recover, then press the capsule into it. This pass reads the buffer
-// of the step before, when the window could still be in another place.
+// Read the previous step's window, which may have moved. Let slopes slide and tracks fill in,
+// then press the capsule into the new window.
 @compute @workgroup_size(8, 8)
 fn press_snow(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= snow_window_size) {
@@ -134,12 +134,12 @@ fn press_snow(@builtin(global_invocation_id) id: vec3u) {
         step.dt,
     );
 
-    // Two thirds of a track fill in within about a minute and a half.
+    // An uncovered track recovers about two thirds of its depth in a minute and a half.
     cell = ground_refill(cell, 0.012, step.dt);
     new_cells[snow_slot(p)] = ground_press(cell, underside(p), snow);
 }
 
-// Move the displaced snow outwards by one cell.
+// Settle loose snow where it fits and move the rest outwards by at most one cell.
 @compute @workgroup_size(8, 8)
 fn spread_snow(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= snow_window_size) {

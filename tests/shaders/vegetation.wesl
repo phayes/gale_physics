@@ -1,4 +1,4 @@
-// Bend a grid of plants around a moving ball, then read the grid for single blades.
+// Bend and trample sample plants with a moving ball, then apply each cell's bend to one blade.
 
 import gale_physics::collision::surface::surface_from_grad_3d;
 import gale_physics::dynamics::spring::SpringParams;
@@ -23,8 +23,8 @@ const grid_length = 0.5;
 @group(0) @binding(2) var<storage> blades: array<GrassShape>;
 @group(0) @binding(3) var<storage, read_write> tips: array<vec4f>;
 
-// Widen the ball beside the plants, so it cannot slip between two of them, but not above
-// them. The normal points away from the ball.
+// Use the outward normal to widen the ball sideways and reduce gaps between samples. Leave the
+// radius unchanged when the ball passes overhead.
 fn contact_radius(point: vec3f, normal: vec3f) -> f32 {
     let beside = max(length(normal.xz) + min(normal.y, 0.0), 0.0);
     return select(0.0, 0.71 * spacing * beside, ball.y - ball.w < point.y);
@@ -45,14 +45,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let radius = contact_radius(tip, surface.normal);
     cell.sway = grass_contact(shape, cell.sway, 1.0, radius, surface, GrassContactLimits(0.1, 5.0));
 
-    // Move the place where the plants rest out of the ball.
+    // Test the resting tip separately to find the lean the ball leaves behind.
     let rest = quadratic_bezier_point_vec3f(grass_curve(shape, cell.lean), 1.0);
     let rest_surface = surface_from_grad_3d(sdf_sphere_grad(rest - ball.xyz, ball.w), vec3f(1.0, 0.0, 0.0));
     let rest_radius = contact_radius(rest, rest_surface.normal);
     cell = vegetation_trample(shape, cell, 1.0, rest_radius, rest_surface, 4.0, 0.016);
     cells[id.x] = cell;
 
-    // One blade for each cell takes over the bend.
+    // Convert the cell's bend to the blade's own axes and length before finding its tip.
     if id.x < min(arrayLength(&blades), arrayLength(&tips)) {
         let blade = blades[id.x];
         let offset = vegetation_bend(blade, cell.sway.position, grid_length);

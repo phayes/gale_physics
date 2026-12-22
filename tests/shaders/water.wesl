@@ -1,5 +1,5 @@
-// Ripples in a pool with a wall on three sides and open water on the fourth, stirred by a
-// moving ball.
+// Update ripples from a moving ball. Reflect waves on three sides and damp them on the fourth
+// to suggest open water.
 
 import gale_physics::effects::water::{
     WaterCell,
@@ -50,7 +50,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let p = vec2i(id.xy);
     let top = vec3f(f32(id.x) + 0.5, 0.0, f32(id.y) + 0.5) * pool.spacing;
 
-    // Absorb waves at the far end of the x axis.
+    // Absorb waves over the last 16 cells along x using the speed after limiting.
     var material = pool.material;
     let edge_distance = f32(pool.size.x) * pool.spacing - top.x;
     let wave_speed = water_wave_speed(material.speed, pool.spacing, pool.dt);

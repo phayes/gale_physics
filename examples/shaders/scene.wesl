@@ -30,35 +30,34 @@ public struct Scene {
     has_pond: u32,
     /// Wind shared by all effects after advancing it once for this frame.
     wind: Wind,
-    /// First cell of the window that stores the snow's marks after this frame.
+    /// First cell of the snow window along x and z at the end of this frame.
     snow_window: vec2i,
     /// 1 while the snow is switched on, otherwise 0.
     has_snow: u32,
-    /// 1 while distant grass shares one grid, otherwise 0.
+    /// 1 when distant blades use the meadow grid, otherwise 0.
     has_meadow: u32,
 }
 
-/// Uniform data for one step of an effect that runs on a grid. These effects run a fixed
-/// number of steps per second, so a frame can hold any number of steps. Match this layout
-/// when writing the buffer in `demo/main.js`.
+/// Uniform data for one fixed step of the pond and snow simulations. A frame can contain zero
+/// or more steps. Match this layout when writing the buffer in `demo/main.js`.
 public struct GridStep {
     /// Time to simulate in this step, in seconds.
     dt: f32,
-    /// How long before the end of the frame this step ends, in seconds.
+    /// Time in seconds from the end of this step to the end of the frame.
     seconds_ago: f32,
-    /// Number of steps since the page opened. Use it to vary random events.
+    /// Index of this step since the page opened, starting at 0. Use it to vary random events.
     index: u32,
     /// 1 while it rains, otherwise 0.
     raining: u32,
-    /// First cell of the window that stored the snow's marks after the step before.
+    /// First cell of the snow window along x and z at the end of the previous step.
     old_snow_window: vec2i,
     /// 1 in the first step after the pond's buffers were created, otherwise 0.
     is_new_pond: u32,
 }
 
-/// Returns how much a blade of grass with its root at `root` follows the shared grid. Blades
-/// closer to the camera than 7 m only have their own motion and return 0. Those further than
-/// 9 m return 1. Returns 0 everywhere while the grid is switched off.
+/// Returns the share of a blade's bend supplied by the meadow grid. Within 7 m of the camera
+/// the blade uses only its own motion (0). From 7 to 9 m the share rises smoothly to 1. Beyond
+/// 9 m the grid supplies the entire bend. Disabling the grid returns 0 everywhere.
 @must_use
 public fn meadow_share(scene: Scene, root: vec3f) -> f32 {
     return select(0.0, smoothstep(7.0, 9.0, distance(root, scene.camera)), scene.has_meadow != 0u);

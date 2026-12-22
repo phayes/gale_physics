@@ -1,10 +1,12 @@
-// A standing wave multiplies each neighbour's height by the same factor as its own cell:
-// cos(k * spacing) along each axis. One cell then stands for a whole grid.
+// At a crest of a standing wave, both neighbours along each axis have the cell's height times
+// cos(k * spacing), where k is the wave number along that axis. This lets one cell stand in for
+// the whole grid.
 //
-// With s^2 = sin^2(kx * spacing / 2) + sin^2(kz * spacing / 2) and
-// a = 4 * (speed * dt / spacing)^2 * s^2, the two update equations give
-// height(n + 1) - (2 - a) * height(n) + height(n - 1) = 0. From a height of 1 at rest, the
-// solution is cos((n + 1/2) * p) / cos(p / 2), with cos(p) = 1 - a / 2.
+// Let s^2 = sin^2(kx * spacing / 2) + sin^2(kz * spacing / 2) and a = 4 * (speed * dt /
+// spacing)^2 * s^2. Eliminating velocity from the two update equations gives
+// height(n + 1) - (2 - a) * height(n) + height(n - 1) = 0.
+// Starting at height 1 with zero velocity gives cos((n + 1/2) * p) / cos(p / 2), where cos(p) =
+// 1 - a / 2.
 
 import gale_physics::effects::water::{
     WaterCell,
@@ -18,8 +20,8 @@ import gale_physics::effects::water::{
 // Two copies of a grid, 24 x 24 or 128 x 1 cells. Each step reads one and writes the other.
 @group(1) @binding(0) var<storage, read_write> cells: array<WaterCell>;
 
-// Together these move waves half a cell per step. No product or ratio of two of them equals
-// a third, so mixing up units changes the results.
+// Waves travel 4 * 0.03 / 0.24 = 0.5 cells per step. No product or ratio of two of these
+// constants equals the third, so mixing up units changes the result.
 const spacing = 0.24;
 const dt = 0.03;
 const speed = 4.0;
@@ -34,8 +36,8 @@ fn standing(factors: vec2f, material: WaterMaterial, steps: u32) -> WaterCell {
     return cell;
 }
 
-// Neighbours at 90 degrees along both axes have height 0. Then s^2 = 1, a = 1 and p = 60
-// degrees, so the wave repeats every 6 steps: 1, 0, -1, -1, 0, 1, 1.
+// A phase difference of 90 degrees along both axes puts all neighbours at height 0. Then s^2 =
+// 1, a = 1 and p = 60 degrees. The sequence 1, 0, -1, -1, 0, 1, 1 repeats after 6 steps.
 @expects(vec4(true))
 fn test_water_step_repeats_every_six_steps() -> vec4<bool> {
     let still = WaterMaterial(speed, 0.0);
@@ -60,14 +62,16 @@ fn test_water_step_wavelength_and_direction() -> vec3<bool> {
     );
 }
 
-// The surface velocity is the change in height over the last step: from 1 to 0 in 0.03 s.
+// Without damping or objects, velocity equals the change in height per second. A fall from 1 to
+// 0 in 0.03 s gives -1 / 0.03.
 @expects(true)
 fn test_water_step_velocity() -> bool {
     return abs(standing(vec2f(0.0), WaterMaterial(speed, 0.0), 1u).velocity + 33.3333333) < 1e-4;
 }
 
-// Damping of ln(2) / 0.03 per second halves height and velocity in each step and leaves the
-// timing alone. After 6 steps the wave is back at 1, times 1/64.
+// Damping of ln(2) / 0.03 per second halves both height and velocity each step without changing
+// the period. After 6 steps the undamped height returns to 1, so the damped height is 1 times
+// 1/64.
 @expects(vec2(true))
 fn test_water_step_damping() -> vec2<bool> {
     let material = WaterMaterial(speed, 23.1049060);
@@ -97,14 +101,14 @@ fn test_water_step_too_fast_stays_bounded() -> vec3<bool> {
     );
 }
 
-// At 0.7 cells of 0.5 every 0.2 s, waves reach at most 1.75 units per second.
+// The speed limit is 0.7 cells * 0.5 units per cell / 0.2 s = 1.75 units per second.
 @expects(vec2(true))
 fn test_water_wave_speed() -> vec2<bool> {
     return vec2(water_wave_speed(1.25, 0.5, 0.2) == 1.25, abs(water_wave_speed(9.0, 0.5, 0.2) - 1.75) < 1e-6);
 }
 
-// Cells of 2^-60 crossed at half a cell per step behave like any other. Neighbours of
-// height 0 take a cell of height 256 to 0 in one step, because a = 1.
+// Even with cells only 2^-60 wide, half a cell per step and neighbours at height 0 give a = 1.
+// The height falls from 256 to 0 in one step, giving a velocity of -256 / 0.5 = -512.
 @expects(true)
 fn test_water_step_tiny_cells() -> bool {
     let tiny = 8.67361738e-19;
@@ -112,10 +116,10 @@ fn test_water_step_tiny_cells() -> bool {
     return abs(cell.height) < 1e-3 && abs(cell.velocity + 512.0) < 1e-3;
 }
 
-// The step may not overflow or underflow on the way to an ordinary result. First, waves far
-// above the speed limit: a = 4 * 0.7^2 * 1 = 1.96 takes a height of 1 to -0.96. Then slow
-// waves in a very short step: a neighbour at 2^60 adds dt * (speed / spacing)^2 * 2^60, or
-// 2^(-60 - 30 + 60) = 2^-30.
+// Check that intermediate calculations avoid overflow and underflow. Far above the speed limit,
+// a = 4 * 0.7^2 * 1 = 1.96 takes height 1 to -0.96. For a slow wave in a very short step, a
+// neighbour at 2^60 adds dt * (speed / spacing)^2 * 2^60 to the velocity, or 2^(-60 - 30 + 60)
+// = 2^-30.
 @expects(vec2(true))
 fn test_water_step_extreme_units() -> vec2<bool> {
     let huge = 1.15292150e18;
@@ -125,8 +129,8 @@ fn test_water_step_extreme_units() -> vec2<bool> {
     return vec2(abs(fast.height + 0.96) < 1e-5, abs(slow.velocity / 9.31322575e-10 - 1.0) < 1e-5);
 }
 
-// Flat water under flat neighbours only reacts to the change in filled length: up by 0.3
-// when an object enters, nothing while it stays and down by 0.3 when it leaves.
+// With all heights equal, only the change in filled length matters. The surface rises by 0.3
+// when the object enters, stays level while it rests and falls by 0.3 when it leaves.
 @expects(vec4(true))
 fn test_water_step_filled_change() -> vec4<bool> {
     let still = WaterMaterial(speed, 0.0);
@@ -153,8 +157,9 @@ fn test_water_filled() -> vec4f {
     );
 }
 
-// A slab 3 units thick crosses cells of width 1. Wherever it is, the cells must add up to
-// its thickness times the 0.2 long part, or a moving object would shake the water.
+// A slab 3 units thick crosses cells of width 1. At every position the filled lengths should
+// sum to the slab thickness times the depth of one part, 3 * 0.2. A changing sum would shake
+// the water.
 @expects(true)
 fn test_water_filled_total_is_steady() -> bool {
     var steady = true;
@@ -215,10 +220,11 @@ fn total_height(copy: u32) -> f32 {
     return total;
 }
 
-// The disc starts in place without a splash, then moves a quarter cell per step from
-// x = 8 to x = 11. Water must rise ahead of it (cell 14) and dip behind it (cell 11). A
-// separate model in Python gives 0.031 and -0.026. Waves move half a cell per step, so none
-// has reached cell 20. The disc's volume stays the same, so the total height stays 0.
+// Start the disc in place to avoid a splash. Move it a quarter cell per step from x = 8 to x =
+// 11. A separate Python model predicts a rise to 0.031 ahead (cell 14) and a dip to -0.026 at
+// the disc's final x coordinate (cell 11). At half a cell per step the main wave should leave
+// cell 20 nearly still. The disc displaces a constant volume, so the total height should stay
+// near 0.
 @buffer(cells, 3456u, 0u)
 @expects(vec4(true))
 fn test_water_wake() -> vec4<bool> {
@@ -244,11 +250,11 @@ fn test_water_wake() -> vec4<bool> {
     );
 }
 
-// The disc's edge fades linearly over one cell, from radius 1.5 to 2.5. Integrating
-// 2 pi r over the disc gives pi * (2^2 + 1/12) cells, so it lifts the total height by 0.1
-// times that, 1.2828, when it enters. The grid samples this to within 1%. The walls keep the
-// water in while the waves spread. When it leaves, the total returns to 0, although the
-// surface still moves.
+// The disc's edge fades linearly over one cell, from radius 1.5 to 2.5. Integrating 2 pi r
+// weighted by that filled fraction gives pi * (2^2 + 1/12) cells. Entry raises the total height
+// by 0.1 times that area, about 1.2828. Grid sampling should agree within 1%. The walls keep
+// the water in as waves spread. After the disc leaves, the total returns to 0 even while the
+// surface moves.
 @buffer(cells, 3456u, 0u)
 @expects(vec3(true))
 fn test_water_enter_and_leave() -> vec3<bool> {
@@ -281,9 +287,9 @@ const channel = vec2i(128, 1);
 struct Packet {
     // Requested wave speed in length units per second.
     speed: f32,
-    // Phase in radians: sin(turn / 2) = travel * sin(15 degrees).
+    // Phase change per step in radians, given by sin(turn / 2) = travel * sin(15 degrees).
     turn: f32,
-    // Movement of the envelope in cells: travel * cos(15 degrees) / cos(turn / 2).
+    // The packet's centre advances travel * cos(15 degrees) / cos(turn / 2) cells per step.
     advance: f32,
 }
 
@@ -291,10 +297,10 @@ struct Packet {
 const normal_packet = Packet(speed, 0.25955, 0.4870);
 const limited_packet = Packet(40.0, 0.36437, 0.6875);
 
-// Sends a wave packet from cell 40 towards the end of a channel. Returns its highest point
-// between cells 80 and 104 when it has moved about 55 cells, then the highest point there or
-// behind when it has moved about 146. A wave that comes back from the end at cell 128 is then
-// centred near cell 70, well before it meets the wall at the start.
+// Send a group of waves from cell 40 down the channel. After about 55 cells of travel, measure
+// the largest absolute height from cell 80 up to but excluding 104. After about 146 cells,
+// repeat from the start of the channel up to 104. Reflection at the boundary at 128 puts the
+// centre near cell 70, well before it reaches the starting wall.
 fn send_packet(packet: Packet, band: f32) -> vec2f {
     for (var x = 0; x < 128; x++) {
         let now = packet_height(packet, f32(x) + 0.5, 0.0);
@@ -341,8 +347,8 @@ fn test_water_wall_reflects() -> vec2<bool> {
     return vec2(packet.x > 0.95, packet.y > 0.9);
 }
 
-// The same packet passes cell 90 but disappears in a band of two wavelengths. One
-// wavelength leaves less than 2.5%.
+// The packet passes near cell 90. A band two wavelengths wide should leave less than 1.2% of
+// the original amplitude. One wavelength should leave less than 2.5%.
 @buffer(cells, 768u, 0u)
 @expects(vec2(true))
 fn test_water_edge_absorbs() -> vec2<bool> {

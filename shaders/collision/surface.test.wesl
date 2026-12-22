@@ -63,8 +63,9 @@ fn test_surface_from_short_grad() -> vec4f {
     ));
 }
 
-// A slope of 0.75 has the normal (-3, 4) / 5, which turns a height of 2.5 into a distance of
-// 2. Below the surface only the distance changes sign.
+// A slope of 0.75 gives an upward unit normal of (-3, 4) / 5. Projecting a vertical gap of 2.5
+// onto it gives 2.5 * 4 / 5 = 2. Below the surface the distance changes sign and the normal
+// stays the same.
 @expects(vec4(true))
 fn test_surface_from_height_2d() -> vec4<bool> {
     let above = surface_from_height_2d(2.5, 0.75, vec2f(7.0, 8.0));
@@ -77,8 +78,9 @@ fn test_surface_from_height_2d() -> vec4<bool> {
     );
 }
 
-// The plane rises by 2 along x and falls by 2 along z. (-2, 1, 2) is perpendicular to it
-// and has length 3. A point 1.5 above it is 1.5 / 3 = 0.5 away, on the outer side.
+// The plane rises by 2 along x and falls by 2 along z. Its perpendicular vector (-2, 1, 2) has
+// length 3, so the upward component of the unit normal is 1 / 3. A vertical gap of 1.5 gives a
+// positive distance of 1.5 / 3 = 0.5.
 @expects(vec3(true))
 fn test_surface_from_height_3d_above_slope() -> vec3<bool> {
     let surface = surface_from_height_3d(1.5, vec2f(2.0, -2.0), vec3f(7.0, 8.0, 9.0));
@@ -89,8 +91,9 @@ fn test_surface_from_height_3d_above_slope() -> vec3<bool> {
     );
 }
 
-// Under a surface the distance is negative and the normal still points up. (-6, 2, -3)
-// has length 7, so slopes of (3, 1.5) turn a depth of 3.5 into 3.5 * 2 / 7 = 1.
+// Slopes of (3, 1.5) give an upward perpendicular vector (-6, 2, -3) of length 7. A depth of
+// 3.5 gives a perpendicular gap of 3.5 * 2 / 7 = 1. Below the plane the signed distance is -1
+// and the normal still points up.
 @expects(vec2(true))
 fn test_surface_from_height_3d_below_slope() -> vec2<bool> {
     let surface = surface_from_height_3d(-3.5, vec2f(3.0, 1.5), vec3f(0.0));

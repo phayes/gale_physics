@@ -1,7 +1,7 @@
-//! A shallow raised pool that the capsule wades through.
+//! Make ripples as rain falls and the capsule wades through a shallow raised pool.
 //!
-//! The water keeps two copies of its cells. Each step reads one and writes the other. Start
-//! with zeroed buffers for still water.
+//! Start with two zeroed buffers for still water. Read cells from one buffer, write the updated
+//! cells to the other and swap them after each step.
 
 import gale_physics::effects::water::{WaterCell, WaterMaterial, water_filled, water_step};
 import nibe_gpu::memory::index::flatten_2d;
@@ -20,14 +20,13 @@ public const pond_spacing = 0.025;
 public const pond_low = vec2f(-2.4, -0.2);
 /// Height of the still water, in metres. The bottom lies at 0.
 public const pond_level = 0.25;
-/// Furthest that waves rise above or sink below the still water, in metres.
+/// Maximum height above or depth below the resting surface, in metres.
 public const pond_highest_wave = 0.1;
 /// Thickness of the walls around the pool, in metres.
 public const pond_wall_thickness = 0.08;
 
-/// Returns whether the pool is switched on and covers a place, given as x and z in metres.
-/// `margin` widens the pool on all sides, in metres. Pass 0 for the water alone, or
-/// `pond_wall_thickness` to include the walls.
+/// Returns whether the enabled pool covers `place`, given as (x, z) in metres. Extend each side
+/// by `margin` metres. Use 0 for water alone or `pond_wall_thickness` to include the walls.
 @must_use
 public fn pond_covers(scene: Scene, place: vec2f, margin: f32) -> bool {
     let low = pond_low - margin;
@@ -35,19 +34,19 @@ public fn pond_covers(scene: Scene, place: vec2f, margin: f32) -> bool {
     return scene.has_pond != 0u && all(place >= low) && all(place < high);
 }
 
-/// Returns where a place lies on the grid, in cells from the centre of the first cell along
-/// x and z. Places outside the outermost centres move to the nearest of them.
+/// Returns grid coordinates for a world position (x, z) in metres. The first cell centre is (0,
+/// 0). Each axis counts cells and stops at the outermost centres.
 @must_use
 public fn pond_grid_place(place: vec2f) -> vec2f {
     return clamp((place - pond_low) / pond_spacing - 0.5, vec2f(0.0), vec2f(pond_size - 1u));
 }
 
-// Real waves in water this shallow travel at sqrt(9.8 * 0.25), or about 1.6 m/s.
+// Estimate the shallow-water wave speed as sqrt(9.8 * 0.25), about 1.6 m/s.
 const water = WaterMaterial(1.6, 0.5);
 
-// Add up the parts of the column that the capsule fills. Two samples, each for one half of
-// the depth, follow its rounded lower end. Count only a quarter of the result. The capsule
-// stands on the bottom, and the whole of it would leave a hole through the pool behind it.
+// Sample the middle of each half of the water column to estimate how much the rounded capsule
+// displaces. Use a quarter of that length to keep the wake shallow as the capsule walks along
+// the bottom.
 fn filled(centre: vec2f, seconds_ago: f32) -> f32 {
     const part = 0.5 * pond_level;
     var total = 0.0;
@@ -58,8 +57,7 @@ fn filled(centre: vec2f, seconds_ago: f32) -> f32 {
     return 0.25 * total;
 }
 
-// Update one cell. Walls surround the pool, so a missing neighbour has the cell's own
-// height.
+// Update one cell. Repeat its height for missing neighbours so waves reflect off the walls.
 @compute @workgroup_size(8, 8)
 fn step_pond(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= pond_size) {
@@ -71,7 +69,7 @@ fn step_pond(@builtin(global_invocation_id) id: vec3u) {
     let centre = pond_low + (vec2f(id.xy) + 0.5) * pond_spacing;
     let filled_now = filled(centre, step.seconds_ago);
 
-    // A capsule that already stands in a new pool must not splash.
+    // On the first step, count the capsule as already submerged to avoid an initial wave.
     var old = old_cells[index];
     if step.is_new_pond != 0u {
         old.filled = filled_now;
@@ -91,8 +89,8 @@ fn step_pond(@builtin(global_invocation_id) id: vec3u) {
         cell.height -= 0.02;
     }
 
-    // Water piles up without limit around a capsule that moves as fast as the waves. Keep
-    // crests below the rim, and troughs just as shallow so the average level hardly changes.
+    // A capsule moving near wave speed can keep pushing the same crest higher. Limit crests to
+    // below the rim, apply the same limit to dips and stop vertical motion at either limit.
     let limited = clamp(cell.height, -pond_highest_wave, pond_highest_wave);
     if limited != cell.height {
         cell.height = limited;

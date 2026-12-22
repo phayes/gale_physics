@@ -5,16 +5,17 @@ const canvas = document.querySelector('#view');
 const controls = document.querySelector('#controls');
 const message = document.querySelector('#message');
 
-// Each effect names the compute entry point that updates its buffer and the binding
-// that reads it in `draw.wesl`. Set `stride` to the size in bytes of one array element
-// in the effect's shader.
+// Each effect updates one buffer. Set `entry` to the compute entry point and `stride` to the
+// size in bytes of one array element. For effects drawn directly, `binding` selects the buffer
+// in `draw.wesl`.
 //
-// Draw one instance per element. `count` gives the total number of elements and
-// `perGroup` gives the number updated by one workgroup. Effects marked `scratch`
-// require the WGSL feature `unrestricted_pointer_parameters` to share workgroup memory.
+// Set `count` to the number of elements and `perGroup` to the number updated by one workgroup.
+// Draw one instance per visible effect element. Effects with `scratch` need the WGSL feature
+// `unrestricted_pointer_parameters` to share workgroup memory.
 //
-// `meadow` has nothing to draw itself. The grass reads its buffer, as `drawReads` says, so it
-// must come first. Match its count to `meadow_size` in `meadow.wesl`.
+// List `meadow` before `grass` so its buffer exists when the grass draw group is built. Grass
+// reads it through `drawReads`. The meadow has no draw call of its own. Match its count to the
+// product of the two dimensions in `meadow_size` in `meadow.wesl`.
 const EFFECTS = {
   meadow: { entry: 'step_meadow', stride: 24, count: () => 96 * 96, perGroup: 64 },
   grass: { entry: 'step_grass', stride: 16, binding: 1, drawReads: { meadow: 12 }, count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
@@ -28,10 +29,9 @@ const EFFECTS = {
   flag: { entry: 'step_flag', stride: 32, binding: 9, count: () => 32 * 16, perGroup: 512, vertices: 6, scratch: true },
 };
 
-// Effects that run on a grid. Each keeps two copies of its cells: every pass reads one,
-// writes the other and swaps them. `passes` lists the compute entry points of one step, in
-// order. All steps are equally long, so a frame runs as many as fit into its time. Match
-// `size` to the number of stored cells in the effect's shader.
+// Run pond and snow at a fixed step length. For each step, dispatch the entry points in
+// `passes` in order, including repeated passes. Each pass reads one buffer and writes the
+// other, then swaps their roles. Match `size` to the stored grid dimensions in the shader.
 const GRIDS = {
   pond: { passes: ['step_pond'], stride: 12, binding: 10, size: [128, 128], vertices: 127 * 127 * 6 },
   snow: { passes: ['press_snow', 'spread_snow', 'spread_snow'], stride: 20, binding: 11, size: [160, 160], vertices: 201 * 161 * 6 },
@@ -39,10 +39,11 @@ const GRIDS = {
 const GRID_DT = 1 / 120;
 const GRID_STEP_BYTES = 32;
 
-// Match `snow_spacing`, `snow_first` and `snow_size` in `snow.wesl`.
+// Describe the entire snow patch here. Match `snow_spacing`, `snow_first` and `snow_size` in
+// `snow.wesl`. The smaller storage window uses `GRIDS.snow.size`.
 const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 
-// Other effects that read the cells of a grid, with the binding in their compute shader.
+// Map each effect that reads a grid to the grid bindings in its compute shader.
 const GRID_READERS = { leaves: { pond: 2, snow: 3 } };
 
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
@@ -274,7 +275,8 @@ async function main() {
   const standGroup = sceneGroup(stand);
   const pondWallGroup = sceneGroup(pondWall);
 
-  // Zeroed cells hold still water and untouched snow. `newest` is the copy that the last pass wrote.
+  // Each grid starts with two zeroed buffers for still water or untouched snow. After each
+  // pass, `newest` identifies the buffer to read next.
   const grids = {};
   const stepSpacing = Math.max(GRID_STEP_BYTES, device.limits.minUniformBufferOffsetAlignment);
   const mostSteps = Math.ceil(MAX_FRAME_DT / GRID_DT) + 1;
@@ -321,7 +323,8 @@ async function main() {
       ],
     });
 
-    // Effects that read a grid need a new group whenever its newest copy changes.
+    // Build the compute group for grid readers after the grid passes, once the latest buffer
+    // for each grid is known.
     const step = GRID_READERS[name] ? null : group(steps[name], 1);
     const drawGroup = () => drawings[name] && group(drawings[name], binding, drawReads);
     states[name] = { items, buffer, step, drawGroup, draw: drawGroup() };
@@ -341,13 +344,14 @@ async function main() {
   const timer = timed ? new GpuTimer(device) : null;
   controls.addEventListener('submit', (event) => event.preventDefault());
   controls.addEventListener('change', (event) => {
-    // Reset the effect when it resumes because the capsule may have moved.
+    // Restart a re-enabled effect at the capsule's current position to avoid resuming stale
+    // motion.
     const { name, checked } = event.target;
     if (checked) (GRIDS[name] ? resetGrid : resize)(name);
 
     if (name === 'blades') resize('grass');
 
-    // Point the grass at the meadow's new buffer. Its blades keep their motion.
+    // Refresh the meadow binding without discarding individual blade motion.
     if (name === 'meadow') states.grass.draw = states.grass.drawGroup();
     timer?.reset();
   });
@@ -425,8 +429,8 @@ async function main() {
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
-  // Write the data for the grid steps that fit into this frame and return their number. The
-  // time left over counts towards the next frame.
+  // Write one record per complete grid step and return the count. Carry the unused fraction of
+  // a step into the next frame.
   let gridTime = 0;
   let gridSteps = 0;
   function writeGridSteps(dt) {
@@ -435,8 +439,9 @@ async function main() {
     gridTime -= count * GRID_DT;
     if (!count) return 0;
 
-    // Centre the snow's window on the capsule, but keep it on the snow. Move it only in frames
-    // with a step, because the first step carries the marks over from the old window.
+    // Keep the window centred on the capsule as far as the snow boundaries allow. Move it only
+    // on frames with a step. The first step reads the previous window and later steps read the
+    // new one.
     const oldWindow = snowWindow;
     snowWindow = [walker.x, walker.z].map((v, i) => {
       const centred = Math.floor(v / SNOW.spacing) - GRIDS.snow.size[i] / 2;
@@ -502,7 +507,8 @@ async function main() {
     const encoder = device.createCommandEncoder();
     const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });
 
-    // Run the grids first, because leaves land on them.
+    // Finish the pond and snow before updating leaves so they land on the latest surfaces. Swap
+    // buffers after every pass, including each spread pass.
     for (const name of activeGrids) {
       const grid = grids[name];
       for (let i = 0; i < gridCount; i++) {

@@ -111,7 +111,8 @@ fn capsule_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return vertex(centre + normal * scene.capsule_radius, vec3f(0.85, 0.42, 0.25) * light, 1.0);
 }
 
-// Returns the bend of the shared grid at a blade's root, for a blade of this shape.
+// Blend the four meadow samples around the root and convert their bend to this blade's length
+// and orientation.
 fn meadow_bend(shape: GrassShape) -> vec2f {
     let place = meadow_grid_place(shape.root.xz);
     let low = min(vec2u(place), meadow_size - 2u);
@@ -324,14 +325,15 @@ fn flag_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
     return vertex(flag_corner + point, colour * (0.5 + 0.5 * abs(dot(normal, sun))), 1.0);
 }
 
-// Returns a cell's height above the still water. Cells past the edge repeat the outermost.
+// Return the height relative to still water in metres. Repeat the nearest cell beyond the pool
+// walls.
 fn pond_height(cell: vec2i) -> f32 {
     let inside = vec2u(clamp(cell, vec2i(0), vec2i(pond_size) - 1));
     return pond_cells[flatten_2d(inside, pond_size)].height;
 }
 
-// Stretch a mesh between the centres of the cells and shade it by its slope. The outermost
-// vertices move out to the walls.
+// Join the cell centres to form the water surface. Extend the outer vertices by half a cell so
+// the mesh reaches the walls.
 @vertex
 fn pond_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let square = index / 6u;
@@ -358,7 +360,7 @@ fn pond_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return vertex(point, mix(deep, sky, mirror) + 0.6 * glint, 1.0);
 }
 
-// Draw one of the pool's four walls as a box around the water.
+// Draw one box per wall around the pool. The rim sits 2 cm above the highest allowed crest.
 @vertex
 fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) side: u32) -> Vertex {
     // Two walls run along z and two along x. The first pair also covers the corners.
@@ -374,7 +376,7 @@ fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) 
         along_z,
     );
 
-    // Each face of the box points along one axis, in the negative or positive direction.
+    // Build opposite faces in pairs along x, y and z, with the negative face first.
     let face = index / 6u;
     let direction = select(-1.0, 1.0, face % 2u == 1u);
     let flat_place = corner(index % 6u);
@@ -392,8 +394,8 @@ fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) 
     return vertex(point, vec3f(0.46, 0.44, 0.40) * (0.55 + 0.45 * max(dot(normal, sun), 0.0)), 1.0);
 }
 
-// Returns the snow's height above the ground in one cell. Cells past the edge repeat the
-// outermost.
+// Return snow height above the ground in metres. Repeat the nearest cell beyond the snow's edge
+// and use untouched height outside the stored window.
 fn snow_height(cell: vec2i) -> f32 {
     let inside = snow_nearest_cell(cell);
     if snow_is_stored(scene.snow_window, inside) {
@@ -402,8 +404,8 @@ fn snow_height(cell: vec2i) -> f32 {
     return snow_level;
 }
 
-// Stretch a mesh between the centres of the cells. One more row of vertices all around drops
-// to the ground and closes the sides.
+// Join the snow cell centres and add a row of vertices at ground level around the perimeter to
+// close the sides.
 @vertex
 fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let square = index / 6u;
@@ -412,14 +414,14 @@ fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let cell = snow_first + offset;
     let inside = snow_nearest_cell(cell);
 
-    // Move the outermost vertices of the surface and those on the ground to the edge.
+    // Align the top and bottom of each side at the edge, half a cell past the last centre.
     let to_edge = select(vec2f(0.0), vec2f(0.5), offset >= snow_size - 1)
         - select(vec2f(0.0), vec2f(0.5), offset <= vec2i(0));
     let place = (vec2f(inside) + 0.5 + to_edge) * snow_spacing;
     let is_side = any(cell != inside);
     let point = vec3f(place.x, select(snow_height(cell), 0.0, is_side), place.y);
 
-    // Hollows get a blue tint, because only the sky lights them.
+    // Reduce the sunlight in deeper tracks to give them a blue tint.
     let slope = central_gradient_2d(
         snow_height(cell - vec2i(1, 0)),
         snow_height(cell + vec2i(1, 0)),
@@ -430,7 +432,7 @@ fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     var normal = normalize(vec3f(-slope.x, 1.0, -slope.y));
     var open_sky = 1.0 - 1.5 * max(snow_level - point.y, 0.0);
 
-    // The first and last square of each row and column stand upright and face outwards.
+    // Use outward horizontal normals for the vertical sides around the mesh.
     let place_in_mesh = vec2i(vec2u(square % across, square / across));
     let outwards = vec2i(place_in_mesh == snow_size) - vec2i(place_in_mesh == vec2i(0));
     if any(outwards != vec2i(0)) {
@@ -441,7 +443,7 @@ fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return vertex(point, mix(vec3f(0.42, 0.50, 0.64), vec3f(0.95, 0.96, 0.98), light), 1.0);
 }
 
-// Returns whether the pond or the snow covers the ground at a place.
+// Return whether the enabled pond, its walls or the enabled snow covers this position.
 fn is_covered(place: vec2f) -> bool {
     return pond_covers(scene, place, pond_wall_thickness) || snow_covers(scene, place);
 }

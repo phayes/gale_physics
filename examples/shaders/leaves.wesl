@@ -53,8 +53,7 @@ fn new_leaf(index: u32) -> Leaf {
     );
 }
 
-// Sample the water's surface at a point above or below the pool. Leaves float, so treat it
-// like moving ground.
+// Treat water as a moving surface so leaves can float on the waves.
 fn water_surface(point: vec3f) -> SurfaceSample_3d {
     // Find the four cells around the point.
     let place = pond_grid_place(point.xz);
@@ -66,9 +65,9 @@ fn water_surface(point: vec3f) -> SurfaceSample_3d {
     let c01 = pond_cells[first + pond_size.x];
     let c11 = pond_cells[first + pond_size.x + 1u];
 
-    // Blend their heights and velocities. The velocity leaves out water that the capsule
-    // lifts directly, which hardly matters for a leaf. The slope comes from the same four
-    // heights. Past the outermost centres the water is level.
+    // Blend wave height and vertical velocity from the four cells. The velocity omits the
+    // height change caused directly by the capsule. Estimate both slopes from the same heights.
+    // At or beyond an outermost centre, set the slope along that axis to zero.
     let height = pond_level + bilinear_f32(c00.height, c10.height, c01.height, c11.height, t);
     let velocity = bilinear_f32(c00.velocity, c10.velocity, c01.velocity, c11.velocity, t);
     let slope = vec2f(
@@ -79,8 +78,8 @@ fn water_surface(point: vec3f) -> SurfaceSample_3d {
     return surface_from_height_3d(point.y - height, select(vec2f(0.0), slope, between), vec3f(0.0, velocity, 0.0));
 }
 
-// Return the height of the snow above the ground in one cell. Cells past the edge repeat the
-// outermost.
+// Return snow height above the ground in metres. Repeat the nearest cell beyond the snow's edge
+// and use untouched height outside the stored window.
 fn snow_height(cell: vec2i) -> f32 {
     let inside = snow_nearest_cell(cell);
     if snow_is_stored(scene.snow_window, inside) {
@@ -89,7 +88,8 @@ fn snow_height(cell: vec2i) -> f32 {
     return snow_level;
 }
 
-// Sample the snow's surface at a point above or below it.
+// Blend four snow heights and estimate the slope there. Treat the snow as stationary for
+// contact.
 fn snow_surface(point: vec3f) -> SurfaceSample_3d {
     let place = point.xz / snow_spacing - 0.5;
     let low = vec2i(floor(place));
@@ -114,7 +114,8 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
 
-    // Fade out the wind within a metre of the ground, water or snow so a leaf can settle.
+    // Reduce wind in the last metre above the ground, still water level or untouched snow level
+    // so a leaf can settle.
     var floor_height = select(0.0, pond_level, pond_covers(scene, leaf.position.xz, 0.0));
     floor_height = select(floor_height, snow_level, snow_covers(scene, leaf.position.xz));
     let shelter = smoothstep(leaf_radius, 1.0, leaf.position.y - floor_height);
@@ -125,8 +126,8 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     var state = ParticleState_3d(leaf.position, leaf.velocity);
     state = plate_step(state, gravity, wind, normal, flat_drag_rate, edge_drag_rate, scene.dt);
 
-    // Resolve contact at the new position. Start flattening the leaf within two radii
-    // of the ground, water, snow or capsule.
+    // Test the new position against the ground, capsule and any water or snow here. Start
+    // turning the leaf flat within two leaf radii of the nearest surface.
     var surface = scene_surface(scene, state.position);
     if pond_covers(scene, state.position.xz, 0.0) {
         surface = surface_nearest_3d(water_surface(state.position), surface);
@@ -142,8 +143,8 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     );
     state = contact_resolve_3d(state, leaf_radius, surface, material);
 
-    // In flight, combine airflow with a fixed random spin for each leaf. Near a
-    // surface, turn the closer face towards it.
+    // In flight, combine airflow with a random spin fixed for each leaf. Near a surface, tilt
+    // the leaf towards whichever flat orientation requires less rotation.
     var spin = 1.2 * cross(normal, wind - state.velocity) + 3.0 * (random(id.x, 0u, 5u) - 0.5);
     if landed {
         let upright = select(-1.0, 1.0, dot(normal, surface.normal) >= 0.0);

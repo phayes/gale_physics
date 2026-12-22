@@ -1,5 +1,5 @@
-// Roll a ball through soft ground: one entry point presses it in, the other spreads the
-// displaced material.
+// Press a ball and a log into sand in one pass, then spread the displaced sand in a separate
+// pass.
 
 import gale_physics::effects::soft_ground::{
     GroundCell,
@@ -31,15 +31,15 @@ fn neighbour(cell: vec2i, offset: vec2i) -> GroundCell {
     return old_cells[flatten_2d(vec2u(select(cell, other, inside)), size)];
 }
 
-// Look straight up from the lowest depth of the sand to 0.5 above the untouched surface.
+// Search upwards from the bottom of the sand to 0.5 above the untouched surface.
 fn underside(cell: vec2i) -> f32 {
     let bottom = vec3f((f32(cell.x) + 0.5) * spacing, -sand.depth, (f32(cell.y) + 0.5) * spacing);
     let hit = sphere_ray_interval(ball.xyz, ball.w, bottom, vec3f(0.0, 1.0, 0.0), 0.0, sand.depth + 0.5);
     return select(ground_open, bottom.y + hit.x, hit.x <= hit.y);
 }
 
-// Walk up the column to a capsule between the lowest depth of the ground and 0.5 above its
-// untouched surface.
+// Follow the distance to the capsule upwards from the bottom of the sand. Stop searching at 0.5
+// above the untouched surface.
 fn capsule_underside(column: vec3f, a: vec3f, b: vec3f, radius: f32, depth: f32) -> f32 {
     var y = -depth;
     for (var i = 0u; i < 32u && y < 0.5; i++) {
@@ -78,7 +78,7 @@ fn press_objects(@builtin(global_invocation_id) id: vec3u) {
     );
     cell = ground_refill(cell, 0.01, dt);
 
-    // Press whichever object is lower: the ball or a log that lies across the sand.
+    // Use the lower of the ball and the log at this cell.
     let column = vec3f(f32(id.x) + 0.5, 0.0, f32(id.y) + 0.5) * spacing;
     let log = capsule_underside(column, vec3f(0.5, 0.05, 0.5), vec3f(2.5, 0.05, 0.5), 0.1, sand.depth);
     new_cells[flatten_2d(id.xy, size)] = ground_press(cell, min(underside(p), log), sand);
