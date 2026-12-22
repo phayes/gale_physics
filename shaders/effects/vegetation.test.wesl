@@ -97,6 +97,16 @@ fn test_vegetation_trample() -> vec3<bool> {
     );
 }
 
+// Without contact the lean stays exactly the same, even at the bend limit of 0.95.
+@expects(true)
+fn test_vegetation_trample_without_contact() -> bool {
+    let shape = vegetation_shape(vec3f(0.0), 1.0);
+    let lean = vec2f(0.238, 0.9197042584);
+    let clear = SurfaceSample_3d(0.06, vec3f(1.0, 0.0, 0.0), vec3f(0.0));
+    let cell = vegetation_trample(shape, VegetationCell(still, lean), 1.0, 0.05, clear, 1.0, 1.0);
+    return all(bitcast<vec2u>(cell.lean) == bitcast<vec2u>(lean));
+}
+
 // The middle of the plant, t = 0.5, moves a quarter as far as the tip. Clearing 0.1 there
 // takes a lean of 0.4. An object that would need more than the bend limit stops at 0.95.
 @expects(vec2(true))

@@ -99,7 +99,8 @@ public fn vegetation_shape(root: vec3f, length: f32) -> GrassShape {
 ///
 /// Get `shape` from `vegetation_shape`. `acceleration`, `spring` and `dt` work as in
 /// `gale_physics::effects::grass::grass_step`, and the tip obeys the same bend limit. In
-/// addition, keep `spring.omega` between 1e-12 and 1e15.
+/// addition, `spring.omega` must be at least 1e-12, and its square times the length must stay
+/// below 1e38.
 ///
 /// `recovery` is how fast the lean fades, per second. Must be nonnegative. After
 /// `1 / recovery` seconds about a third of it is left. At 0, trampled plants stay down.
@@ -145,6 +146,10 @@ public fn vegetation_trample(
     rate: f32,
     dt: f32,
 ) -> VegetationCell {
+    if surface.distance >= radius {
+        return cell;
+    }
+
     // Treat the resting plant as a blade of its own that may move clear in one go.
     let resting = SpringState_vec2f(cell.lean, vec2f(0.0));
     let limits = GrassContactLimits(shape.length, 0.0);
