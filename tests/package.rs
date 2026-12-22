@@ -128,13 +128,15 @@ fn workgroup_bytes(name: &str, lanes: u32, words: u32) -> u32 {
 #[test]
 fn effects_use_the_documented_workgroup_memory() {
     // Nothing may use workgroup memory besides the scratch words and the allocator's 32
-    // bytes. The shader tests check that a rope fits in 3 words per point.
-    for lanes in [7, 64, 256] {
-        assert_eq!(
-            workgroup_bytes("rope", lanes, 3 * lanes),
-            (lanes * 12).next_multiple_of(16) + 32,
-            "{lanes} lanes"
-        );
+    // bytes. The shader tests check that a rope fits in 3 words per point and a tree in 7.
+    for (name, words) in [("rope", 3), ("rigged_tree", 7)] {
+        for lanes in [7, 64, 256] {
+            assert_eq!(
+                workgroup_bytes(name, lanes, words * lanes),
+                (words * lanes * 4).next_multiple_of(16) + 32,
+                "{name} with {lanes} lanes"
+            );
+        }
     }
 
     // The largest sheet of cloth has 677 points, with 6 words each and 22 words of pins. It
