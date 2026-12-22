@@ -18,10 +18,14 @@ gameplay physics, use an engine such as Rapier or Jolt.
   a first shader.
 - [Building a frame](https://phayes.github.io/gale_physics/building_a_frame.html):
   units, the order of the steps, and limits on the time step.
+- [Ropes, cloth and plants](https://phayes.github.io/gale_physics/connected_objects.html):
+  which effect to choose, and how to set it up.
 - Reference: [collision](https://phayes.github.io/gale_physics/reference/collision.html),
+  [constraints](https://phayes.github.io/gale_physics/reference/constraints.html),
   [dynamics](https://phayes.github.io/gale_physics/reference/dynamics.html),
-  [effects](https://phayes.github.io/gale_physics/reference/effects.html) and
-  [fields](https://phayes.github.io/gale_physics/reference/fields.html).
+  [effects](https://phayes.github.io/gale_physics/reference/effects.html),
+  [fields](https://phayes.github.io/gale_physics/reference/fields.html) and
+  [solvers](https://phayes.github.io/gale_physics/reference/solvers.html).
 
 ## Use Gale
 
@@ -49,8 +53,8 @@ not tested.
 ## See it move
 
 [`examples/shaders/`](examples/shaders) holds complete compute shaders for grass,
-leaves, sparks and rain that react to one moving shape. The demo page runs them in
-a browser that supports WebGPU:
+leaves, sparks, rain, ropes, hair, ferns, trees and a flag that react to one moving
+shape. The demo page runs them in a browser that supports WebGPU:
 
 ```sh
 cargo run --example link_demo

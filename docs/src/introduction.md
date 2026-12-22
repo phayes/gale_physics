@@ -6,8 +6,10 @@ that bounce. You import its functions into your own
 [WESL](https://wesl-lang.dev/) compute shaders. Your application keeps control
 of the buffers, the dispatches and the rendering.
 
-Every function takes plain values and returns plain values. A step takes a state
-and a time step, and returns the new state. You decide how to store it.
+Most functions take plain values and return plain values. A step takes a state
+and a time step, and returns the new state. You decide how to store it. Ropes,
+cloth and rigged trees also use memory shared by a workgroup, as
+[Ropes, cloth and plants](connected_objects.md) explains.
 
 ## Make a ball bounce
 
@@ -47,12 +49,17 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Explosions, magnets, whirlwinds | [`fields::force`](reference/fields/force.md) |
 | Collisions with shapes | [`collision::surface`](reference/collision/surface.md), then [`collision::contact`](reference/collision/contact.md) |
 | Grass | [`effects::grass`](reference/effects/grass.md) |
+| Ferns, flowers and bushes | [`effects::plant`](reference/effects/plant.md) |
+| Trees with branches that curve | [`effects::rigged_tree`](reference/effects/rigged_tree.md) |
+| Ropes, cables and vines | [`effects::rope`](reference/effects/rope.md) |
+| Flags and curtains | [`effects::cloth`](reference/effects/cloth.md) |
+| Your own connected objects | [`solvers::xpbd`](reference/solvers/xpbd.md) and [`constraints`](reference/constraints.md) |
 
 [Building a frame](building_a_frame.md) explains units, the order of the steps in
 a frame, and what limits the length of a step. The
 [example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders)
-put everything together: grass, leaves, sparks and rain that react to one moving
-shape.
+put everything together: grass, leaves, sparks, rain, ropes, hair, ferns, trees and
+a flag that react to one moving shape.
 
 Effects react to your scene, but never push back on it. For gameplay physics, use
 an engine such as Rapier or Jolt.

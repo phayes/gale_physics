@@ -59,8 +59,9 @@ A 3D surface sampled at one point.
 - `distance` Distance to the surface in length units. The sign is negative inside the object
   and positive outside.
 
-- `normal` Outward unit vector at the closest surface point. Use zero for an unknown
-  direction. Contact functions then leave the particle unchanged.
+- `normal` Unit vector perpendicular to the surface at its closest point, pointing out of
+  the object. If the direction is unknown, use zero. Contact functions then
+  treat the particle as having no contact.
 
 - `velocity` Velocity at that surface point in length units per second.
 

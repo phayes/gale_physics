@@ -26,13 +26,15 @@ fn bounce(ball: ParticleState_3d, dt: f32) -> ParticleState_3d {
 
 ### Step length
 
-Only the end of a step counts for contact. By then a particle can already overlap
-the surface. Shorter steps reduce three common errors.
+Contact checks use only the particle's final position. They can miss a collision
+or catch it after the particle has entered the surface. Shorter steps help with
+three common problems.
 
 - A particle can pass through a thin object if it travels farther than its diameter
   plus the object's thickness in one step.
 - Bounces can grow higher over time when restitution is close to 1.
-- A particle held on a slope by friction can creep downhill.
+- A particle held on a slope by friction can creep downhill. `contact_project_3d`
+  avoids this for particles that don't need to bounce.
 
 ## Structs
 
@@ -175,3 +177,63 @@ Allow a few units in the last place (ULP) of the larger of the particle and surf
 velocities. To preserve small differences, keep both velocities small, for example
 by measuring them relative to a moving vehicle. Friction is less accurate for
 grazing impacts.
+
+### `contact_project_3d`
+
+```wesl
+@must_use
+public fn contact_project_3d(
+    position: vec3f,
+    previous: vec3f,
+    radius: f32,
+    surface: SurfaceSample_3d,
+    friction: f32,
+    max_correction: f32,
+    dt: f32,
+) -> ParticleState_3d
+```
+
+Returns a round particle's position and velocity after contact without a bounce.
+Use this for particles held together by constraints, such as points on a rope. For
+free particles that should bounce, use `contact_resolve_3d`.
+
+Call this once per particle at the end of each step. The solver moves points
+directly, so this function calculates velocity from the change in position. A
+second call would count the first correction as motion. If several surfaces are
+close, pick one with `surface_nearest_3d`.
+
+- `position` is where the solver put the particle.
+- `previous` is where it was at the start of the step.
+- Sample `surface` at `position`. For a moving surface, use its location at the
+  end of the step.
+- `radius` is a nonnegative length.
+- `friction` is a nonnegative coefficient.
+- `max_correction` is a nonnegative length. It limits how much overlap from
+  earlier steps you can remove in one step.
+- `dt` is the length of the step in seconds and must be positive.
+
+If there is no overlap or the normal is zero, the result is `position` with
+velocity `(position - previous) / dt`. When the particle overlaps the surface and
+the normal is usable, the function takes these steps.
+
+- Undo the part of this step's motion that went into the surface. There is no bounce.
+- Reduce this step's sliding by at most `friction` times the distance undone. On a
+  slope that friction can hold, a resting particle stays in place apart from rounding.
+- Divide the remaining motion by `dt` to get the velocity. If the particle crossed
+  a gap before landing, this velocity can still point into the surface. The next
+  step removes that inward motion.
+- Push the particle out of any overlap left from before this step, by at most
+  `max_correction`. This does not change the velocity, so a particle that starts
+  inside an object is not launched out of it.
+
+Sliding and approach are relative to the surface, so a moving surface carries the
+particle along. The distance moved into the surface is measured along `normal`. This
+is exact for a flat surface that moves without turning, and an estimate for others.
+
+### Precision
+
+Motion smaller than the spacing of `f32` values at `position` is lost. At a coordinate
+of 1000 and 600 steps per second, a particle released from rest never starts to fall.
+Keep coordinates small by measuring them from a point near the object. The distances
+that the particle and the surface move in one step must be zero or between 2^-60 and
+2^60. Friction may treat sliding of less than 2^-60 in one step as no sliding.
