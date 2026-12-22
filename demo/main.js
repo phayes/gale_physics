@@ -580,7 +580,7 @@ async function main() {
   let gasLight;
   let gasDistance;
   let sharedEntries;
-  let blendGroup;
+  let blendEntries;
   function fitCanvas() {
     const largest = Math.max(canvas.clientWidth, canvas.clientHeight, 1);
     const scale = Math.min(devicePixelRatio, 2, device.limits.maxTextureDimension2D / largest);
@@ -604,15 +604,21 @@ async function main() {
       { binding: 15, resource: depth.createView() },
       campfireEntry,
     ];
-    blendGroup = device.createBindGroup({
-      layout: blend.getBindGroupLayout(0),
-      entries: [
-        ...sharedEntries,
-        { binding: 16, resource: gasLight.createView() },
-        { binding: 17, resource: gasDistance.createView() },
-      ],
-    });
+    blendEntries = [
+      { binding: 16, resource: gasLight.createView() },
+      { binding: 17, resource: gasDistance.createView() },
+    ];
   }
+
+  // Both volume passes read the mist cells written last, so build their bind groups in each frame.
+  const volumeGroup = (pipeline, entries) => device.createBindGroup({
+    layout: pipeline.getBindGroupLayout(0),
+    entries: [
+      ...sharedEntries,
+      { binding: MIST_BINDING, resource: { buffer: grids.mist.copies[grids.mist.newest] } },
+      ...entries,
+    ],
+  });
 
   let frame = 0;
   let last = performance.now();
@@ -717,11 +723,7 @@ async function main() {
         colorAttachments: [gasLight, gasDistance].map((texture) => ({ ...clear, view: texture.createView() })),
       });
       marching.setPipeline(march);
-      const mistCells = grids.mist.copies[grids.mist.newest];
-      marching.setBindGroup(0, device.createBindGroup({
-        layout: march.getBindGroupLayout(0),
-        entries: [...sharedEntries, { binding: MIST_BINDING, resource: { buffer: mistCells } }],
-      }));
+      marching.setBindGroup(0, volumeGroup(march, []));
       marching.draw(3);
       marching.end();
       const blending = encoder.beginRenderPass({
@@ -729,7 +731,7 @@ async function main() {
         timestampWrites: timer ? { querySet, endOfPassWriteIndex } : undefined,
       });
       blending.setPipeline(blend);
-      blending.setBindGroup(0, blendGroup);
+      blending.setBindGroup(0, volumeGroup(blend, blendEntries));
       blending.draw(3);
       blending.end();
     }

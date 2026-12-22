@@ -68,7 +68,9 @@ fn source(trail: u32) -> vec3f {
     let lean = campfire.flames.lean.position;
     let height = 0.8 * campfire_flame.height / sqrt(1.0 + dot(lean, lean));
     let place = random(trail, 0u, 26u);
-    let turn = 6.2831853 * place.x + campfire.flames.time * (0.8 + place.y);
-    let wander = 0.12 * vec2f(cos(turn), sin(1.3 * turn));
+
+    // Turn a whole number of times before the flames' clock starts over at 100.
+    let turns = vec2f(f32(13u + 5u * trail), f32(17u + 7u * trail)) * campfire.flames.time / 100.0;
+    let wander = 0.12 * sin(6.2831853 * (turns + place.xy));
     return campfire_centre + vec3f(lean.x * height + wander.x, height, lean.y * height + wander.y);
 }

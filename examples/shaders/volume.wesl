@@ -61,26 +61,27 @@ fn march(@builtin(position) position: vec4f) -> Gas {
 
     // Stop at the nearest object in every other block, as on a chessboard, and at the farthest in the
     // rest. Then `blend` finds a match both for thin objects, such as grass, and for what is behind.
-    let hits = vec4f(
-        pixel_distance(block),
-        pixel_distance(block + vec2u(1u, 0u)),
-        pixel_distance(block + vec2u(0u, 1u)),
-        pixel_distance(block + vec2u(1u, 1u)),
-    );
-    let nearest = min(min(hits.x, hits.y), min(hits.z, hits.w));
-    let farthest = max(max(hits.x, hits.y), max(hits.z, hits.w));
-    let hit = select(farthest, nearest, ((cell.x + cell.y) & 1u) == 0u);
-    let stop = clamp(hit, span.x, span.y);
+    var range = vec2f(1.0, 0.0);
+    for (var i = 0u; i < 4u; i++) {
+        let depths = pixel_depths(block + vec2u(i & 1u, i >> 1u));
+        range = vec2f(min(range.x, depths.x), max(range.y, depths.y));
+    }
+    let hit = view_distance(select(range.y, range.x, ((cell.x + cell.y) & 1u) == 0u));
+    return Gas(collect(ray, hit, cell), clamp(hit, span.x, span.y));
+}
 
+// Returns the light of the flames and mist along a view ray up to the distance `hit`, and the share
+// of the background that shows through.
+fn collect(ray: vec3f, hit: f32, pixel: vec2u) -> vec4f {
     // Start at a different place in the first step for each pixel, which hides the gaps between
     // samples. Keep the pattern still, so it doesn't shimmer.
-    let start = hash_to_unit_f32(pcg2d(vec2u(position.xy)).x);
+    let start = hash_to_unit_f32(pcg2d(pixel).x);
     let fire = fire_span(ray);
     let flames = march_flames(ray, vec2f(fire.x, min(fire.y, hit)), start);
     let layer = mist_span(ray);
     let end = min(layer.y, hit);
     if layer.x >= end {
-        return Gas(flames, stop);
+        return flames;
     }
 
     // Lengthen the steps through the mist with distance, as detail gets smaller on the screen. Add
@@ -103,7 +104,7 @@ fn march(@builtin(position) position: vec4f) -> Gas {
     if !passed_fire {
         gas = behind(gas, flames);
     }
-    return Gas(gas, stop);
+    return gas;
 }
 
 // Returns the light and the share of the background that shows through for gas seen through other gas
@@ -155,7 +156,8 @@ fn mist_light(point: vec3f, length: f32) -> vec4f {
 // colour, with a blend that keeps the share of the background given by alpha.
 @fragment
 fn blend(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let span = gas_span(view_ray(position.xy / vec2f(textureDimensions(scene_depth))));
+    let ray = view_ray(position.xy / vec2f(textureDimensions(scene_depth)));
+    let span = gas_span(ray);
     if span.x >= span.y {
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
@@ -181,6 +183,8 @@ fn blend(@builtin(position) position: vec4f) -> @location(0) vec4f {
     // as the same distance.
     let samples = textureNumSamples(scene_depth);
     var gas = vec4f(0.0);
+    var unmatched = 0.0;
+    var unmatched_hit = 100.0;
     for (var i = 0u; i < samples; i++) {
         let hit = view_distance(textureLoad(scene_depth, vec2u(position.xy), i));
         if hit <= span.x {
@@ -188,9 +192,20 @@ fn blend(@builtin(position) position: vec4f) -> @location(0) vec4f {
             continue;
         }
         let apart = abs(stops - min(hit, span.y)) + 0.01 * hit;
+        if all(apart > vec4f(0.06 * hit)) {
+            unmatched += 1.0;
+            unmatched_hit = min(unmatched_hit, hit);
+            continue;
+        }
         let weights = shares / (apart * apart);
         let mixed = lights[0] * weights.x + lights[1] * weights.y + lights[2] * weights.z + lights[3] * weights.w;
         gas += mixed / dot(weights, vec4f(1.0));
+    }
+
+    // Collect the light again for objects that no block stopped at, such as a single blade of grass.
+    // One distance per pixel is enough for them.
+    if unmatched > 0.0 {
+        gas += unmatched * collect(ray, unmatched_hit, vec2u(position.xy));
     }
     return gas / f32(samples);
 }
@@ -256,14 +271,15 @@ fn view_ray(place: vec2f) -> vec3f {
     return rows[3].xyz + (2.0 * place.x - 1.0) * right + (1.0 - 2.0 * place.y) * up;
 }
 
-// Returns the distance along the view direction to the nearest object in a pixel, in metres.
-fn pixel_distance(pixel: vec2u) -> f32 {
+// Returns the smallest and the largest depth in a pixel.
+fn pixel_depths(pixel: vec2u) -> vec2f {
     let place = min(pixel, textureDimensions(scene_depth) - 1u);
-    var depth = 1.0;
+    var range = vec2f(1.0, 0.0);
     for (var i = 0u; i < textureNumSamples(scene_depth); i++) {
-        depth = min(depth, textureLoad(scene_depth, place, i));
+        let depth = textureLoad(scene_depth, place, i);
+        range = vec2f(min(range.x, depth), max(range.y, depth));
     }
-    return view_distance(depth);
+    return range;
 }
 
 // Returns the distance along the view direction for a value from the depth buffer, in metres.
