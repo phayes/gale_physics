@@ -184,15 +184,17 @@ fn test_ground_press_ignores_sliding() -> vec2<bool> {
 }
 
 // The pressed height recovers with the mark, so the fresh half of it packs again. Under an
-// object it stays.
-@expects(vec2(true))
-fn test_ground_refill_packs_again() -> vec2<bool> {
+// object it stays, also when the object rests on loose material higher up.
+@expects(vec3(true))
+fn test_ground_refill_packs_again() -> vec3<bool> {
     let dt = 0.34657359;
     let open = ground_refill(GroundCell(-0.1, 0.0, ground_open, 0.0, -0.1), 2.0, dt);
     let held = ground_refill(GroundCell(-0.1, 0.0, -0.1, 0.0, -0.1), 2.0, dt);
-    return vec2(
+    let held_higher = ground_refill(GroundCell(-0.06, 0.0, -0.06, 0.0, -0.1), 2.0, dt);
+    return vec3(
         abs(open.pressed + 0.05) < 1e-6 && abs(ground_press(open, -0.1, material).loose - 0.0375) < 1e-6,
         held.pressed == -0.1,
+        held_higher.pressed == -0.1,
     );
 }
 

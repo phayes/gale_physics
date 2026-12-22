@@ -99,7 +99,8 @@
 //!
 //! `ground_press` needs the height of the lowest point of any object above the cell. For a
 //! ball, `nibe_gpu::geom::sphere::sphere_ray_interval` calculates it directly, as above. A
-//! column that only grazes the ball may count as a hit or a miss. For any other shape with a signed distance, walk up the column from the bottom until you meet it:
+//! column that only grazes the ball may count as a hit or a miss. For any other shape with a
+//! signed distance, walk up the column from the bottom until you meet it:
 //!
 //! ```wesl
 //! import gale_physics::effects::soft_ground::ground_open;
@@ -181,7 +182,7 @@ public struct GroundCell {
     /// Estimated distance, in cells, to the nearest place with room for loose material.
     exit_distance: f32,
     /// Lowest height that objects have pressed the ground to, in length units. Material only
-    /// packs together below it. Zero or negative.
+    /// packs together below it. Zero or negative. `ground_refill` raises it again.
     pressed: f32,
 }
 
@@ -338,11 +339,17 @@ fn slide(cell: GroundCell, heights: vec4f, ceilings: vec4f, steepest: f32, share
 /// about a third is left. At 0 marks stay for ever. With 32-bit numbers, a rate times `dt`
 /// below about 1e-6 is unreliable, so run slow recovery in fewer, longer steps.
 ///
-/// The ground never rises into an object that still rests on it.
+/// The part of a mark that has recovered can pack together again when something presses it.
+///
+/// The ground never rises into an object that still rests on it. Nothing recovers below such
+/// an object.
 @must_use
 public fn ground_refill(cell: GroundCell, rate: f32, dt: f32) -> GroundCell {
     // The fresh material can pack again, so the pressed height recovers in the same way.
     let before = vec2f(cell.height, cell.pressed);
     let after = min(before * exp(-rate * dt), max(vec2f(cell.ceiling), before));
-    return GroundCell(after.x, cell.loose, cell.ceiling, cell.exit_distance, after.y);
+
+    // An object that touches the ground keeps fresh material out.
+    let pressed = select(after.y, cell.pressed, cell.height >= cell.ceiling);
+    return GroundCell(after.x, cell.loose, cell.ceiling, cell.exit_distance, pressed);
 }
