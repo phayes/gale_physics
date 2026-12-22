@@ -38,6 +38,13 @@ public struct Scene {
     has_meadow: u32,
     /// 1 while the rock is switched on, otherwise 0.
     has_rock: u32,
+    /// How dark the sky is, from 0 for day to 1 for night.
+    night: f32,
+    /// Centre of the firelight in world space, in metres.
+    fire_centre: vec3f,
+    /// Brightness of the firelight, or 0 for no fire. At 1, it lights a surface one metre away
+    /// about as brightly as the sun does.
+    fire_strength: f32,
 }
 
 /// Uniform data for one fixed step of the pond and snow simulations. A frame can contain zero

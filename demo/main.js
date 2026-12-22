@@ -64,7 +64,11 @@ const ROCK = {
 };
 
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
-const SCENE_BYTES = 240;
+const SCENE_BYTES = 256;
+
+// Match `day_sky` and `night_sky` in `lighting.wesl`.
+const DAY_SKY = [0.60, 0.72, 0.82];
+const NIGHT_SKY = [0.035, 0.050, 0.095];
 const SAMPLES = 4;
 const MAX_FRAME_DT = 1 / 30;
 
@@ -475,6 +479,11 @@ async function main() {
     integers[54] = Number(controls.snow.checked);
     integers[55] = Number(controls.meadow.checked);
     integers[56] = Number(controls.rock.checked);
+    floats[57] = Number(controls.night.checked);
+
+    // Light the scene from the sparks at night. In daylight their light is too weak to see.
+    const isBurning = controls.night.checked && controls.sparks.checked;
+    floats.set([-3, 0.5, 0, isBurning ? 5 : 0], 60);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -576,11 +585,12 @@ async function main() {
     }
     physics.end();
 
+    const [r, g, b] = controls.night.checked ? NIGHT_SKY : DAY_SKY;
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
         view: colour.createView(),
         resolveTarget: context.getCurrentTexture().createView(),
-        clearValue: { r: 0.6, g: 0.72, b: 0.82, a: 1 },
+        clearValue: { r, g, b, a: 1 },
         loadOp: 'clear',
         storeOp: 'discard',
       }],

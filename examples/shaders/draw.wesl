@@ -18,6 +18,7 @@ import package::flag::{flag_columns, flag_corner, flag_rows};
 import package::grass::blade_shape;
 import package::hair::points_per_strand;
 import package::leaves::Leaf;
+import package::lighting::{day_sky, firelight, lit_colour, sky_colour, sun};
 import package::meadow::{meadow_grid_place, meadow_length, meadow_size};
 import package::obstacles::snow_drawn_height;
 import package::pond::{
@@ -50,21 +51,34 @@ import package::tree::{TreePoint, first_leafy_point, tree_parent, tree_radius};
 @group(0) @binding(10) var<storage> pond_cells: array<RippleCell>;
 @group(0) @binding(12) var<storage> meadow_cells: array<VegetationCell>;
 
-// Keep the world position for haze and the projected position for rasterization.
 struct Vertex {
     @builtin(position) position: vec4f,
-    @location(0) colour: vec4f,
+    // Colour in daylight, and opacity.
+    @location(0) daylight: vec4f,
+    // Position in world space, for haze and firelight.
     @location(1) point: vec3f,
+    // Colour without any light or shadow on it.
+    @location(2) colour: vec3f,
+    // Surface normal for firelight, or zero to catch it from all sides.
+    @location(3) normal: vec3f,
+    // 1 for things that give off their own light, otherwise 0.
+    @location(4) glow: f32,
 }
 
-// Match the clear colour in the demo so the ground fades into the background.
-const sky = vec3f(0.60, 0.72, 0.82);
-// Direction towards the light in world space.
-const sun = vec3f(0.48, 0.72, 0.50);
-
-// Project a world point and pass its colour and opacity to the fragment shader.
+// Returns a vertex of a thin object, such as a blade of grass, that catches light from all sides.
 fn vertex(point: vec3f, colour: vec3f, alpha: f32) -> Vertex {
-    return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour, alpha), point);
+    return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour, alpha), point, colour, vec3f(0.0), 0.0);
+}
+
+// Returns a vertex of an opaque surface. Multiply its colour by `light` to get the colour in daylight.
+fn surface_vertex(point: vec3f, normal: vec3f, colour: vec3f, light: f32) -> Vertex {
+    return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour * light, 1.0), point, colour, normal, 0.0);
+}
+
+// Returns a vertex of a flat sheet that looks the same from both sides.
+fn sheet_vertex(point: vec3f, normal: vec3f, colour: vec3f, light: f32) -> Vertex {
+    let faces_fire = dot(normal, scene.fire_centre - point) >= 0.0;
+    return surface_vertex(point, select(-normal, normal, faces_fire), colour, light);
 }
 
 // Returns one of six triangle vertices for a square spanning -1 to 1 on each axis.
@@ -84,7 +98,7 @@ fn corner(index: u32) -> vec2f {
 @vertex
 fn ground_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let point = corner(index) * 60.0;
-    return vertex(vec3f(point.x, 0.0, point.y), vec3f(0.17, 0.20, 0.10), 1.0);
+    return surface_vertex(vec3f(point.x, 0.0, point.y), vec3f(0.0, 1.0, 0.0), vec3f(0.17, 0.20, 0.10), 1.0);
 }
 
 // Wrap 24 columns of triangles around the upright capsule. Of the 17 rows, eight cover
@@ -99,7 +113,7 @@ fn capsule_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let normal = vec3f(cos(up) * cos(around), sin(up), cos(up) * sin(around));
     let centre = select(scene.capsule_a, scene.capsule_b, upper);
     let light = 0.45 + 0.55 * max(dot(normal, sun), 0.0);
-    return vertex(centre + normal * scene.capsule_radius, vec3f(0.85, 0.42, 0.25) * light, 1.0);
+    return surface_vertex(centre + normal * scene.capsule_radius, normal, vec3f(0.85, 0.42, 0.25), light);
 }
 
 // Blend the four meadow samples around the root and convert their bend to this blade's length
@@ -159,7 +173,7 @@ fn leaf_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
 
     // Collapse expired leaves to a point so they disappear until the next fall.
     let size = select(0.0, 1.0, leaf.time_left > 0.0);
-    return vertex(mix(leaf.position, point, size), colour * (0.55 + 0.45 * abs(dot(normal, sun))), 1.0);
+    return sheet_vertex(mix(leaf.position, point, size), normal, colour, 0.55 + 0.45 * abs(dot(normal, sun)));
 }
 
 // Returns a vertex of a camera-facing streak. The head sits at `position` and the tail
@@ -177,7 +191,9 @@ fn spark_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: 
     let spark = spark_states[id];
     let point = streak(index, spark.position, spark.velocity, 0.02, 0.008);
     let heat = clamp(spark.time_left / 1.5, 0.0, 1.0);
-    return vertex(point, mix(vec3f(0.9, 0.2, 0.02), vec3f(1.0, 0.9, 0.5), heat), min(heat * 3.0, 1.0));
+    var result = vertex(point, mix(vec3f(0.9, 0.2, 0.02), vec3f(1.0, 0.9, 0.5), heat), min(heat * 3.0, 1.0));
+    result.glow = 1.0;
+    return result;
 }
 
 // Draw 20 ms of travel as a translucent streak and hide expired drops.
@@ -231,7 +247,7 @@ fn swing_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: 
     let radius = select(0.0, swing_radius(id), swing_has_knot(id));
     let groove = 0.85 + 0.15 * cos(3.1415927 * (place.y + place.x / 3.0));
     let light = 0.5 + 0.5 * max(dot(normal, sun), 0.0);
-    return vertex(centre + radius * normal, straw * groove * light, 1.0);
+    return surface_vertex(centre + radius * normal, normal, straw * groove, light);
 }
 
 // Taper each strand towards its tip. Repeat the last
@@ -299,7 +315,7 @@ fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) point
     let centre = mix(start, pose.translation, form.x) + from_wood * normal;
     let colour = mix(vec3f(0.20, 0.40, 0.10), vec3f(0.42, 0.56, 0.16), form.y);
     let corner_point = centre + across * place.x + cross(normal, across) * place.y;
-    return vertex(corner_point, colour * (0.6 + 0.4 * abs(dot(normal, sun))), 1.0);
+    return sheet_vertex(corner_point, normal, colour, 0.6 + 0.4 * abs(dot(normal, sun)));
 }
 
 // Draw the cloth square below and to the right of each point. On the last row or
@@ -317,7 +333,7 @@ fn flag_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
     let normal = triangle_normal(flag_points[id].position, flag_points[right].position, flag_points[below].position);
     let middle = cell.y >= 5u && cell.y < 10u;
     let colour = select(vec3f(0.78, 0.16, 0.14), vec3f(0.94, 0.90, 0.80), middle);
-    return vertex(flag_corner + point, colour * (0.5 + 0.5 * abs(dot(normal, sun))), 1.0);
+    return sheet_vertex(flag_corner + point, normal, colour, 0.5 + 0.5 * abs(dot(normal, sun)));
 }
 
 // Return the height relative to still water in metres. Repeat the nearest cell beyond the pool
@@ -351,8 +367,15 @@ fn pond_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let view = normalize(scene.camera - point);
     let mirror = pow(1.0 - max(dot(normal, view), 0.0), 3.0);
     let glint = pow(max(dot(normal, normalize(view + sun)), 0.0), 80.0);
-    let deep = vec3f(0.05, 0.20, 0.24) * (0.6 + 0.5 * dot(normal, sun));
-    return vertex(point, mix(deep, sky, mirror) + 0.6 * glint, 1.0);
+    let deep = vec3f(0.05, 0.20, 0.24);
+    let daylight = mix(deep * (0.6 + 0.5 * dot(normal, sun)), day_sky, mirror) + 0.6 * glint;
+
+    // Water mirrors a fire as a bright glint and otherwise shows little of its light.
+    let to_fire = normalize(scene.fire_centre - point);
+    let fire_glint = pow(max(dot(normal, normalize(view + to_fire)), 0.0), 60.0);
+    var result = surface_vertex(point, vec3f(0.0), deep + 0.9 * fire_glint, 1.0);
+    result.daylight = vec4f(daylight, 1.0);
+    return result;
 }
 
 // Draw one box per wall around the pool.
@@ -373,7 +396,7 @@ fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) 
     }
     let wall = pond_wall(side);
     let point = wall.centre + place * wall.half_size;
-    return vertex(point, vec3f(0.46, 0.44, 0.40) * (0.55 + 0.45 * max(dot(normal, sun), 0.0)), 1.0);
+    return surface_vertex(point, normal, vec3f(0.46, 0.44, 0.40), 0.55 + 0.45 * max(dot(normal, sun), 0.0));
 }
 
 // Join the snow cell centres and add a row of vertices at ground level around the perimeter to
@@ -412,7 +435,10 @@ fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
         open_sky = 1.0;
     }
     let light = max(dot(normal, sun), 0.0) * open_sky;
-    return vertex(point, mix(vec3f(0.42, 0.50, 0.64), vec3f(0.95, 0.96, 0.98), light), 1.0);
+    const sunlit = vec3f(0.95, 0.96, 0.98);
+    var result = surface_vertex(point, normal, sunlit, 1.0);
+    result.daylight = vec4f(mix(vec3f(0.42, 0.50, 0.64), sunlit, light), 1.0);
+    return result;
 }
 
 // Build a mesh with 48 columns and 24 rows. Start each vertex one metre from the centre.
@@ -430,8 +456,8 @@ fn rock_vertex(@builtin(vertex_index) index: u32) -> Vertex {
         point -= direction * rock_surface(point).distance;
     }
 
-    let light = 0.35 + 0.65 * max(dot(rock_surface(point).normal, sun), 0.0);
-    return vertex(point, vec3f(0.50, 0.49, 0.47) * light, 1.0);
+    let normal = rock_surface(point).normal;
+    return surface_vertex(point, normal, vec3f(0.50, 0.49, 0.47), 0.35 + 0.65 * max(dot(normal, sun), 0.0));
 }
 
 // Return whether an enabled pond, its walls, snow or rock covers this position.
@@ -439,10 +465,14 @@ fn is_covered(place: vec2f) -> bool {
     return pond_covers(scene, place, pond_wall_thickness) || snow_covers(scene, place) || rock_covers(scene, place);
 }
 
-// Apply the same distance haze to every object in the scene.
+// Light every object in the scene and apply the same distance haze.
 @fragment
 fn paint(input: Vertex) -> @location(0) vec4f {
+    let normal = normalize_or_zero_vec3f(input.normal);
+    let lit = lit_colour(scene, input.daylight.rgb, input.colour, firelight(scene, input.point, normal));
+    let colour = mix(lit, input.daylight.rgb, input.glow);
+
     // Blend distant colours towards the sky while preserving opacity.
     let haze = 1.0 - exp(-0.018 * distance(input.point, scene.camera));
-    return vec4f(mix(input.colour.rgb, sky, haze), input.colour.a);
+    return vec4f(mix(colour, sky_colour(scene), haze), input.daylight.a);
 }
