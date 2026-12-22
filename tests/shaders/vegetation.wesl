@@ -32,14 +32,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let shape = vegetation_shape(vec3f(place.x, 0.0, place.y), grid_length);
     var cell = vegetation_step(shape, cells[id.x], vec3f(3.0, 0.0, 1.0), SpringParams(5.0, 0.3), 0.05, 0.016);
 
-    // Enlarge the contact so the ball cannot slip between two plants.
+    // Widen the ball sideways so it cannot slip between two plants.
     let tip = quadratic_bezier_point_vec3f(grass_curve(shape, cell.sway.position), 1.0);
     let surface = surface_from_grad_3d(sdf_sphere_grad(tip - ball.xyz, ball.w), vec3f(1.0, 0.0, 0.0));
-    let radius = 0.71 * spacing;
+    let radius = 0.71 * spacing * length(surface.normal.xz);
     cell.sway = grass_contact(shape, cell.sway, 1.0, radius, surface, GrassContactLimits(0.1, 5.0));
-    if surface.distance < radius {
-        cell = vegetation_trample(cell, 4.0, 0.016);
-    }
+
+    // Move the place where the plants rest out of the ball.
+    let rest = quadratic_bezier_point_vec3f(grass_curve(shape, cell.lean), 1.0);
+    let rest_surface = surface_from_grad_3d(sdf_sphere_grad(rest - ball.xyz, ball.w), vec3f(1.0, 0.0, 0.0));
+    let rest_radius = 0.71 * spacing * length(rest_surface.normal.xz);
+    cell = vegetation_trample(shape, cell, 1.0, rest_radius, rest_surface, 4.0, 0.016);
     cells[id.x] = cell;
 
     // One blade for each cell takes over the bend.
