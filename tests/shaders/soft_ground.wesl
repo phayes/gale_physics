@@ -12,6 +12,7 @@ import gale_physics::effects::soft_ground::{
 };
 import nibe_gpu::geom::sphere::sphere_ray_interval;
 import nibe_gpu::memory::index::flatten_2d;
+import nibe_gpu::sdf::primitives::sdf_capsule_3d;
 
 const size = vec2u(128u, 128u);
 const spacing = 0.025;
@@ -35,6 +36,19 @@ fn underside(cell: vec2i) -> f32 {
     let bottom = vec3f((f32(cell.x) + 0.5) * spacing, -sand.depth, (f32(cell.y) + 0.5) * spacing);
     let hit = sphere_ray_interval(ball.xyz, ball.w, bottom, vec3f(0.0, 1.0, 0.0), 0.0, sand.depth + 0.5);
     return select(ground_open, bottom.y + hit.x, hit.x <= hit.y);
+}
+
+// Walk up the column to a capsule between 0.2 below and 0.5 above the untouched surface.
+fn capsule_underside(column: vec3f, a: vec3f, b: vec3f, radius: f32) -> f32 {
+    var y = -0.2;
+    for (var i = 0u; i < 32u && y < 0.5; i++) {
+        let distance = sdf_capsule_3d(vec3f(column.x, y, column.z), a, b, radius);
+        if distance < 0.001 {
+            return y;
+        }
+        y += distance;
+    }
+    return ground_open;
 }
 
 @compute @workgroup_size(8, 8)
@@ -62,7 +76,11 @@ fn press_objects(@builtin(global_invocation_id) id: vec3u) {
         dt,
     );
     cell = ground_refill(cell, 0.01, dt);
-    new_cells[flatten_2d(id.xy, size)] = ground_press(cell, underside(p), sand);
+
+    // Press whichever object is lower: the ball or a log that lies across the sand.
+    let column = vec3f(f32(id.x) + 0.5, 0.0, f32(id.y) + 0.5) * spacing;
+    let log = capsule_underside(column, vec3f(0.5, 0.05, 0.5), vec3f(2.5, 0.05, 0.5), 0.1);
+    new_cells[flatten_2d(id.xy, size)] = ground_press(cell, min(underside(p), log), sand);
 }
 
 @compute @workgroup_size(8, 8)

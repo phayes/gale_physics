@@ -97,19 +97,19 @@
 //! ### Find the underside of an object
 //!
 //! `ground_press` needs the height of the lowest point of any object above the cell. For a
-//! ball, `nibe_gpu::geom::sphere::sphere_ray_interval` finds it exactly, as above. For any
-//! other shape with a signed distance, walk up the column from the bottom until you meet it:
+//! ball, `nibe_gpu::geom::sphere::sphere_ray_interval` calculates it directly, as above. A
+//! column that only grazes the ball may count as a hit or a miss. For any other shape with a signed distance, walk up the column from the bottom until you meet it:
 //!
 //! ```wesl
 //! import gale_physics::effects::soft_ground::ground_open;
-//! import nibe_gpu::sdf::primitives::sdf_capsule;
+//! import nibe_gpu::sdf::primitives::sdf_capsule_3d;
 //!
 //! // Look for a capsule between 0.2 below and 0.5 above the untouched surface. `column` is any
 //! // point on the vertical line through the centre of the cell.
 //! fn capsule_underside(column: vec3f, a: vec3f, b: vec3f, radius: f32) -> f32 {
 //!     var y = -0.2;
 //!     for (var i = 0u; i < 32u && y < 0.5; i++) {
-//!         let distance = sdf_capsule(vec3f(column.x, y, column.z), a, b, radius);
+//!         let distance = sdf_capsule_3d(vec3f(column.x, y, column.z), a, b, radius);
 //!         if distance < 0.001 {
 //!             return y;
 //!         }
@@ -155,9 +155,9 @@
 //! still under it falls back into the mark.
 //!
 //! The way out from under an object is an estimate that takes a few passes to adjust when the
-//! contact changes. Until then some material moves the wrong way, which can make a rim
-//! slightly uneven. If an object covers the whole grid, material has nowhere to go, and the
-//! ground can be uneven after it lifts.
+//! contact changes. Until then some material moves the wrong way. A rim can become visibly
+//! lopsided if a wide object rested on one side just before. If an object covers the whole
+//! grid, material has nowhere to go, and the ground can be uneven after it lifts.
 
 import nibe_gpu::math::float::stable::expm1_f32;
 
