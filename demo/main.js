@@ -15,8 +15,8 @@ const message = document.querySelector('#message');
 //
 // `stepReads` and `drawReads` map other effects to the binding numbers used to read their
 // buffers during simulation and drawing. Update order matters. The tree reads the previous
-// rope positions, then the swing reads the new limb position. Set `control` to the name of
-// another effect to share its switch.
+// rope positions, then the swing reads the new limb position. Set `control` to the name of the
+// effect's switch if it differs from the name of the effect.
 //
 // The grass draw call uses the meadow grid for distant blades. The meadow needs no separate
 // draw call. Set its count to the width times the height in `meadow_size` in `meadow.wesl`.
@@ -24,7 +24,7 @@ const EFFECTS = {
   meadow: { entry: 'step_meadow', stride: 24, count: () => 96 * 96, perGroup: 64 },
   grass: { entry: 'step_grass', stride: 16, binding: 1, drawReads: { meadow: 12 }, count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
   leaves: { entry: 'step_leaves', stride: 48, binding: 2, count: () => 4000, perGroup: 64, vertices: 6 },
-  sparks: { entry: 'step_sparks', stride: 32, binding: 3, count: () => 6000, perGroup: 64, vertices: 6 },
+  embers: { entry: 'step_embers', control: 'campfire', stride: 32, binding: 3, count: () => 120, perGroup: 64, vertices: 6 },
   rain: { entry: 'step_rain', stride: 32, binding: 4, count: () => 20000, perGroup: 64, vertices: 6 },
   hair: { entry: 'step_hair', stride: 32, binding: 6, count: () => 1500 * 12, perGroup: 64 * 12, vertices: 6 },
   ferns: { entry: 'step_ferns', stride: 32, binding: 7, count: () => 80 * 9, perGroup: 64, vertices: 48 },
@@ -49,7 +49,7 @@ const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 
 // Each entry maps grid names to binding numbers in the effect's compute shader. All three
 // effects read snow through `obstacles.wesl`. Only leaves also read the water grid.
-const GRID_READERS = { leaves: { pond: 2, snow: 11 }, sparks: { snow: 11 }, rain: { snow: 11 } };
+const GRID_READERS = { leaves: { pond: 2, snow: 11 }, embers: { snow: 11 }, rain: { snow: 11 } };
 
 // Set `count` to the product of the three dimensions in `rock_grid_size` and match the
 // read binding in `rock.wesl`. Match `vertices` to the mesh in `rock_vertex` in `draw.wesl`.
@@ -59,12 +59,17 @@ const ROCK = {
   count: 33 ** 3,
   binding: 13,
   vertices: 48 * 24 * 6,
-  steps: ['grass', 'leaves', 'sparks', 'rain', 'ferns'],
+  steps: ['grass', 'leaves', 'embers', 'rain', 'ferns'],
   drawings: ['grass', 'ferns'],
 };
 
+// Set `bytes` to the size of `Campfire` in `campfire.wesl` and match its binding. Match
+// `vertices` and `parts` to `campfire_vertex` in `draw.wesl`. List the effects that read the fire
+// during simulation in `steps`. All drawings read it for the firelight.
+const CAMPFIRE = { bytes: 24, binding: 14, vertices: 8 * 5 * 6, parts: 15, steps: ['leaves', 'embers'] };
+
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
-const SCENE_BYTES = 256;
+const SCENE_BYTES = 240;
 
 // Match `day_sky` and `night_sky` in `lighting.wesl`.
 const DAY_SKY = [0.60, 0.72, 0.82];
@@ -255,17 +260,18 @@ async function main() {
     })));
   }));
 
-  const [ground, capsule, pondWall, rock, pond, snow, flagpole, grass, leaves, sparks, rain, swing, hair, ferns, tree, flag] = await Promise.all([
+  const [ground, capsule, pondWall, campfire, rock, pond, snow, flagpole, grass, leaves, embers, rain, swing, hair, ferns, tree, flag] = await Promise.all([
     drawPipeline('ground_vertex'),
     drawPipeline('capsule_vertex'),
     drawPipeline('pond_wall_vertex'),
+    drawPipeline('campfire_vertex'),
     drawPipeline('rock_vertex'),
     drawPipeline('pond_vertex'),
     drawPipeline('snow_vertex'),
     drawPipeline('flagpole_vertex'),
     drawPipeline('grass_vertex', 'triangle-strip'),
     drawPipeline('leaf_vertex'),
-    drawPipeline('spark_vertex', 'triangle-list', true),
+    drawPipeline('ember_vertex', 'triangle-list', true),
     drawPipeline('rain_vertex', 'triangle-list', true),
     drawPipeline('swing_vertex'),
     drawPipeline('hair_vertex'),
@@ -273,7 +279,7 @@ async function main() {
     drawPipeline('tree_vertex'),
     drawPipeline('flag_vertex'),
   ]);
-  const drawings = { grass, leaves, sparks, rain, swing, hair, ferns, tree, flag, pond, snow };
+  const drawings = { grass, leaves, embers, rain, swing, hair, ferns, tree, flag, pond, snow };
 
   // Switch off the effects that this browser cannot run.
   const hasScratch = navigator.gpu.wgslLanguageFeatures?.has(SCRATCH_FEATURE) ?? false;
@@ -290,10 +296,25 @@ async function main() {
   const steps = {};
   await Promise.all(supported.map(async (name) => { steps[name] = await stepPipeline(name); }));
 
+  // One zeroed buffer holds the state of the campfire for as long as the page is open. Its update
+  // writes it at binding 1. Other shaders read it at `CAMPFIRE.binding`.
+  const campfireBuffer = device.createBuffer({ label: 'campfire', size: CAMPFIRE.bytes, usage: GPUBufferUsage.STORAGE });
+  const campfireEntry = { binding: CAMPFIRE.binding, resource: { buffer: campfireBuffer } };
+  const campfireStep = await device.createComputePipelineAsync({
+    label: 'step_campfire',
+    layout: 'auto',
+    compute: { module: await loadShader(device, 'step_campfire'), entryPoint: 'step_campfire' },
+  });
+  const campfireStepGroup = device.createBindGroup({
+    layout: campfireStep.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, { binding: 1, resource: { buffer: campfireBuffer } }],
+  });
+
   const sceneGroup = (pipeline) => device.createBindGroup({
     layout: pipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }],
+    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, campfireEntry],
   });
+  const campfireGroup = sceneGroup(campfire);
   const groundGroup = sceneGroup(ground);
   const capsuleGroup = sceneGroup(capsule);
   const flagpoleGroup = sceneGroup(flagpole);
@@ -320,7 +341,7 @@ async function main() {
   device.queue.submit([bakeEncoder.finish()]);
   const rockGroup = device.createBindGroup({
     layout: rock.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, rockEntry],
+    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, rockEntry, campfireEntry],
   });
 
   // Each grid starts with two zeroed buffers for still water or untouched snow. After each
@@ -347,6 +368,7 @@ async function main() {
       entries: [
         { binding: 0, resource: { buffer: sceneBuffer } },
         { binding, resource: { buffer } },
+        campfireEntry,
       ],
     }));
     grids[name] = { copies, step, draw, newest: 0, isNew: true };
@@ -368,19 +390,20 @@ async function main() {
     // Rebuild bindings for all effects so none still refer to a replaced buffer.
     for (const name of supported) {
       const { binding, stepReads = {}, drawReads = {} } = EFFECTS[name];
-      const group = (pipeline, slot, readsRock, reads) => device.createBindGroup({
+      const group = (pipeline, slot, readsRock, readsFire, reads) => device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: sceneBuffer } },
           { binding: slot, resource: { buffer: states[name].buffer } },
           ...(readsRock ? [rockEntry] : []),
+          ...(readsFire ? [campfireEntry] : []),
           ...Object.entries(reads).map(([other, at]) => ({ binding: at, resource: { buffer: states[other].buffer } })),
         ],
       });
 
       // Bind the latest snow and water buffers after recording the grid passes.
-      states[name].step = GRID_READERS[name] ? null : group(steps[name], 1, ROCK.steps.includes(name), stepReads);
-      states[name].draw = drawings[name] && group(drawings[name], binding, ROCK.drawings.includes(name), drawReads);
+      states[name].step = GRID_READERS[name] ? null : group(steps[name], 1, ROCK.steps.includes(name), CAMPFIRE.steps.includes(name), stepReads);
+      states[name].draw = drawings[name] && group(drawings[name], binding, ROCK.drawings.includes(name), true, drawReads);
     }
   }
   restart(supported);
@@ -390,6 +413,7 @@ async function main() {
       { binding: 0, resource: { buffer: sceneBuffer } },
       { binding: 1, resource: { buffer: states[name].buffer } },
       ...(ROCK.steps.includes(name) ? [rockEntry] : []),
+      ...(CAMPFIRE.steps.includes(name) ? [campfireEntry] : []),
       ...Object.entries(GRID_READERS[name]).map(([grid, binding]) => (
         { binding, resource: { buffer: grids[grid].copies[grids[grid].newest] } }
       )),
@@ -480,10 +504,7 @@ async function main() {
     integers[55] = Number(controls.meadow.checked);
     integers[56] = Number(controls.rock.checked);
     floats[57] = Number(controls.night.checked);
-
-    // Light the scene from the sparks at night. In daylight their light is too weak to see.
-    const isBurning = controls.night.checked && controls.sparks.checked;
-    floats.set([-3, 0.5, 0, isBurning ? 5 : 0], 60);
+    integers[58] = Number(controls.campfire.checked);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -578,6 +599,13 @@ async function main() {
         }
       }
     }
+
+    // Update the campfire before the embers and leaves that read it.
+    if (controls.campfire.checked) {
+      physics.setPipeline(campfireStep);
+      physics.setBindGroup(0, campfireStepGroup);
+      physics.dispatchWorkgroups(1);
+    }
     for (const name of active) {
       physics.setPipeline(steps[name]);
       physics.setBindGroup(0, states[name].step ?? readerGroup(name));
@@ -606,12 +634,13 @@ async function main() {
     draw(capsule, capsuleGroup, 24 * 17 * 6);
     if (controls.rock.checked) draw(rock, rockGroup, ROCK.vertices);
     if (activeGrids.includes('pond')) draw(pondWall, pondWallGroup, 36, 4);
+    if (controls.campfire.checked) draw(campfire, campfireGroup, CAMPFIRE.vertices, CAMPFIRE.parts);
     for (const name of activeGrids) draw(drawings[name], grids[name].draw[grids[name].newest], GRIDS[name].vertices);
 
     if (active.includes('flag')) draw(flagpole, flagpoleGroup, 6);
 
     // Draw transparent effects last, over everything solid.
-    const isTransparent = (name) => name === 'sparks' || name === 'rain';
+    const isTransparent = (name) => name === 'embers' || name === 'rain';
     const drawn = active.filter((name) => drawings[name]);
     const order = [...drawn.filter((name) => !isTransparent(name)), ...drawn.filter(isTransparent)];
     for (const name of order) draw(drawings[name], states[name].draw, EFFECTS[name].vertices, states[name].items);

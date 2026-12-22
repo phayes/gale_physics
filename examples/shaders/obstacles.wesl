@@ -1,4 +1,4 @@
-//! Find solid surfaces that leaves, sparks and raindrops can hit.
+//! Find solid surfaces that leaves, embers and raindrops can hit.
 
 import gale_physics::collision::surface::{
     SurfaceSample_3d,

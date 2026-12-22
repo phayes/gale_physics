@@ -40,11 +40,8 @@ public struct Scene {
     has_rock: u32,
     /// How dark the sky is, from 0 for day to 1 for night.
     night: f32,
-    /// Centre of the firelight in world space, in metres.
-    fire_centre: vec3f,
-    /// Brightness of the firelight, or 0 for no fire. At 1, it lights a surface one metre away
-    /// about as brightly as the sun does.
-    fire_strength: f32,
+    /// 1 while the campfire is switched on, otherwise 0.
+    has_fire: u32,
 }
 
 /// Uniform data for one fixed step of the pond and snow simulations. A frame can contain zero
@@ -106,7 +103,7 @@ public fn past_scene_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> Su
 
 /// Returns three repeatable random values from 0 up to 1 for an object `index`. Keep
 /// `frame` fixed for a consistent appearance or vary it when a particle spawns. Give
-/// unrelated uses distinct `purpose` values. The demo uses 1 through 21.
+/// unrelated uses distinct `purpose` values. The demo uses 1 through 25.
 @must_use
 public fn random(index: u32, frame: u32, purpose: u32) -> vec3f {
     return hash_to_unit_vec3f(pcg3d(vec3u(index, frame, purpose)));

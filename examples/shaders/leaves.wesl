@@ -6,11 +6,13 @@ import gale_physics::collision::contact::{ContactMaterial, contact_resolve_3d};
 import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_height_3d, surface_nearest_3d};
 import gale_physics::dynamics::particle::{ParticleState_3d, plate_step};
 import gale_physics::effects::ripples::RippleCell;
+import gale_physics::fields::plume::plume_velocity;
 import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::math::interpolation::bilinear_f32;
 import nibe_gpu::memory::index::flatten_2d;
 import nibe_gpu::rand::sample::sphere_direction;
 import nibe_gpu::transforms::quaternion::{quat_apply_rotation_vector, quat_rotate};
+import package::campfire::{campfire_centre, campfire_plume};
 import package::obstacles::obstacle_surface;
 import package::pond::{pond_covers, pond_grid_place, pond_level, pond_size, pond_spacing};
 import package::scene::{Scene, field_size, gravity, random};
@@ -94,7 +96,10 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     var floor_height = select(0.0, pond_level, pond_covers(scene, leaf.position.xz, 0.0));
     floor_height = select(floor_height, snow_level, snow_covers(scene, leaf.position.xz));
     let shelter = smoothstep(leaf_radius, 1.0, leaf.position.y - floor_height);
-    let wind = shelter * wind_velocity(leaf.position, scene.wind);
+    var wind = shelter * wind_velocity(leaf.position, scene.wind);
+    if scene.has_fire != 0u {
+        wind += plume_velocity(leaf.position - campfire_centre, campfire_plume());
+    }
 
     // Rotate the local normal into world space to give the plate its current tilt.
     let normal = quat_rotate(leaf.orientation, vec3f(0.0, 1.0, 0.0));

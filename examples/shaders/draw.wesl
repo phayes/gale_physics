@@ -2,10 +2,12 @@
 //! vertex shaders build the geometry without advancing the simulation.
 
 import gale_physics::dynamics::particle::ParticleState_3d;
+import gale_physics::effects::ember::{blackbody_brightness, blackbody_colour};
 import gale_physics::effects::grass::{GrassShape, grass_curve};
 import gale_physics::effects::vegetation::{VegetationCell, vegetation_bend};
 import gale_physics::effects::ripples::RippleCell;
 import nibe_gpu::animation::spring::{SpringState_vec2f, SpringState_vec3f};
+import nibe_gpu::colour::transfer::srgb_encode_vec3f;
 import nibe_gpu::curve::bezier::{quadratic_bezier_point_vec3f, quadratic_bezier_tangent_vec3f};
 import nibe_gpu::diff::stencil::central_gradient_2d;
 import nibe_gpu::geom::triangle::triangle_normal;
@@ -13,12 +15,14 @@ import nibe_gpu::math::interpolation::bilinear_vec2f;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import nibe_gpu::memory::index::flatten_2d;
 import nibe_gpu::transforms::quaternion::{quat_from_rotation_vector, quat_rotate};
+import package::campfire::{campfire_centre, campfire_covers, campfire_light_centre, campfire_radius};
+import package::embers::{Ember, coldest_ember};
 import package::ferns::{frond_base, frond_stem};
 import package::flag::{flag_columns, flag_corner, flag_rows};
 import package::grass::blade_shape;
 import package::hair::points_per_strand;
 import package::leaves::Leaf;
-import package::lighting::{day_sky, firelight, lit_colour, sky_colour, sun};
+import package::lighting::{compress_light, day_sky, firelight, lit_colour, sky_colour, sun};
 import package::meadow::{meadow_grid_place, meadow_length, meadow_size};
 import package::obstacles::snow_drawn_height;
 import package::pond::{
@@ -34,14 +38,13 @@ import package::rain::Drop;
 import package::rock::{rock_centre, rock_covers, rock_surface};
 import package::scene::{Scene, meadow_share, random};
 import package::snow::{snow_covers, snow_first, snow_level, snow_nearest_cell, snow_size, snow_spacing};
-import package::sparks::Spark;
 import package::swing::{points_per_swing, swing_has_knot, swing_origin, swing_radius};
 import package::tree::{TreePoint, first_leafy_point, tree_parent, tree_radius};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage> blade_states: array<SpringState_vec2f>;
 @group(0) @binding(2) var<storage> leaf_states: array<Leaf>;
-@group(0) @binding(3) var<storage> spark_states: array<Spark>;
+@group(0) @binding(3) var<storage> ember_states: array<Ember>;
 @group(0) @binding(4) var<storage> drop_states: array<Drop>;
 @group(0) @binding(5) var<storage> swing_points: array<ParticleState_3d>;
 @group(0) @binding(6) var<storage> hair_points: array<ParticleState_3d>;
@@ -77,7 +80,7 @@ fn surface_vertex(point: vec3f, normal: vec3f, colour: vec3f, light: f32) -> Ver
 
 // Returns a vertex of a flat sheet that looks the same from both sides.
 fn sheet_vertex(point: vec3f, normal: vec3f, colour: vec3f, light: f32) -> Vertex {
-    let faces_fire = dot(normal, scene.fire_centre - point) >= 0.0;
+    let faces_fire = dot(normal, campfire_light_centre() - point) >= 0.0;
     return surface_vertex(point, select(-normal, normal, faces_fire), colour, light);
 }
 
@@ -185,15 +188,61 @@ fn streak(index: u32, position: vec3f, velocity: vec3f, seconds: f32, half_width
     return position + tail + across * (half_width * place.x);
 }
 
-// Show 20 ms of travel and fade from yellow to red as the spark cools.
+// Show 20 ms of travel, or a short dash for a slow ember. Colour it by its temperature and fade it
+// out as it goes dark.
 @vertex
-fn spark_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
-    let spark = spark_states[id];
-    let point = streak(index, spark.position, spark.velocity, 0.02, 0.008);
-    let heat = clamp(spark.time_left / 1.5, 0.0, 1.0);
-    var result = vertex(point, mix(vec3f(0.9, 0.2, 0.02), vec3f(1.0, 0.9, 0.5), heat), min(heat * 3.0, 1.0));
+fn ember_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
+    let ember = ember_states[id];
+    let motion = ember.velocity + vec3f(0.0, 0.01, 0.0);
+    let point = streak(index, ember.position, motion, max(0.02, 0.012 / length(motion)), 0.004);
+    let light = blackbody_colour(ember.temperature) * blackbody_brightness(ember.temperature, 1150.0);
+    let colour = srgb_encode_vec3f(compress_light(light + vec3f(0.12, 0.01, 0.0)));
+    let alpha = smoothstep(coldest_ember, coldest_ember + 150.0, ember.temperature);
+    var result = vertex(point, colour, alpha);
     result.glow = 1.0;
     return result;
+}
+
+// Draw the campfire's five leaning logs, then ten stones around it. Every part wraps a grid of 8
+// by 5 squares around an axis, which starts at one end of the log or at the bottom of the stone.
+@vertex
+fn campfire_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) part: u32) -> Vertex {
+    let square = index / 6u;
+    let place = 0.5 * (corner(index % 6u) + 1.0) + vec2f(f32(square % 8u), f32(square / 8u));
+    let around = 6.2831853 * place.x / 8.0;
+    let shape = random(part, 0u, 25u);
+
+    if part < 5u {
+        // Lean the log over the middle of the fire.
+        let turn = 6.2831853 * (f32(part) + 0.4 * shape.x) / 5.0;
+        let out = vec3f(cos(turn), 0.0, sin(turn));
+        let foot = campfire_centre + 1.35 * campfire_radius * out - vec3f(0.0, 0.03, 0.0);
+        let top = campfire_centre + campfire_radius * (mix(1.3, 1.8, shape.y) * vec3f(0.0, 1.0, 0.0) - 0.3 * out);
+        let axis = normalize(top - foot);
+        let side = normalize(cross(axis, vec3f(0.0, 1.0, 0.0)));
+        let radial = cos(around) * side + sin(around) * cross(axis, side);
+
+        // Close both ends with a flat disc and collapse the last row.
+        const along = array<f32, 6>(0.0, 0.0, 0.5, 1.0, 1.0, 1.0);
+        const width = array<f32, 6>(0.0, 1.0, 1.0, 1.0, 0.0, 0.0);
+        let row = u32(place.y);
+        let point = mix(foot, top, along[row]) + radial * (0.18 * campfire_radius * width[row]);
+        let quad_row = square / 8u;
+        let normal = select(select(radial, axis, quad_row >= 3u), -axis, quad_row == 0u);
+
+        // Char the upper half of the wood.
+        let wood = mix(vec3f(0.34, 0.25, 0.17), vec3f(0.10, 0.08, 0.07), along[row]);
+        return surface_vertex(point, normal, wood, 0.5 + 0.5 * max(dot(normal, sun), 0.0));
+    }
+
+    // Vary the size, height and colour of the stones.
+    let turn = 6.2831853 * (f32(part) + 0.5 * shape.x) / 10.0;
+    let up = 3.1415927 * (place.y / 5.0 - 0.5);
+    let normal = vec3f(cos(up) * cos(around), sin(up), cos(up) * sin(around));
+    let size = campfire_radius * mix(0.32, 0.48, shape.y) * vec3f(1.0, 0.75, 1.0);
+    let centre = campfire_centre + 1.8 * campfire_radius * vec3f(cos(turn), 0.0, sin(turn));
+    let grey = mix(vec3f(0.36, 0.35, 0.33), vec3f(0.52, 0.50, 0.46), shape.z);
+    return surface_vertex(centre + normal * size, normal, grey, 0.45 + 0.55 * max(dot(normal, sun), 0.0));
 }
 
 // Draw 20 ms of travel as a translucent streak and hide expired drops.
@@ -371,7 +420,7 @@ fn pond_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let daylight = mix(deep * (0.6 + 0.5 * dot(normal, sun)), day_sky, mirror) + 0.6 * glint;
 
     // Water mirrors a fire as a bright glint and otherwise shows little of its light.
-    let to_fire = normalize(scene.fire_centre - point);
+    let to_fire = normalize(campfire_light_centre() - point);
     let fire_glint = pow(max(dot(normal, normalize(view + to_fire)), 0.0), 60.0);
     var result = surface_vertex(point, vec3f(0.0), deep + 0.9 * fire_glint, 1.0);
     result.daylight = vec4f(daylight, 1.0);
@@ -460,9 +509,12 @@ fn rock_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return surface_vertex(point, normal, vec3f(0.50, 0.49, 0.47), 0.35 + 0.65 * max(dot(normal, sun), 0.0));
 }
 
-// Return whether an enabled pond, its walls, snow or rock covers this position.
+// Return whether an enabled pond, its walls, snow, rock or campfire covers this position.
 fn is_covered(place: vec2f) -> bool {
-    return pond_covers(scene, place, pond_wall_thickness) || snow_covers(scene, place) || rock_covers(scene, place);
+    return pond_covers(scene, place, pond_wall_thickness)
+        || snow_covers(scene, place)
+        || rock_covers(scene, place)
+        || campfire_covers(scene, place);
 }
 
 // Light every object in the scene and apply the same distance haze.
