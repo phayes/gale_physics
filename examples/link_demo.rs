@@ -10,7 +10,7 @@ use workgroup::config::WorkgroupConfig;
 // Each effect has a simulation shader. The demo uses `bake_rock` once at startup and
 // renders the scene with `draw`, then adds flames with `volume`. Only the benchmark uses
 // `benchmark_water` and `benchmark_ground`. The `ocean_` shaders belong to the ocean page.
-const SHADERS: [&str; 24] = [
+const SHADERS: [&str; 26] = [
     "meadow",
     "grass",
     "step_campfire",
@@ -32,9 +32,11 @@ const SHADERS: [&str; 24] = [
     "benchmark_ground",
     "ocean_waves",
     "ocean_shrink",
+    "ocean_float",
     "ocean_camera",
     "ocean_foam",
     "ocean_draw",
+    "ocean_objects",
 ];
 
 // Each workgroup updates one object, or adds up the waves along one line of the ocean. Each

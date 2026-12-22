@@ -10,7 +10,8 @@ public struct OceanScene {
     time: f32,
     /// Seconds since the previous frame.
     dt: f32,
-    /// Direction of the camera around the boat in radians, and its height as an angle.
+    /// Direction of the camera around the boat in radians, and its height as an angle. A
+    /// direction of 0 is right behind the boat.
     view_angles: vec2f,
     /// Distance of the camera from the boat in metres.
     view_distance: f32,
@@ -26,6 +27,12 @@ public struct OceanScene {
     frame: u32,
     /// How far the wind has carried the clouds, in units of the cloud pattern.
     cloud_drift: vec2f,
+    /// Share of the engine's force, from -1 to 1. Negative values reverse.
+    throttle: f32,
+    /// Angle of the propeller in radians. Positive values turn the boat to the right.
+    rudder: f32,
+    /// 1 to draw barrels, otherwise 0.
+    has_barrels: u32,
 }
 
 /// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.
@@ -42,6 +49,10 @@ public struct View {
     foam_first: vec2i,
     /// First cell of the foam grid in the previous frame.
     old_foam_first: vec2i,
+    /// The point near the boat that the camera looks at. It follows the waves only slowly.
+    look_at: vec3f,
+    /// Direction along x and z that the camera counts as ahead. It follows the boat slowly.
+    ahead: vec2f,
 }
 
 /// Vertical field of view in radians.

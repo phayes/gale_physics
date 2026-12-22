@@ -65,6 +65,8 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Ropes, cables and vines | [`effects::rope`](reference/effects/rope.md) |
 | Flags and curtains | [`effects::cloth`](reference/effects/cloth.md) |
 | Ripples and wakes on water | [`effects::ripples`](reference/effects/ripples.md) |
+| Open sea with wind waves and foam | [`effects::ocean`](reference/effects/ocean.md) |
+| Boats and barrels that float | [`effects::floating`](reference/effects/floating.md) |
 | Tracks in snow, sand and mud | [`effects::soft_ground`](reference/effects/soft_ground.md) |
 | Large fields of distant plants | [`effects::vegetation`](reference/effects/vegetation.md) |
 | Flames of candles, torches and campfires | [`effects::flame`](reference/effects/flame.md) |
@@ -74,8 +76,9 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 
 [Building a frame](building_a_frame.md) explains units, the order of the steps in
 a frame, and what limits the length of a step.
-[Water, tracks and fields of grass](grids.md) explains effects that belong to a place, and
-[Smoke and fire](smoke_and_fire.md) shows how to build a campfire.
+[Water, tracks and fields of grass](grids.md) explains effects that belong to a place.
+[Open sea](open_sea.md) shows how to float a boat on waves, and
+[Smoke and fire](smoke_and_fire.md) how to build a campfire.
 The [example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders)
 put everything together: grass, leaves, rain, hair, ferns, a tree with a rope swing, a flag,
 a pond, snow, a rock and a campfire that share a scene with one moving shape.

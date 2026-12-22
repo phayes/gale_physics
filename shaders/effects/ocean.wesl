@@ -225,8 +225,7 @@ public fn ocean_spectrum(wavevector: vec2f, sea: OceanSea) -> f32 {
     let peak_frequency = 22.0 * pow(growth, -1.0 / 3.0);
     let peak_wavenumber = peak_frequency * peak_frequency * sea.gravity / speed_squared;
 
-    // Much longer waves have no measurable strength. Leave them out before the
-    // fourth power below can overflow.
+    // Much longer waves have no measurable strength.
     if !(wavenumber > 0.1 * peak_wavenumber) {
         return 0.0;
     }

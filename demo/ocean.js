@@ -12,8 +12,14 @@ const POINTS = 256;
 const TILES = 3;
 const REPEAT_TIME = 1200;
 const FOAM_CELLS = 512;
-const SCENE_BYTES = 64;
-const VIEW_BYTES = 144;
+const SCENE_BYTES = 80;
+const VIEW_BYTES = 176;
+
+// Match `ocean_hull.wesl` and `ocean_objects.wesl`. The boat consists of 5 sheets and 9 boxes.
+const BARRELS = 7;
+const OBJECT_BYTES = 64;
+const BOAT_INSTANCES = 14;
+const SHEET_VERTICES = 48 * 16 * 6;
 
 // Match the rings of patches in `ocean_draw.wesl`. The outermost ring reaches 33 km.
 const PATCH_CELLS = 8;
@@ -47,8 +53,8 @@ async function main() {
   const linearFormat = `${format}-srgb`;
   context.configure({ device, format, viewFormats: [linearFormat], alphaMode: 'opaque' });
 
-  const names = ['ocean_waves', 'ocean_shrink', 'ocean_camera', 'ocean_foam', 'ocean_draw'];
-  const [constants, waves, shrink, camera, foam, draw] = await Promise.all([
+  const names = ['ocean_waves', 'ocean_shrink', 'ocean_float', 'ocean_camera', 'ocean_foam', 'ocean_draw', 'ocean_objects'];
+  const [constants, waves, shrink, float, camera, foam, draw, objects] = await Promise.all([
     loadConstants(),
     ...names.map((name) => loadShader(device, name)),
   ]);
@@ -76,7 +82,21 @@ async function main() {
       { texture: { viewDimension: '2d-array' } },
       { texture: {} },
       { sampler: {} },
+      { buffer: { type: 'read-only-storage' } },
     ].map((entry, binding) => ({ binding, visibility: both, ...entry })),
+  });
+  const objectsLayout = device.createBindGroupLayout({
+    entries: ['uniform', 'read-only-storage', 'read-only-storage'].map((type, binding) => (
+      { binding, visibility: both, buffer: { type } }
+    )),
+  });
+  const floatLayout = device.createBindGroupLayout({
+    entries: [
+      { buffer: { type: 'uniform' } },
+      { buffer: { type: 'storage' } },
+      { texture: { sampleType: 'unfilterable-float', viewDimension: '2d-array' } },
+      { texture: { sampleType: 'unfilterable-float', viewDimension: '2d-array' } },
+    ].map((entry, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, ...entry })),
   });
   const pipelineLayout = (layout) => device.createPipelineLayout({ bindGroupLayouts: [layout] });
   const compute = (module, entryPoint, layout = 'auto', extra = {}) => device.createComputePipelineAsync({
@@ -84,30 +104,38 @@ async function main() {
     layout,
     compute: { module, entryPoint, constants: extra },
   });
-  const render = (vertex, fragment, depthCompare, depthWriteEnabled) => device.createRenderPipelineAsync({
+  const render = (module, layout, vertex, fragment, depthCompare, depthWriteEnabled) => device.createRenderPipelineAsync({
     label: vertex,
-    layout: pipelineLayout(drawLayout),
-    vertex: { module: draw, entryPoint: vertex },
-    fragment: { module: draw, entryPoint: fragment, targets: [{ format: linearFormat }] },
+    layout: pipelineLayout(layout),
+    vertex: { module, entryPoint: vertex },
+    fragment: { module, entryPoint: fragment, targets: [{ format: linearFormat }] },
     depthStencil: { format: 'depth32float', depthCompare, depthWriteEnabled },
     multisample: { count: SAMPLES },
   });
   const wavePass = (entryPoint) => compute(waves, entryPoint, pipelineLayout(wavesLayout), constants.ocean_waves);
-  const [startWaves, addRows, addColumns, shrinkDisplacement, shrinkSurface, placeCamera, stepFoam, sky, water] = await Promise.all([
+  const [
+    startWaves, addRows, addColumns, shrinkDisplacement, shrinkSurface, stepBoat, stepBarrels, placeCamera, stepFoam,
+    sky, water, boat, barrels,
+  ] = await Promise.all([
     wavePass('start_waves'),
     wavePass('add_rows'),
     wavePass('add_columns'),
     compute(shrink, 'shrink_displacement'),
     compute(shrink, 'shrink_surface'),
+    compute(float, 'step_boat', pipelineLayout(floatLayout)),
+    compute(float, 'step_barrels', pipelineLayout(floatLayout)),
     compute(camera, 'place_camera'),
     compute(foam, 'step_foam'),
-    render('sky_vertex', 'paint_sky', 'always', false),
-    render('water_vertex', 'paint_water', 'greater', true),
+    render(draw, drawLayout, 'sky_vertex', 'paint_sky', 'always', false),
+    render(draw, drawLayout, 'water_vertex', 'paint_water', 'greater', true),
+    render(objects, objectsLayout, 'boat_vertex', 'paint_object', 'greater', true),
+    render(objects, objectsLayout, 'barrel_vertex', 'paint_object', 'greater', true),
   ]);
 
   const buffer = (label, size, usage) => device.createBuffer({ label, size, usage });
   const sceneBuffer = buffer('scene', SCENE_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const viewBuffer = buffer('view', VIEW_BYTES, GPUBufferUsage.STORAGE);
+  const objectBuffer = buffer('objects', (1 + BARRELS) * OBJECT_BYTES, GPUBufferUsage.STORAGE);
   const starts = buffer('starts', TILES * POINTS * POINTS * 16, GPUBufferUsage.STORAGE);
   const sums = buffer('sums', TILES * POINTS * POINTS * 32, GPUBufferUsage.STORAGE);
 
@@ -120,7 +148,9 @@ async function main() {
     mipLevelCount: levels,
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
   });
-  const displacement = surfaceTexture('displacement', 'rgba32float');
+
+  // Floating objects need the sea of the previous frame too, to find how fast the water moves.
+  const displacements = [0, 1].map((i) => surfaceTexture(`displacement ${i}`, 'rgba32float'));
   const slopes = surfaceTexture('slopes', 'rgba16float');
   const details = surfaceTexture('details', 'rgba16float');
   const oneLevel = (texture, baseMipLevel) => texture.createView({ dimension: '2d-array', baseMipLevel, mipLevelCount: 1 });
@@ -141,26 +171,40 @@ async function main() {
       { binding: resource.at ?? binding, resource: resource.use ?? (resource instanceof GPUBuffer ? { buffer: resource } : resource) }
     )),
   });
-  const wavesGroup = group(wavesLayout, [sceneBuffer, starts, sums, oneLevel(displacement, 0), oneLevel(slopes, 0), oneLevel(details, 0)]);
-  const shrinkGroups = [];
-  for (let level = 1; level < levels; level++) {
-    const add = (pipeline, texture, at) => shrinkGroups.push({
-      pipeline,
-      cells: POINTS >> level,
-      group: group(pipeline.getBindGroupLayout(0), [oneLevel(texture, level - 1), { at, use: oneLevel(texture, level) }]),
-    });
-    add(shrinkDisplacement, displacement, 1);
-    add(shrinkSurface, slopes, 2);
-    add(shrinkSurface, details, 2);
-  }
-  const cameraGroup = group(placeCamera.getBindGroupLayout(0), [sceneBuffer, viewBuffer, all(displacement)]);
-  const foamGroups = [0, 1].map((from) => group(stepFoam.getBindGroupLayout(0), [
-    sceneBuffer, viewBuffer, all(slopes), all(details), repeating, foamTextures[from].createView(), foamTextures[1 - from].createView(),
+
+  // Displacement and foam are written to the first and second texture in turn. Each of these pairs
+  // has the bind group for writing to texture `now` at index `now`.
+  const wavesGroups = displacements.map((displacement) => group(wavesLayout, [
+    sceneBuffer, starts, sums, oneLevel(displacement, 0), oneLevel(slopes, 0), oneLevel(details, 0),
   ]));
-  const drawGroups = foamTextures.map((texture) => group(drawLayout, [
-    sceneBuffer, viewBuffer, all(displacement), all(slopes), all(details), texture.createView(), repeating,
+  const shrinkGroups = displacements.map((displacement) => {
+    const steps = [];
+    for (let level = 1; level < levels; level++) {
+      const add = (pipeline, texture, at) => steps.push({
+        pipeline,
+        cells: POINTS >> level,
+        group: group(pipeline.getBindGroupLayout(0), [oneLevel(texture, level - 1), { at, use: oneLevel(texture, level) }]),
+      });
+      add(shrinkDisplacement, displacement, 1);
+      add(shrinkSurface, slopes, 2);
+      add(shrinkSurface, details, 2);
+    }
+    return steps;
+  });
+  const floatGroups = [0, 1].map((now) => group(floatLayout, [
+    sceneBuffer, objectBuffer, all(displacements[1 - now]), all(displacements[now]),
   ]));
-  let newestFoam = 0;
+  const cameraGroups = displacements.map((displacement) => group(placeCamera.getBindGroupLayout(0), [
+    sceneBuffer, viewBuffer, all(displacement), objectBuffer,
+  ]));
+  const foamGroups = [0, 1].map((now) => group(stepFoam.getBindGroupLayout(0), [
+    sceneBuffer, viewBuffer, all(slopes), all(details), repeating, foamTextures[1 - now].createView(), foamTextures[now].createView(),
+  ]));
+  const drawGroups = [0, 1].map((now) => group(drawLayout, [
+    sceneBuffer, viewBuffer, all(displacements[now]), all(slopes), all(details), foamTextures[now].createView(), repeating, objectBuffer,
+  ]));
+  const objectsGroup = group(objectsLayout, [sceneBuffer, viewBuffer, objectBuffer]);
+  let now = 0;
 
   const indices = patchIndices();
   const indexBuffer = buffer('patch', indices.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST);
@@ -174,7 +218,7 @@ async function main() {
   showSpeed();
 
   // Turn the camera by dragging. In an embedded demo the wheel scrolls the page.
-  const look = { yaw: 2.6, pitch: 0.16, distance: 16 };
+  const look = { yaw: 0.45, pitch: 0.2, distance: 14 };
   const limit = (value, low, high) => Math.min(Math.max(value, low), high);
   canvas.addEventListener('pointerdown', (event) => canvas.setPointerCapture(event.pointerId));
   canvas.addEventListener('pointermove', (event) => {
@@ -187,6 +231,32 @@ async function main() {
       event.preventDefault();
       look.distance = limit(look.distance * Math.exp(event.deltaY * 0.001), 6, 120);
     }, { passive: false });
+  }
+
+  // Steer with the arrow keys or WASD. A held key must not stick when the page loses the keyboard.
+  const STEERING = {
+    ArrowUp: 'ahead', KeyW: 'ahead', ArrowDown: 'back', KeyS: 'back', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+  };
+  const held = new Set();
+  const helm = { throttle: 0, rudder: 0, lastUsed: -Infinity };
+  addEventListener('keydown', (event) => {
+    const isControl = event.target instanceof HTMLInputElement && event.target.type === 'range';
+    if (!STEERING[event.code] || isControl || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    held.add(event.code);
+  });
+  addEventListener('keyup', (event) => held.delete(event.code));
+  addEventListener('blur', () => held.clear());
+
+  // Ease the engine and rudder to the held keys. Without a helmsman, cruise in a wide circle.
+  function steer(dt, now) {
+    const wants = (direction) => Number([...held].some((code) => STEERING[code] === direction));
+    if (held.size > 0) helm.lastUsed = now;
+    const cruising = now - helm.lastUsed > 8000;
+    const throttle = cruising ? 0.35 : wants('ahead') - 0.5 * wants('back');
+    const rudder = cruising ? 0.035 : 0.5 * (wants('right') - wants('left'));
+    helm.throttle += limit(throttle - helm.throttle, -1.5 * dt, 1.5 * dt);
+    helm.rudder += limit(rudder - helm.rudder, -1.2 * dt, 1.2 * dt);
   }
 
   // Match the field order of `OceanScene` in `ocean_scene.wesl`.
@@ -203,7 +273,8 @@ async function main() {
     floats.set([look.yaw, look.pitch, look.distance, canvas.width / canvas.height], 4);
     floats.set([1.15 + 0.25 * storm, storm], 8);
     integers.set([Number(controls.foam.checked), frame], 10);
-    floats.set([cloudDrift * WIND_DIRECTION[0], cloudDrift * WIND_DIRECTION[1]], 12);
+    floats.set([cloudDrift * WIND_DIRECTION[0], cloudDrift * WIND_DIRECTION[1], helm.throttle, helm.rudder], 12);
+    integers[16] = Number(controls.barrels.checked);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -224,25 +295,30 @@ async function main() {
     depth = device.createTexture({ ...target, format: 'depth32float' });
   }
 
+  // Frame 0 puts everything back to its start.
   let frame = 0;
+  let isFirst = true;
+  controls.reset.addEventListener('click', () => { frame = 0; });
   let last = performance.now();
   let shown = last;
   let frames = 0;
   let visible = true;
   new IntersectionObserver((entries) => { visible = entries.at(-1).isIntersecting; }).observe(canvas);
-  function tick(now) {
+  function tick(clock) {
     if (isLost()) return;
 
     // Pause while an embedded demo is scrolled out of view.
     if (!visible) {
-      shown = now;
+      shown = clock;
       frames = 0;
       requestAnimationFrame(tick);
       return;
     }
-    const dt = limit((now - last) / 1000, 0.001, MAX_FRAME_DT);
-    last = now;
+    const dt = limit((clock - last) / 1000, 0.001, MAX_FRAME_DT);
+    last = clock;
+    now = 1 - now;
     fitCanvas();
+    steer(dt, clock);
     time = (time + dt) % REPEAT_TIME;
 
     // Ease the wind towards the slider, so the sea builds up instead of jumping.
@@ -259,15 +335,16 @@ async function main() {
       physics.setBindGroup(0, bindings);
       physics.dispatchWorkgroups(...workgroups);
     };
-    if (windChanges) run(startWaves, wavesGroup, POINTS / 8, POINTS / 8, TILES);
-    run(addRows, wavesGroup, POINTS, TILES);
-    run(addColumns, wavesGroup, POINTS, TILES);
-    for (const { pipeline, cells, group: bindings } of shrinkGroups) {
+    if (windChanges) run(startWaves, wavesGroups[now], POINTS / 8, POINTS / 8, TILES);
+    run(addRows, wavesGroups[now], POINTS, TILES);
+    run(addColumns, wavesGroups[now], POINTS, TILES);
+    for (const { pipeline, cells, group: bindings } of shrinkGroups[now]) {
       run(pipeline, bindings, Math.ceil(cells / 8), Math.ceil(cells / 8), TILES);
     }
-    run(placeCamera, cameraGroup, 1);
-    run(stepFoam, foamGroups[newestFoam], FOAM_CELLS / 8, FOAM_CELLS / 8);
-    newestFoam = 1 - newestFoam;
+    run(stepBoat, floatGroups[now], 1);
+    run(stepBarrels, floatGroups[now], 1);
+    run(placeCamera, cameraGroups[now], 1);
+    run(stepFoam, foamGroups[now], FOAM_CELLS / 8, FOAM_CELLS / 8);
     physics.end();
 
     const pass = encoder.beginRenderPass({
@@ -282,9 +359,17 @@ async function main() {
       depthStencilAttachment: { view: depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
       timestampWrites: timer?.writes(2),
     });
-    pass.setBindGroup(0, drawGroups[newestFoam]);
+    pass.setBindGroup(0, drawGroups[now]);
     pass.setPipeline(sky);
     pass.draw(3);
+    pass.setBindGroup(0, objectsGroup);
+    pass.setPipeline(boat);
+    pass.draw(SHEET_VERTICES, BOAT_INSTANCES);
+    if (controls.barrels.checked) {
+      pass.setPipeline(barrels);
+      pass.draw(SHEET_VERTICES, BARRELS);
+    }
+    pass.setBindGroup(0, drawGroups[now]);
     pass.setPipeline(water);
     pass.setIndexBuffer(indexBuffer, 'uint16');
     pass.drawIndexed(indices.length, PATCHES);
@@ -294,18 +379,19 @@ async function main() {
     timer?.collect();
 
     // Hide the spinner once the GPU finishes drawing the first frame.
-    if (frame === 0) device.queue.onSubmittedWorkDone().then(() => loading.remove());
+    if (isFirst) device.queue.onSubmittedWorkDone().then(() => loading.remove());
+    isFirst = false;
 
     // Refresh the displayed frame rate and pass timings about twice per second.
     frame++;
     frames++;
-    if (now - shown > 500) {
-      document.querySelector('#fps').textContent = Math.round((frames * 1000) / (now - shown));
+    if (clock - shown > 500) {
+      document.querySelector('#fps').textContent = Math.round((frames * 1000) / (clock - shown));
       for (const name of ['physics', 'drawing']) {
         const value = timer?.median(name);
         document.querySelector(`#${name}`).textContent = value >= 0 ? `${value.toFixed(1)} ms` : 'unknown';
       }
-      shown = now;
+      shown = clock;
       frames = 0;
     }
     requestAnimationFrame(tick);

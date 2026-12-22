@@ -1,0 +1,156 @@
+//! Move the ocean demo's boat and barrels.
+
+import gale_physics::effects::floating::{
+    FloatingLoad,
+    FloatingState,
+    FloatingWater,
+    floating_force_at,
+    floating_load_add,
+    floating_part_load,
+    floating_part_position,
+    floating_step
+};
+import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_from_rotation_vector, quat_rotate};
+import package::ocean_hull::{
+    barrel_body,
+    barrel_part,
+    barrel_parts,
+    barrel_radius,
+    barrels,
+    boat_body,
+    boat_part,
+    boat_parts,
+    engine_force,
+    hull_distance,
+    propeller
+};
+import package::ocean_sample::displacement_at;
+import package::ocean_scene::OceanScene;
+
+@group(0) @binding(0) var<uniform> scene: OceanScene;
+
+// The boat comes first, then the barrels.
+@group(0) @binding(1) var<storage, read_write> objects: array<FloatingState>;
+
+// The sea in the previous frame and now.
+@group(0) @binding(2) var old_displacement: texture_2d_array<f32>;
+@group(0) @binding(3) var new_displacement: texture_2d_array<f32>;
+
+const gravity = 9.81;
+const density = 1000.0;
+const longest_step = 1.0 / 120.0;
+
+// Returns the water at a fixed place, `share` of the way from the previous frame to now. Waves
+// shorter than twice `spacing` metres are left out.
+fn water_at(place: vec2f, spacing: f32, share: f32) -> FloatingWater {
+    // Search for the water that the waves have moved to this place.
+    var rest = place;
+    var before = vec3f(0.0);
+    var now = vec3f(0.0);
+    for (var i = 0u; i < 5u; i++) {
+        now = displacement_at(new_displacement, rest, spacing);
+        before = select(displacement_at(old_displacement, rest, spacing), now, scene.frame == 0u);
+        rest = place - mix(before, now, share).xz;
+    }
+    return FloatingWater(mix(before.y, now.y, share), (now - before) / scene.dt);
+}
+
+fn steps_per_frame() -> u32 {
+    return clamp(u32(ceil(scene.dt / longest_step)), 1u, 4u);
+}
+
+// Returns the load of the wind on a surface of `area` square metres, seen from the side.
+fn wind_load(state: FloatingState, offset: vec3f, area: f32) -> FloatingLoad {
+    let through = vec3f(scene.wind.x, 0.0, scene.wind.y) - state.velocity;
+    return floating_force_at(quat_rotate(state.orientation, offset), 0.6 * area * length(through) * through);
+}
+
+@compute @workgroup_size(1)
+fn step_boat() {
+    var boat = objects[0];
+    if scene.frame == 0u {
+        let height = water_at(vec2f(0.0), 1.0, 1.0).height;
+        boat = FloatingState(vec3f(0.0, height, 0.0), vec4f(0.0, 0.0, 0.0, 1.0), vec3f(0.0), vec3f(0.0));
+    }
+
+    let steps = steps_per_frame();
+    for (var i = 0u; i < steps; i++) {
+        let share = (f32(i) + 0.5) / f32(steps);
+        var load = wind_load(boat, vec3f(0.0, 0.5, 0.0), 4.0);
+        for (var j = 0u; j < boat_parts; j++) {
+            let part = boat_part(j);
+            let water = water_at(floating_part_position(boat, part).xz, 0.5, share);
+            load = floating_load_add(load, floating_part_load(boat, part, water, density, gravity));
+        }
+
+        // The propeller only pushes under water. Turning it steers the boat.
+        let offset = quat_rotate(boat.orientation, propeller);
+        let at = boat.position + offset;
+        let grip = saturate((water_at(at.xz, 0.5, share).height - at.y) / 0.3);
+        let push = engine_force * scene.throttle * grip * vec3f(-sin(scene.rudder), 0.0, -cos(scene.rudder));
+        load = floating_load_add(load, floating_force_at(offset, quat_rotate(boat.orientation, push)));
+
+        boat = floating_step(boat, boat_body, load, gravity, scene.dt / f32(steps));
+    }
+    objects[0] = boat;
+}
+
+// Returns a barrel's position around the boat, `distance` metres ahead.
+fn new_barrel(index: u32, distance: f32) -> FloatingState {
+    let boat = objects[0];
+    let angle = 2.4 * f32(index) + 0.37 * scene.time;
+    let ahead = quat_rotate(boat.orientation, vec3f(0.0, 0.0, -1.0)).xz;
+    let place = boat.position.xz + distance * normalize(ahead + 0.001) + 24.0 * vec2f(cos(angle), sin(angle)) * sqrt((f32(index) + 0.5) / f32(barrels));
+    let lying = quat_from_rotation_vector(vec3f(1.4 * f32(index % 2u), 0.0, 0.3));
+    return FloatingState(vec3f(place.x, water_at(place, 0.5, 1.0).height, place.y), lying, vec3f(0.0), vec3f(0.0));
+}
+
+// Returns the load of the boat's side when it runs into a barrel.
+fn bump(barrel: FloatingState) -> FloatingLoad {
+    let boat = objects[0];
+    let place = quat_rotate(quat_conjugate(boat.orientation), barrel.position - boat.position);
+    let gap = hull_distance(place) - barrel_radius;
+    if gap >= 0.0 || abs(place.y) > 1.2 {
+        return FloatingLoad();
+    }
+
+    // Push away from the hull, and slow the barrel as it closes in.
+    let reach = 0.05;
+    let slope = vec3f(
+        hull_distance(place + vec3f(reach, 0.0, 0.0)) - hull_distance(place - vec3f(reach, 0.0, 0.0)),
+        0.0,
+        hull_distance(place + vec3f(0.0, 0.0, reach)) - hull_distance(place - vec3f(0.0, 0.0, reach)),
+    );
+    let outward = quat_rotate(boat.orientation, normalize(slope + vec3f(1e-6, 0.0, 0.0)));
+    let closing = min(dot(barrel.velocity - boat.velocity, outward), 0.0);
+    return FloatingLoad((20000.0 * min(-gap, 0.3) - 1200.0 * closing) * outward, vec3f(0.0));
+}
+
+// Dispatch one workgroup after `step_boat`.
+@compute @workgroup_size(8)
+fn step_barrels(@builtin(local_invocation_index) i: u32) {
+    if i >= barrels {
+        return;
+    }
+    var barrel = objects[i + 1u];
+
+    // Put barrels that fall behind back into the water ahead.
+    if scene.frame == 0u {
+        barrel = new_barrel(i, 28.0);
+    } else if distance(barrel.position.xz, objects[0].position.xz) > 130.0 {
+        barrel = new_barrel(i, 100.0);
+    }
+
+    let steps = steps_per_frame();
+    for (var k = 0u; k < steps; k++) {
+        let share = (f32(k) + 0.5) / f32(steps);
+        var load = floating_load_add(bump(barrel), wind_load(barrel, vec3f(0.0), 0.3));
+        for (var j = 0u; j < barrel_parts; j++) {
+            let part = barrel_part(j);
+            let water = water_at(floating_part_position(barrel, part).xz, 0.2, share);
+            load = floating_load_add(load, floating_part_load(barrel, part, water, density, gravity));
+        }
+        barrel = floating_step(barrel, barrel_body, load, gravity, scene.dt / f32(steps));
+    }
+    objects[i + 1u] = barrel;
+}

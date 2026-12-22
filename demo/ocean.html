@@ -10,7 +10,7 @@
 </script>
 </head>
 <body>
-<canvas id="view" tabindex="0" role="application" aria-label="Open sea with waves driven by the wind. Drag to look around and scroll to move closer or further away."></canvas>
+<canvas id="view" tabindex="0" role="application" aria-label="A motorboat and barrels on open sea with waves driven by the wind. Steer the boat with the arrow keys. Drag to look around."></canvas>
 <div id="loading" role="status"><span>Loading</span></div>
 <form id="controls">
   <h1>Gale ocean</h1>
@@ -18,12 +18,14 @@
   <p id="notice"></p>
   <label>Wind <input type="range" name="wind" min="0" max="30" step="1" value="10"><output name="speed">10 m/s</output></label>
   <label>Foam <input type="checkbox" name="foam" checked></label>
+  <label>Barrels <input type="checkbox" name="barrels" checked></label>
+  <button type="button" name="reset">Put the boat back</button>
   <dl>
     <dt>Frames per second</dt><dd id="fps">–</dd>
     <dt>Physics on the GPU</dt><dd id="physics">–</dd>
     <dt>Drawing on the GPU</dt><dd id="drawing">–</dd>
   </dl>
-  <p>Drag to look around. Scroll to move closer or further away.</p>
+  <p>Steer with the arrow keys or WASD. Drag to look around.<span class="wide"> Scroll to move closer or further away.</span></p>
 </form>
 <script type="module" src="ocean.js"></script>
 </body>

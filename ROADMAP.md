@@ -63,13 +63,24 @@ Next, add a 3D grid solver for billowing smoke and for ground mist that swirls b
 moving objects, and extend it to fireballs and large fires. See
 [issue 1](https://github.com/phayes/gale_physics/issues/1) for smoke and [issue 2](https://github.com/phayes/gale_physics/issues/2) for fire.
 
-## 5. Neighbours and swarms
+## 5. Open sea
+
+Done:
+
+- Wind waves with sharp crests and foam, from calm to storm.
+- Boats and barrels that float, tilt and drift.
+- A demo with a boat to steer.
+
+Next, add wakes and spray around boats. Breaking waves and splashes may follow, using a small
+3D region of water around the camera.
+
+## 6. Neighbours and swarms
 
 - Finding nearby particles with a spatial grid. Large scenes need sorting and
   scanning across a whole dispatch, which belong in Nibe.
 - Insect swarms, bird flocks and fish schools.
 
-## 6. Soft objects
+## 7. Soft objects
 
 Soft decorative objects, using shape matching, which pulls a group of points
 back towards its original shape.

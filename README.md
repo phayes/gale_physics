@@ -14,8 +14,9 @@ application keeps control of the buffers, dispatches and rendering.
 Effects react to gameplay objects, but never push back on them. If you need
 gameplay physics, use an engine such as Rapier or Jolt.
 
-**[Open the demo fullscreen](https://phayes.github.io/gale_physics/demo/)** in a browser
-with WebGPU.
+**[Explore a windy meadow](https://phayes.github.io/gale_physics/demo/)** or
+**[steer a boat through a storm](https://phayes.github.io/gale_physics/demo/ocean.html)** in a
+browser with WebGPU.
 
 **Status:** early development. Expect breaking changes.
 
@@ -29,6 +30,8 @@ with WebGPU.
   which effect to choose, and how to set it up.
 - [Water, tracks and fields of grass](https://phayes.github.io/gale_physics/grids.html):
   effects that belong to a place, and grids that follow the player.
+- [Open sea](https://phayes.github.io/gale_physics/open_sea.html):
+  waves to the horizon, and boats that float on them.
 - [Smoke and fire](https://phayes.github.io/gale_physics/smoke_and_fire.html):
   how to build and draw a campfire.
 - Reference: [collision](https://phayes.github.io/gale_physics/reference/collision.html),
@@ -65,16 +68,18 @@ not tested.
 
 [`examples/shaders/`](examples/shaders) holds complete compute shaders for grass,
 leaves, rain, hair, ferns, a tree with a rope swing, a flag, a pond, snow, a rock and a
-campfire that share a scene with one moving shape. The
-[demo](https://phayes.github.io/gale_physics/demo/) runs them in a browser that supports
-WebGPU. To run it from your own checkout:
+campfire that share a scene with one moving shape. Another set, whose names start with
+`ocean_`, makes open sea with a boat and barrels. The
+[meadow](https://phayes.github.io/gale_physics/demo/) and
+[ocean](https://phayes.github.io/gale_physics/demo/ocean.html) demos run them in a browser
+that supports WebGPU. To run them from your own checkout:
 
 ```sh
 cargo run --example link_demo
 python3 -m http.server 4180 --bind 127.0.0.1 --directory demo
 ```
 
-Then open <http://localhost:4180>. To time the effects on your GPU, open
+Then open <http://localhost:4180> or <http://localhost:4180/ocean.html>. To time the effects on your GPU, open
 <http://localhost:4180/benchmark.html> while nothing else is using it.
 
 ## Develop

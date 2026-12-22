@@ -1,13 +1,16 @@
-//! Place the ocean demo's camera, and the grid of foam around it.
+//! Place the ocean demo's camera behind the boat, and the grid of foam around it.
 
+import gale_physics::effects::floating::FloatingState;
 import nibe_gpu::transforms::frame::look_at_basis;
 import nibe_gpu::transforms::projection::perspective_matrix_infinite_reversed;
+import nibe_gpu::transforms::quaternion::quat_rotate;
 import package::ocean_sample::displacement_at;
 import package::ocean_scene::{OceanScene, View, foam_cells, foam_spacing, view_angle};
 
 @group(0) @binding(0) var<uniform> scene: OceanScene;
 @group(0) @binding(1) var<storage, read_write> view: View;
 @group(0) @binding(2) var displacement: texture_2d_array<f32>;
+@group(0) @binding(3) var<storage, read> objects: array<FloatingState>;
 
 // Returns the height of the sea at a fixed place.
 fn height_at(place: vec2f) -> f32 {
@@ -18,20 +21,36 @@ fn height_at(place: vec2f) -> f32 {
     return displacement_at(displacement, rest, 0.5).y;
 }
 
+// Returns the share of the way to go this frame to cover 63% of it in `seconds`.
+fn ease(seconds: f32) -> f32 {
+    return select(1.0 - exp(-scene.dt / seconds), 1.0, scene.frame == 0u);
+}
+
 @compute @workgroup_size(1)
 fn place_camera() {
-    let target_point = vec3f(0.0, 2.0, 0.0);
+    // Follow the boat closely, but ride out its pitching and quick turns.
+    let boat = objects[0];
+    let bow = quat_rotate(boat.orientation, vec3f(0.0, 0.0, -1.0)).xz;
+    if length(bow) > 0.3 {
+        view.ahead = normalize(mix(view.ahead, normalize(bow), ease(1.5)) + 1e-6);
+    }
+    let height = mix(view.look_at.y, boat.position.y + 1.0, ease(0.7));
+    view.look_at = vec3f(boat.position.x, height, boat.position.z);
+
+    // Turn the camera around the boat.
     let angles = scene.view_angles;
-    let away = vec3f(sin(angles.x) * cos(angles.y), sin(angles.y), cos(angles.x) * cos(angles.y));
-    var eye = target_point + scene.view_distance * away;
+    let behind = -view.ahead;
+    let beside = vec2f(behind.y, -behind.x);
+    let level = cos(angles.x) * behind + sin(angles.x) * beside;
+    let away = vec3f(level.x * cos(angles.y), sin(angles.y), level.y * cos(angles.y));
+    var eye = view.look_at + scene.view_distance * away;
 
     // Rise quickly ahead of a wave and sink slowly behind it.
     let needed = max(height_at(eye.xz) + 1.0 - eye.y, 0.0);
-    let rate = select(0.8, 6.0, needed > view.lift);
-    view.lift = select(mix(view.lift, needed, 1.0 - exp(-rate * scene.dt)), needed, scene.frame == 0u);
+    view.lift = mix(view.lift, needed, ease(select(1.25, 0.17, needed > view.lift)));
     eye.y += max(view.lift, needed - 0.6);
 
-    let axes = look_at_basis(target_point - eye, vec3f(0.0, 1.0, 0.0));
+    let axes = look_at_basis(view.look_at - eye, vec3f(0.0, 1.0, 0.0));
     let turn = transpose(axes);
     let to_view = mat4x4f(vec4f(turn[0], 0.0), vec4f(turn[1], 0.0), vec4f(turn[2], 0.0), vec4f(-(turn * eye), 1.0));
     view.clip = perspective_matrix_infinite_reversed(view_angle, scene.aspect, 0.3) * to_view;

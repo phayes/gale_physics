@@ -7,6 +7,7 @@
 - [Building a frame](building_a_frame.md)
 - [Ropes, cloth and plants](connected_objects.md)
 - [Water, tracks and fields of grass](grids.md)
+- [Open sea](open_sea.md)
 - [Smoke and fire](smoke_and_fire.md)
 
 # WESL reference
@@ -26,7 +27,9 @@
   - [cloth](reference/effects/cloth.md)
   - [ember](reference/effects/ember.md)
   - [flame](reference/effects/flame.md)
+  - [floating](reference/effects/floating.md)
   - [grass](reference/effects/grass.md)
+  - [ocean](reference/effects/ocean.md)
   - [plant](reference/effects/plant.md)
   - [rigged_tree](reference/effects/rigged_tree.md)
   - [ripples](reference/effects/ripples.md)

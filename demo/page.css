@@ -15,7 +15,8 @@ label { display: flex; justify-content: space-between; align-items: center; gap:
 input[type=range] { width: 88px; accent-color: #b8d46a; }
 output { min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
 input[type=checkbox] { width: 16px; height: 16px; accent-color: #b8d46a; }
-select { font: inherit; }
+select, button { font: inherit; }
+button { width: 100%; margin-top: 6px; }
 dl { display: grid; grid-template-columns: 1fr auto; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / 0.18); }
 dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 #message:empty, #notice:empty { display: none; }
@@ -39,6 +40,9 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
    scroll the page that holds the demo. */
 .embed canvas { touch-action: pan-y; }
 .embed form, .embed #loading { zoom: 0.65; }
+
+/* Hints that only apply when the demo fills the window. */
+.embed .wide { display: none; }
 
 /* A phone has no room for the controls, so show only the messages. */
 @media (max-width: 500px) {

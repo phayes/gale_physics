@@ -1,9 +1,14 @@
 //! Draw the sky and the sea.
 
 import gale_physics::effects::ocean::{OceanSurface, ocean_fold, ocean_normal, ocean_surface_add};
+import gale_physics::effects::floating::FloatingState;
+import nibe_gpu::math::consts::pi;
 import nibe_gpu::noise::gradient::gradient_noise_2d;
+import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
+import package::ocean_hull::{hull_distance, inside_hull};
 import package::ocean_sample::{displacement_at, stored_surface, tile_uv};
 import package::ocean_scene::{OceanScene, View, foam_cells, foam_spacing, view_angle};
+import package::ocean_sky::{clear_sky, exposed, in_haze, sun, sunlight};
 
 @group(0) @binding(0) var<uniform> scene: OceanScene;
 @group(0) @binding(1) var<storage, read> view: View;
@@ -12,26 +17,12 @@ import package::ocean_scene::{OceanScene, View, foam_cells, foam_spacing, view_a
 @group(0) @binding(4) var details: texture_2d_array<f32>;
 @group(0) @binding(5) var lingering: texture_2d<f32>;
 @group(0) @binding(6) var repeating: sampler;
-
-const pi = 3.141592653589793;
-const sun = vec3f(0.349, 0.299, -0.888);
-const sunlight = vec3f(1.0, 0.86, 0.66);
+@group(0) @binding(7) var<storage, read> objects: array<FloatingState>;
 
 // ---- Sky ----
 
-// Returns the light from the sky without clouds, in linear RGB.
-fn clear_sky(direction: vec3f) -> vec3f {
-    let height = saturate(direction.y);
-    let low = pow(1.0 - height, 5.0);
-    let fair = mix(vec3f(0.16, 0.34, 0.66), vec3f(0.70, 0.80, 0.90), low);
-    let grey = mix(vec3f(0.07, 0.09, 0.12), vec3f(0.33, 0.37, 0.40), pow(1.0 - height, 7.0));
-    let facing = max(dot(direction, sun), 0.0);
-    let glow = 0.35 * pow(facing, 12.0) + 0.25 * pow(facing, 80.0);
-    return mix(fair, grey, 0.85 * scene.storm) + sunlight * glow * (1.0 - 0.7 * scene.storm);
-}
-
 fn sky(direction: vec3f) -> vec3f {
-    let base = clear_sky(direction);
+    let base = clear_sky(direction, scene.storm);
     let disc = smoothstep(0.99985, 0.99992, dot(direction, sun)) * (1.0 - scene.storm);
 
     // Project the clouds onto a flat layer that drifts with the wind.
@@ -50,11 +41,6 @@ fn sky(direction: vec3f) -> vec3f {
     let lit = mix(vec3f(0.95, 0.93, 0.90), heavy, scene.storm);
     let fade = smoothstep(0.0, 0.18, direction.y);
     return mix(base + 12.0 * sunlight * disc, lit, cover * fade * 0.8);
-}
-
-// Returns linear RGB from 0 to 1 for the screen.
-fn exposed(light: vec3f) -> vec4f {
-    return vec4f(1.0 - exp(-1.5 * light), 1.0);
 }
 
 struct SkyPoint {
@@ -170,7 +156,16 @@ fn paint_water(point: WaterPoint) -> @location(0) vec4f {
     let mirror = 0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * slope)) / (1.0 + 22.7 * slope * sqrt(slope));
     var bounce = reflect(-towards, normal);
     bounce.y = abs(bounce.y) + 0.35 * slope;
-    let reflected = clear_sky(normalize(bounce));
+    var reflected = clear_sky(normalize(bounce), scene.storm);
+
+    // Hide the water inside the boat. Beside it, the hull blocks part of the reflected sky.
+    let boat = objects[0];
+    let beside = quat_rotate(quat_conjugate(boat.orientation), point.position - boat.position);
+    if inside_hull(beside) {
+        discard;
+    }
+    let from_hull = length(vec2f(max(hull_distance(beside), 0.0), max(abs(beside.y) - 1.0, 0.0)));
+    reflected *= 1.0 - 0.6 * exp(-from_hull / 0.7);
 
     // The sun's glint widens with the roughness.
     let middle = normalize(towards + sun);
@@ -194,7 +189,8 @@ fn paint_water(point: WaterPoint) -> @location(0) vec4f {
         let fresh = saturate((0.64 - fold) / sqrt(0.07 + 3.0 * roughness));
         let from_middle = abs(point.rest - (vec2f(view.foam_first) + 0.5 * f32(foam_cells)) * foam_spacing);
         let inside = 1.0 - smoothstep(0.38, 0.48, max(from_middle.x, from_middle.y) / foam_size);
-        let amount = max(fresh, stored_foam * inside);
+        let churned = 0.75 * exp(-from_hull / 0.25) * saturate(length(boat.velocity.xz) / 5.0);
+        let amount = max(max(fresh, stored_foam * inside), churned);
         if amount > 0.01 {
             let cover = saturate((amount - 0.75 * foam_pattern(point.rest, width)) / 0.4) * saturate(2.0 * amount);
             let brightness = mix(0.72 + 0.28 * max(dot(normal, sun), 0.0), 0.22 + 0.20 * normal.y * normal.y, scene.storm);
@@ -202,8 +198,5 @@ fn paint_water(point: WaterPoint) -> @location(0) vec4f {
         }
     }
 
-    // Fade into the sky above the horizon.
-    let haze = 1.0 - exp(-distance / mix(7000.0, 2200.0, scene.storm));
-    let level = normalize(vec3f(-towards.x, 0.0, -towards.z));
-    return exposed(mix(light, clear_sky(level), haze));
+    return exposed(in_haze(light, towards, distance, scene.storm));
 }
