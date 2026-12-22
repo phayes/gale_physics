@@ -145,8 +145,8 @@ public fn water_wave_speed(speed: f32, spacing: f32, dt: f32) -> f32 {
 /// travel at most 0.7 of it per step, so a long step slows them down instead of making them
 /// grow without limit. This holds for waves left to themselves, as long as `dt`, `spacing`
 /// and each cell's `material` stay the same from step to step. If you set velocities
-/// yourself, make them add up to zero over the grid. Otherwise the whole surface keeps
-/// rising or falling until damping stops it.
+/// yourself, the whole surface can keep rising or falling until damping stops it. Where all
+/// cells have the same wave speed, velocities that add up to zero prevent this.
 @must_use
 public fn water_step(
     cell: WaterCell,
@@ -200,7 +200,8 @@ public fn water_filled(distance: f32, part: f32, softness: f32) -> f32 {
 /// Make the band at least as wide as the longest wave you want to absorb. In a band exactly
 /// one wavelength wide, about 1% of the height of a wave that meets the edge head-on comes
 /// back, about 10% at an angle of 45 degrees and about a third at 60. Doubling the width
-/// removes most of the slanted reflections. Waves longer than the band reflect more.
+/// removes most of the reflection at these angles. Waves that run almost along the edge, or
+/// are longer than the band, reflect more.
 ///
 /// The cells on the very edge still need a value for the missing neighbour in `water_step`.
 /// Pass their own height.
