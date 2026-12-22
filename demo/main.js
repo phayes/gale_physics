@@ -13,19 +13,22 @@ const message = document.querySelector('#message');
 // Draw one instance per visible effect element. Effects with `scratch` need the WGSL feature
 // `unrestricted_pointer_parameters` to share workgroup memory.
 //
-// List `meadow` before `grass` so its buffer exists when the grass draw group is built. Grass
-// reads it through `drawReads`. The meadow has no draw call of its own. Match its count to the
-// product of the two dimensions in `meadow_size` in `meadow.wesl`.
+// Use `stepReads` and `drawReads` to bind the buffers of other effects while simulating and
+// drawing. Effects run in this order, so the swing hangs from where the tree has just moved. An
+// effect with a `control` shares the switch of that name.
+//
+// The meadow has no draw call of its own. Match its count to the product of the two dimensions
+// in `meadow_size` in `meadow.wesl`.
 const EFFECTS = {
   meadow: { entry: 'step_meadow', stride: 24, count: () => 96 * 96, perGroup: 64 },
   grass: { entry: 'step_grass', stride: 16, binding: 1, drawReads: { meadow: 12 }, count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
   leaves: { entry: 'step_leaves', stride: 48, binding: 2, count: () => 4000, perGroup: 64, vertices: 6 },
   sparks: { entry: 'step_sparks', stride: 32, binding: 3, count: () => 6000, perGroup: 64, vertices: 6 },
   rain: { entry: 'step_rain', stride: 32, binding: 4, count: () => 20000, perGroup: 64, vertices: 6 },
-  ropes: { entry: 'step_ropes', stride: 32, binding: 5, count: () => 17 * 32, perGroup: 32, vertices: 6, scratch: true },
   hair: { entry: 'step_hair', stride: 32, binding: 6, count: () => 1500 * 12, perGroup: 64 * 12, vertices: 6 },
   ferns: { entry: 'step_ferns', stride: 32, binding: 7, count: () => 80 * 9, perGroup: 64, vertices: 48 },
-  trees: { entry: 'step_trees', stride: 64, binding: 8, count: () => 6 * 32, perGroup: 32, vertices: 54, scratch: true },
+  tree: { entry: 'step_tree', stride: 64, binding: 8, stepReads: { swing: 2 }, count: () => 64, perGroup: 64, vertices: 151 * 6, scratch: true },
+  swing: { entry: 'step_swing', control: 'tree', stride: 32, binding: 5, stepReads: { tree: 2 }, count: () => 32, perGroup: 32, vertices: 97 * 6, scratch: true },
   flag: { entry: 'step_flag', stride: 32, binding: 9, count: () => 32 * 16, perGroup: 512, vertices: 6, scratch: true },
 };
 
@@ -247,34 +250,36 @@ async function main() {
     })));
   }));
 
-  const [ground, capsule, pondWall, rock, pond, snow, stand, grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag] = await Promise.all([
+  const [ground, capsule, pondWall, rock, pond, snow, flagpole, grass, leaves, sparks, rain, swing, hair, ferns, tree, flag] = await Promise.all([
     drawPipeline('ground_vertex'),
     drawPipeline('capsule_vertex'),
     drawPipeline('pond_wall_vertex'),
     drawPipeline('rock_vertex'),
     drawPipeline('pond_vertex'),
     drawPipeline('snow_vertex'),
-    drawPipeline('stand_vertex'),
+    drawPipeline('flagpole_vertex'),
     drawPipeline('grass_vertex', 'triangle-strip'),
     drawPipeline('leaf_vertex'),
     drawPipeline('spark_vertex', 'triangle-list', true),
     drawPipeline('rain_vertex', 'triangle-list', true),
-    drawPipeline('rope_vertex'),
+    drawPipeline('swing_vertex'),
     drawPipeline('hair_vertex'),
     drawPipeline('fern_vertex'),
     drawPipeline('tree_vertex'),
     drawPipeline('flag_vertex'),
   ]);
-  const drawings = { grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag, pond, snow };
+  const drawings = { grass, leaves, sparks, rain, swing, hair, ferns, tree, flag, pond, snow };
 
   // Switch off the effects that this browser cannot run.
   const hasScratch = navigator.gpu.wgslLanguageFeatures?.has(SCRATCH_FEATURE) ?? false;
+  const controlOf = (name) => controls[EFFECTS[name].control ?? name];
   const supported = Object.keys(EFFECTS).filter((name) => {
     if (!EFFECTS[name].scratch || hasScratch) return true;
-    controls[name].checked = false;
-    controls[name].disabled = true;
-    controls[name].setAttribute('aria-describedby', 'notice');
-    document.querySelector('#notice').textContent = `Ropes, trees and the flag need a browser with the WGSL feature ${SCRATCH_FEATURE}.`;
+    const control = controlOf(name);
+    control.checked = false;
+    control.disabled = true;
+    control.setAttribute('aria-describedby', 'notice');
+    document.querySelector('#notice').textContent = `The tree, its swing and the flag need a browser with the WGSL feature ${SCRATCH_FEATURE}.`;
     return false;
   });
   const steps = {};
@@ -286,7 +291,7 @@ async function main() {
   });
   const groundGroup = sceneGroup(ground);
   const capsuleGroup = sceneGroup(capsule);
-  const standGroup = sceneGroup(stand);
+  const flagpoleGroup = sceneGroup(flagpole);
   const pondWallGroup = sceneGroup(pondWall);
 
   // Bake the stationary rock once before the first frame. The bake shader writes the grid
@@ -344,31 +349,37 @@ async function main() {
   Object.keys(GRIDS).forEach(resetGrid);
 
   // Simulation and drawing share a buffer for each effect. A zeroed buffer starts
-  // plants at rest and ropes, hair and the flag straight. Particles with zero lifetime
-  // spawn on the first update.
+  // plants at rest and hair and the flag straight, and pulls the swing to one side.
+  // Particles with zero lifetime spawn on the first update.
   const states = {};
-  function resize(name) {
-    const { stride, binding, count, drawReads = {} } = EFFECTS[name];
-    states[name]?.buffer.destroy();
-    const items = count();
-    const buffer = device.createBuffer({ label: name, size: items * stride, usage: GPUBufferUsage.STORAGE });
-    const group = (pipeline, slot, readsRock, reads = {}) => device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: sceneBuffer } },
-        { binding: slot, resource: { buffer } },
-        ...(readsRock ? [rockEntry] : []),
-        ...Object.entries(reads).map(([other, at]) => ({ binding: at, resource: { buffer: states[other].buffer } })),
-      ],
-    });
+  function restart(names) {
+    for (const name of names) {
+      states[name]?.buffer.destroy();
+      const items = EFFECTS[name].count();
+      const buffer = device.createBuffer({ label: name, size: items * EFFECTS[name].stride, usage: GPUBufferUsage.STORAGE });
+      states[name] = { items, buffer };
+    }
 
-    // Build the compute group for grid readers after the grid passes, once the latest buffer
-    // for each grid is known.
-    const step = GRID_READERS[name] ? null : group(steps[name], 1, ROCK.steps.includes(name));
-    const drawGroup = () => drawings[name] && group(drawings[name], binding, ROCK.drawings.includes(name), drawReads);
-    states[name] = { items, buffer, step, drawGroup, draw: drawGroup() };
+    // Reconnect every effect, because any of them may read a buffer that was just replaced.
+    for (const name of supported) {
+      const { binding, stepReads = {}, drawReads = {} } = EFFECTS[name];
+      const group = (pipeline, slot, readsRock, reads) => device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: sceneBuffer } },
+          { binding: slot, resource: { buffer: states[name].buffer } },
+          ...(readsRock ? [rockEntry] : []),
+          ...Object.entries(reads).map(([other, at]) => ({ binding: at, resource: { buffer: states[other].buffer } })),
+        ],
+      });
+
+      // Build the compute group for grid readers after the grid passes, once the latest buffer
+      // for each grid is known.
+      states[name].step = GRID_READERS[name] ? null : group(steps[name], 1, ROCK.steps.includes(name), stepReads);
+      states[name].draw = drawings[name] && group(drawings[name], binding, ROCK.drawings.includes(name), drawReads);
+    }
   }
-  supported.forEach(resize);
+  restart(supported);
   const readerGroup = (name) => device.createBindGroup({
     layout: steps[name].getBindGroupLayout(0),
     entries: [
@@ -388,12 +399,8 @@ async function main() {
     // motion.
     const { name, checked } = event.target;
     if (checked && GRIDS[name]) resetGrid(name);
-    if (checked && EFFECTS[name]) resize(name);
-
-    if (name === 'blades') resize('grass');
-
-    // Refresh the meadow binding without discarding individual blade motion.
-    if (name === 'meadow') states.grass.draw = states.grass.drawGroup();
+    if (checked) restart(supported.filter((effect) => controlOf(effect) === event.target));
+    if (name === 'blades') restart(['grass']);
     timer?.reset();
   });
 
@@ -545,7 +552,7 @@ async function main() {
     writeScene(dt, frame);
 
     const activeGrids = Object.keys(GRIDS).filter((name) => controls[name].checked);
-    const active = supported.filter((name) => name === 'grass' || controls[name].checked);
+    const active = supported.filter((name) => name === 'grass' || controlOf(name).checked);
     const encoder = device.createCommandEncoder();
     const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });
 
@@ -580,10 +587,10 @@ async function main() {
       depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
       timestampWrites: timer?.writes(2),
     });
-    const draw = (pipeline, group, vertices, instances = 1, firstInstance = 0) => {
+    const draw = (pipeline, group, vertices, instances = 1) => {
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, group);
-      pass.draw(vertices, instances, 0, firstInstance);
+      pass.draw(vertices, instances);
     };
     draw(ground, groundGroup, 6);
     draw(capsule, capsuleGroup, 24 * 17 * 6);
@@ -591,10 +598,9 @@ async function main() {
     if (activeGrids.includes('pond')) draw(pondWall, pondWallGroup, 36, 4);
     for (const name of activeGrids) draw(drawings[name], grids[name].draw[grids[name].newest], GRIDS[name].vertices);
 
-    // Draw transparent effects last, over everything solid. The stand's first part is the
-    // flagpole and the other three carry the ropes.
-    if (active.includes('flag')) draw(stand, standGroup, 6, 1);
-    if (active.includes('ropes')) draw(stand, standGroup, 6, 3, 1);
+    if (active.includes('flag')) draw(flagpole, flagpoleGroup, 6);
+
+    // Draw transparent effects last, over everything solid.
     const isTransparent = (name) => name === 'sparks' || name === 'rain';
     const drawn = active.filter((name) => drawings[name]);
     const order = [...drawn.filter((name) => !isTransparent(name)), ...drawn.filter(isTransparent)];

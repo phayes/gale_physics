@@ -62,8 +62,8 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 a frame, and what limits the length of a step.
 [Water, tracks and fields of grass](grids.md) explains effects that belong to a place.
 The [example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders)
-put everything together: grass, leaves, sparks, rain, ropes, hair, ferns, trees, a flag,
-a pond, snow and a rock that share a scene with one moving shape.
+put everything together: grass, leaves, sparks, rain, hair, ferns, a tree with a rope swing,
+a flag, a pond, snow and a rock that share a scene with one moving shape.
 
 Effects react to your scene, but never push back on it. For gameplay physics, use
 an engine such as Rapier or Jolt.

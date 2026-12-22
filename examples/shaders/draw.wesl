@@ -31,18 +31,18 @@ import package::pond::{
 };
 import package::rain::Drop;
 import package::rock::{rock_centre, rock_covers, rock_surface};
-import package::ropes::{points_per_rope, rope_anchor, rope_radius};
 import package::scene::{Scene, meadow_share, random};
 import package::snow::{snow_covers, snow_first, snow_level, snow_nearest_cell, snow_size, snow_spacing};
 import package::sparks::Spark;
-import package::trees::{TreePoint, points_per_tree, tree_parent, tree_radius};
+import package::swing::{points_per_swing, swing_has_knot, swing_origin, swing_radius};
+import package::tree::{TreePoint, first_leafy_point, tree_parent, tree_radius};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage> blade_states: array<SpringState_vec2f>;
 @group(0) @binding(2) var<storage> leaf_states: array<Leaf>;
 @group(0) @binding(3) var<storage> spark_states: array<Spark>;
 @group(0) @binding(4) var<storage> drop_states: array<Drop>;
-@group(0) @binding(5) var<storage> rope_points: array<ParticleState_3d>;
+@group(0) @binding(5) var<storage> swing_points: array<ParticleState_3d>;
 @group(0) @binding(6) var<storage> hair_points: array<ParticleState_3d>;
 @group(0) @binding(7) var<storage> frond_bends: array<SpringState_vec3f>;
 @group(0) @binding(8) var<storage> tree_points: array<TreePoint>;
@@ -203,30 +203,34 @@ fn round_light(index: u32) -> f32 {
     return 0.8 + 0.25 * corner(index).x;
 }
 
-// Draw the flagpole, then the two posts and the beam that carry the ropes.
 @vertex
-fn stand_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) part: u32) -> Vertex {
-    let left = rope_anchor(0u) - vec3f(0.3, 0.0, 0.0);
-    let right = rope_anchor(16u) + vec3f(0.3, 0.0, 0.0);
-    var ends = array<vec3f, 2>(left, right);
-    if part == 0u {
-        ends = array<vec3f, 2>(vec3f(flag_corner.x, 0.0, flag_corner.z), flag_corner + vec3f(0.0, 0.1, 0.0));
-    } else if part < 3u {
-        let top = select(left, right, part == 2u);
-        ends = array<vec3f, 2>(vec3f(top.x, 0.0, top.z), top);
-    }
-    let point = strip(index, ends[0], ends[1], vec2f(0.035));
+fn flagpole_vertex(@builtin(vertex_index) index: u32) -> Vertex {
+    let foot = vec3f(flag_corner.x, 0.0, flag_corner.z);
+    let point = strip(index, foot, flag_corner + vec3f(0.0, 0.1, 0.0), vec2f(0.035));
     return vertex(point, vec3f(0.42, 0.33, 0.24) * round_light(index), 1.0);
 }
 
-// Join each rope point to the next. Repeat the last point
-// to avoid drawing a link to the next rope.
+// Join each rope point to the next, then draw a ball of 8 by 12 squares around it. The ball is
+// a knot where the rope has one and shrinks to a point elsewhere.
 @vertex
-fn rope_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
-    let next = id + select(1u, 0u, id % points_per_rope == points_per_rope - 1u);
-    let anchor = rope_anchor(id / points_per_rope);
-    let point = strip(index, anchor + rope_points[id].position, anchor + rope_points[next].position, vec2f(rope_radius));
-    return vertex(point, vec3f(0.72, 0.58, 0.36) * round_light(index), 1.0);
+fn swing_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
+    const straw = vec3f(0.72, 0.58, 0.36);
+    let centre = swing_origin + swing_points[id].position;
+    if index < 6u {
+        let next = swing_origin + swing_points[min(id + 1u, points_per_swing - 1u)].position;
+        return vertex(strip(index, centre, next, vec2f(swing_radius(1u))), straw * round_light(index), 1.0);
+    }
+
+    // Wind dark grooves around the knot so it looks like coiled rope.
+    let square = index / 6u - 1u;
+    let place = 0.5 * (corner(index % 6u) + 1.0) + vec2f(f32(square % 12u), f32(square / 12u));
+    let around = 6.2831853 * place.x / 12.0;
+    let up = 3.1415927 * (place.y / 8.0 - 0.5);
+    let normal = vec3f(cos(up) * cos(around), sin(up), cos(up) * sin(around));
+    let radius = select(0.0, swing_radius(id), swing_has_knot(id));
+    let groove = 0.85 + 0.15 * cos(3.1415927 * (place.y + place.x / 3.0));
+    let light = 0.5 + 0.5 * max(dot(normal, sun), 0.0);
+    return vertex(centre + radius * normal, straw * groove * light, 1.0);
 }
 
 // Taper each strand towards its tip. Repeat the last
@@ -271,28 +275,27 @@ fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond
     return vertex(centre + side * out + along, green * (0.8 + 0.3 * t), 1.0);
 }
 
-// Draw the segment from the parent to this point. Add
-// eight leaves to each branch segment.
+// Draw the segment from the parent to this point. Add 150 leaves around each leafy segment.
 @vertex
-fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
-    let point = id % points_per_tree;
+fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) point: u32) -> Vertex {
     let parent = tree_parent(point);
-    let start = tree_points[id - point + parent].pose.translation;
-    let pose = tree_points[id].pose;
+    let start = tree_points[parent].pose.translation;
+    let pose = tree_points[point].pose;
     if index < 6u {
         let widths = vec2f(min(tree_radius(parent), 2.0 * tree_radius(point)), tree_radius(point));
         return vertex(strip(index, start, pose.translation, widths), vec3f(0.36, 0.26, 0.17) * round_light(index), 1.0);
     }
 
-    // Rotate the leaves with the branch. On the trunk, shrink each leaf to a point.
+    // Rotate the leaves with the branch. On bare wood, shrink each leaf to a point.
     let leaf = index / 6u;
-    let form = random(id, leaf, 18u);
-    let place = corner(index % 6u) * vec2f(0.035, 0.06) * select(0.0, 1.0, point >= 5u);
+    let form = random(point, leaf, 18u);
+    let place = corner(index % 6u) * vec2f(0.045, 0.075) * select(0.0, 1.0, point >= first_leafy_point);
     let rest_normal = normalize_or_zero_vec3f(form - 0.5);
     let rest_across = normalize_or_zero_vec3f(cross(rest_normal, vec3f(0.31, 0.89, 0.33)));
     let normal = quat_rotate(pose.rotation, rest_normal);
     let across = quat_rotate(pose.rotation, rest_across);
-    let centre = mix(start, pose.translation, form.x) + 0.12 * normal;
+    let from_wood = mix(0.05, 0.5, random(point, leaf, 19u).x);
+    let centre = mix(start, pose.translation, form.x) + from_wood * normal;
     let colour = mix(vec3f(0.20, 0.40, 0.10), vec3f(0.42, 0.56, 0.16), form.y);
     let corner_point = centre + across * place.x + cross(normal, across) * place.y;
     return vertex(corner_point, colour * (0.6 + 0.4 * abs(dot(normal, sun))), 1.0);

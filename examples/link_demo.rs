@@ -15,10 +15,10 @@ const SHADERS: [&str; 16] = [
     "leaves",
     "sparks",
     "rain",
-    "ropes",
     "hair",
     "ferns",
-    "trees",
+    "tree",
+    "swing",
     "flag",
     "pond",
     "snow",
@@ -29,12 +29,12 @@ const SHADERS: [&str; 16] = [
 ];
 
 // Each entry gives the effect name, invocations per workgroup and 32-bit words of
-// shared memory per workgroup. One group updates one object. Allow 3 words per rope
-// point, 7 per tree point and 6 per flag point plus
+// shared memory per workgroup. One group updates one object. Allow 7 words per tree
+// point, 3 per rope point and 6 per flag point plus
 // one word per 32 flag points for pins.
 const WORKGROUPS: [(&str, u32, u32); 3] = [
-    ("ropes", 32, 3 * 32),
-    ("trees", 32, 7 * 32),
+    ("tree", 64, 7 * 64),
+    ("swing", 32, 3 * 32),
     ("flag", 128, 6 * 512 + 16),
 ];
 

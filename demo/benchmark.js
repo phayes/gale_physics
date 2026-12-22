@@ -24,10 +24,13 @@ const rows = document.querySelector('tbody');
 // Effects from the demo. Each entry gives the shader, the number of elements, the bytes for each
 // and the elements that one workgroup updates. `meadow` turns on shared distant grass, which
 // skips the blades that the grid covers. Add the time of the meadow grid to compare.
+//
+// `reads` fills the buffer at binding 2 with floats, given as an offset and values. The ropes
+// hang from point 8 of a tree, and the trees feel the pull of a rope's first two points.
 const EFFECTS = [
-  { name: 'Ropes of 32 points', shader: 'ropes', entry: 'step_ropes', count: 256 * 32, stride: 32, perGroup: 32 },
+  { name: 'Ropes of 32 points', shader: 'swing', entry: 'step_swing', count: 256 * 32, stride: 32, perGroup: 32, reads: { floats: 64 * 16, at: 8 * 16 + 12, values: [3.95, 2.49, -2.45] } },
   { name: 'Flags of 512 points', shader: 'flag', entry: 'step_flag', count: 64 * 512, stride: 32, perGroup: 512 },
-  { name: 'Trees of 32 points', shader: 'trees', entry: 'step_trees', count: 256 * 32, stride: 64, perGroup: 32 },
+  { name: 'Trees of 64 points', shader: 'tree', entry: 'step_tree', count: 256 * 64, stride: 64, perGroup: 64, reads: { floats: 32 * 8, at: 8, values: [0, -0.07, 0] } },
   { name: 'Grass, every blade', shader: 'grass', entry: 'step_grass', count: 100000, stride: 16, perGroup: 64, rock: true },
   { name: 'Grass, near blades only', shader: 'grass', entry: 'step_grass', count: 100000, stride: 16, perGroup: 64, rock: true, meadow: true },
   { name: 'Grass, every blade', shader: 'grass', entry: 'step_grass', count: 1000000, stride: 16, perGroup: 64, rock: true },
@@ -47,7 +50,7 @@ async function loadText(path) {
   return response.text();
 }
 
-// Fill the demo's `Scene` with a 5 m/s wind and a capsule that moves through the field.
+// Fill the demo's `Scene` with a steady 5 m/s wind and a capsule in the middle of the field.
 function sceneData(hasMeadow) {
   const scene = new ArrayBuffer(SCENE_BYTES);
   const floats = new Float32Array(scene);
@@ -71,9 +74,9 @@ class Benchmark {
   constructor(device, constants) {
     this.device = device;
     this.constants = constants;
-    this.queries = device.createQuerySet({ type: 'timestamp', count: 2 });
-    this.resolved = device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-    this.readback = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    this.queries = device.createQuerySet({ type: 'timestamp', count: 2 * SAMPLES });
+    this.resolved = device.createBuffer({ size: 16 * SAMPLES, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    this.readback = device.createBuffer({ size: 16 * SAMPLES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   }
 
   async pipeline(shader, entryPoint) {
@@ -98,21 +101,26 @@ class Benchmark {
     });
   }
 
-  // Run `update` `repeats` times in one pass and return the milliseconds that the pass took.
-  async time(update, repeats) {
+  // Run `count` passes back to back, up to `SAMPLES`, with `repeats` updates in each. Return the
+  // milliseconds that each pass took, shortest first.
+  async time(update, repeats, count = 1) {
     const encoder = this.device.createCommandEncoder();
-    const pass = encoder.beginComputePass({
-      timestampWrites: { querySet: this.queries, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 },
-    });
-    for (let i = 0; i < repeats; i++) update(pass);
-    pass.end();
-    encoder.resolveQuerySet(this.queries, 0, 2, this.resolved, 0);
-    encoder.copyBufferToBuffer(this.resolved, 0, this.readback, 0, 16);
+    for (let i = 0; i < count; i++) {
+      const pass = encoder.beginComputePass({
+        timestampWrites: { querySet: this.queries, beginningOfPassWriteIndex: 2 * i, endOfPassWriteIndex: 2 * i + 1 },
+      });
+      for (let j = 0; j < repeats; j++) update(pass);
+      pass.end();
+    }
+    encoder.resolveQuerySet(this.queries, 0, 2 * count, this.resolved, 0);
+    encoder.copyBufferToBuffer(this.resolved, 0, this.readback, 0, 16 * count);
     this.device.queue.submit([encoder.finish()]);
+
     await this.readback.mapAsync(GPUMapMode.READ);
-    const [start, end] = new BigInt64Array(this.readback.getMappedRange().slice(0));
+    const stamps = new BigInt64Array(this.readback.getMappedRange().slice(0, 16 * count));
     this.readback.unmap();
-    return Number(end - start) / 1e6;
+    const passes = Array.from({ length: count }, (_, i) => Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6);
+    return passes.sort((a, b) => a - b);
   }
 
   // Warm up in short passes. Then double the repeats until the median pass fills the target time.
@@ -121,11 +129,9 @@ class Benchmark {
     for (let repeats = 1; ; repeats *= 2) {
       // Skip the full set of samples while a single pass is already too short.
       const isLast = repeats >= MOST_REPEATS;
-      if (!isLast && await this.time(update, repeats) < TARGET_MS) continue;
+      if (!isLast && (await this.time(update, repeats))[0] < TARGET_MS) continue;
 
-      const passes = [];
-      for (let i = 0; i < SAMPLES; i++) passes.push(await this.time(update, repeats));
-      passes.sort((a, b) => a - b);
+      const passes = await this.time(update, repeats, SAMPLES);
       const isRough = passes[SAMPLES >> 1] < TARGET_MS;
       if (isRough && !isLast) continue;
 
@@ -134,17 +140,24 @@ class Benchmark {
     }
   }
 
-  async effect({ shader, entry, count, stride, perGroup, rock, meadow }, rockBuffer) {
+  async effect({ shader, entry, count, stride, perGroup, reads, rock, meadow }, rockBuffer) {
     const pipeline = await this.pipeline(shader, entry);
-    const scene = this.buffer(SCENE_BYTES, GPUBufferUsage.UNIFORM, sceneData(meadow));
-    const states = this.buffer(count * stride, GPUBufferUsage.STORAGE);
-    const group = this.group(pipeline, { 0: scene, 1: states, ...(rock ? { 13: rockBuffer } : {}) });
+    const buffers = {
+      0: this.buffer(SCENE_BYTES, GPUBufferUsage.UNIFORM, sceneData(meadow)),
+      1: this.buffer(count * stride, GPUBufferUsage.STORAGE),
+    };
+    if (reads) {
+      const data = new Float32Array(reads.floats);
+      data.set(reads.values, reads.at);
+      buffers[2] = this.buffer(data.byteLength, GPUBufferUsage.STORAGE, data);
+    }
+    const group = this.group(pipeline, { ...buffers, ...(rock ? { 13: rockBuffer } : {}) });
     const result = await this.measure((pass) => {
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, group);
       pass.dispatchWorkgroups(Math.ceil(count / perGroup));
     });
-    [scene, states].forEach((buffer) => buffer.destroy());
+    Object.values(buffers).forEach((buffer) => buffer.destroy());
     return result;
   }
 
@@ -219,7 +232,11 @@ async function measureAll(adapter, device) {
   const benchmark = new Benchmark(device, JSON.parse(await loadText('generated/constants.json')));
   const rock = await benchmark.bakeRock();
   const results = [];
-  for (const entry of [...EFFECTS, ...GRIDS]) {
+
+  // Leave out the effects that share workgroup memory if this browser cannot run them.
+  const hasScratch = navigator.gpu.wgslLanguageFeatures?.has('unrestricted_pointer_parameters') ?? false;
+  const effects = EFFECTS.filter(({ shader }) => hasScratch || !benchmark.constants[shader]);
+  for (const entry of [...effects, ...GRIDS]) {
     status.textContent = `Measuring on ${gpu}: ${entry.name}`;
     const count = entry.count ?? entry.size ** 2;
     const result = { name: entry.name, count, ...await (entry.size ? benchmark.grid(entry) : benchmark.effect(entry, rock)) };

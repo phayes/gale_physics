@@ -37,10 +37,7 @@ sparks and rain.
 - Ropes, and cloth patches that fit in one workgroup.
 - Plants, with one spring per stem or frond.
 - Rigged trees, with several joints per branch, that output bone rotations.
-- Demos of ropes, hair, ferns, trees and a flag.
-
-Still to do: compare 32 and 64 points on a real generated tree, for looks and
-GPU time ([issue 4](https://github.com/phayes/gale_physics/issues/4)).
+- Demos of hair, ferns, a flag and a tree with a rope swing.
 
 ## 3. Surfaces that remember: done
 

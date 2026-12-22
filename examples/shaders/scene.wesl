@@ -8,7 +8,7 @@ import nibe_gpu::hash::integer::pcg3d;
 import nibe_gpu::sdf::gradient::sdf_capsule_grad_3d;
 
 /// Uniform data for one frame. Measure distances in metres and time in seconds. Match
-/// this layout when writing the buffer in `demo/main.js`.
+/// this layout when writing the buffer in `demo/main.js` and `demo/benchmark.js`.
 public struct Scene {
     /// Transforms world positions to clip space for drawing.
     view_projection: mat4x4f,

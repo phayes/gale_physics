@@ -42,7 +42,7 @@ public const flag_rows = 16u;
 
 /// World position of the top corner at the pole, in metres. The buffer stores each
 /// point's offset from this corner.
-public const flag_corner = vec3f(3.2, 2.3, 0.5);
+public const flag_corner = vec3f(-1.8, 2.3, -1.4);
 
 const spacing = 0.05;
 const cloth_radius = 0.015;
