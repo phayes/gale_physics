@@ -5,6 +5,7 @@
 import gale_physics::collision::contact::{ContactMaterial, contact_resolve_3d};
 import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_height_3d, surface_nearest_3d};
 import gale_physics::dynamics::particle::{ParticleState_3d, plate_step};
+import gale_physics::effects::soft_ground::GroundCell;
 import gale_physics::effects::water::WaterCell;
 import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::math::interpolation::bilinear_f32;
@@ -13,6 +14,7 @@ import nibe_gpu::rand::sample::sphere_direction;
 import nibe_gpu::transforms::quaternion::{quat_apply_rotation_vector, quat_rotate};
 import package::pond::{pond_covers, pond_grid_place, pond_level, pond_size, pond_spacing};
 import package::scene::{Scene, field_size, gravity, random, scene_surface};
+import package::snow::{snow_covers, snow_is_stored, snow_level, snow_nearest_cell, snow_slot, snow_spacing};
 
 /// A tumbling leaf. Each array element occupies 48 bytes.
 public struct Leaf {
@@ -29,6 +31,7 @@ public struct Leaf {
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read_write> leaves: array<Leaf>;
 @group(0) @binding(2) var<storage> pond_cells: array<WaterCell>;
+@group(0) @binding(3) var<storage> snow_cells: array<GroundCell>;
 
 // Approximate the leaf as a sphere of this radius in metres for contact.
 const leaf_radius = 0.02;
@@ -63,14 +66,40 @@ fn water_surface(point: vec3f) -> SurfaceSample_3d {
     let c01 = pond_cells[first + pond_size.x];
     let c11 = pond_cells[first + pond_size.x + 1u];
 
-    // Blend their heights and velocities. The slope comes from the same four heights.
+    // Blend their heights and velocities. The velocity leaves out water that the capsule
+    // lifts directly, which hardly matters for a leaf. The slope comes from the same four
+    // heights. Past the outermost centres the water is level.
     let height = pond_level + bilinear_f32(c00.height, c10.height, c01.height, c11.height, t);
     let velocity = bilinear_f32(c00.velocity, c10.velocity, c01.velocity, c11.velocity, t);
     let slope = vec2f(
         mix(c10.height - c00.height, c11.height - c01.height, t.y),
         mix(c01.height - c00.height, c11.height - c10.height, t.x),
     ) / pond_spacing;
-    return surface_from_height_3d(point.y - height, slope, vec3f(0.0, velocity, 0.0));
+    let between = (place > vec2f(0.0)) & (place < vec2f(pond_size - 1u));
+    return surface_from_height_3d(point.y - height, select(vec2f(0.0), slope, between), vec3f(0.0, velocity, 0.0));
+}
+
+// Return the height of the snow above the ground in one cell. Cells past the edge repeat the
+// outermost.
+fn snow_height(cell: vec2i) -> f32 {
+    let inside = snow_nearest_cell(cell);
+    if snow_is_stored(scene.snow_window, inside) {
+        return snow_level + snow_cells[snow_slot(inside)].height;
+    }
+    return snow_level;
+}
+
+// Sample the snow's surface at a point above or below it.
+fn snow_surface(point: vec3f) -> SurfaceSample_3d {
+    let place = point.xz / snow_spacing - 0.5;
+    let low = vec2i(floor(place));
+    let t = place - floor(place);
+    let c00 = snow_height(low);
+    let c10 = snow_height(low + vec2i(1, 0));
+    let c01 = snow_height(low + vec2i(0, 1));
+    let c11 = snow_height(low + vec2i(1, 1));
+    let slope = vec2f(mix(c10 - c00, c11 - c01, t.y), mix(c01 - c00, c11 - c10, t.x)) / snow_spacing;
+    return surface_from_height_3d(point.y - bilinear_f32(c00, c10, c01, c11, t), slope, vec3f(0.0));
 }
 
 // Update one leaf. Hold its orientation fixed during travel, then apply spin.
@@ -85,8 +114,9 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
 
-    // Fade out the wind within a metre of the ground or water so a leaf can settle.
-    let floor_height = select(0.0, pond_level, pond_covers(scene, leaf.position.xz));
+    // Fade out the wind within a metre of the ground, water or snow so a leaf can settle.
+    var floor_height = select(0.0, pond_level, pond_covers(scene, leaf.position.xz));
+    floor_height = select(floor_height, snow_level, snow_covers(scene, leaf.position.xz));
     let shelter = smoothstep(leaf_radius, 1.0, leaf.position.y - floor_height);
     let wind = shelter * wind_velocity(leaf.position, scene.wind);
 
@@ -96,10 +126,12 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     state = plate_step(state, gravity, wind, normal, flat_drag_rate, edge_drag_rate, scene.dt);
 
     // Resolve contact at the new position. Start flattening the leaf within two radii
-    // of the ground, water or capsule.
+    // of the ground, water, snow or capsule.
     var surface = scene_surface(scene, state.position);
     if pond_covers(scene, state.position.xz) {
         surface = surface_nearest_3d(water_surface(state.position), surface);
+    } else if snow_covers(scene, state.position.xz) {
+        surface = surface_nearest_3d(snow_surface(state.position), surface);
     }
     let landed = surface.distance < 2.0 * leaf_radius;
     let material = ContactMaterial(

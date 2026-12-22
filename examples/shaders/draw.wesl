@@ -3,6 +3,7 @@
 
 import gale_physics::dynamics::particle::ParticleState_3d;
 import gale_physics::effects::grass::grass_curve;
+import gale_physics::effects::soft_ground::GroundCell;
 import gale_physics::effects::water::WaterCell;
 import nibe_gpu::animation::spring::{SpringState_vec2f, SpringState_vec3f};
 import nibe_gpu::curve::bezier::{quadratic_bezier_point_vec3f, quadratic_bezier_tangent_vec3f};
@@ -20,6 +21,16 @@ import package::pond::{pond_covers, pond_level, pond_low, pond_size, pond_spacin
 import package::rain::Drop;
 import package::ropes::{points_per_rope, rope_anchor, rope_radius};
 import package::scene::{Scene, random};
+import package::snow::{
+    snow_covers,
+    snow_first,
+    snow_is_stored,
+    snow_level,
+    snow_nearest_cell,
+    snow_size,
+    snow_slot,
+    snow_spacing
+};
 import package::sparks::Spark;
 import package::trees::{TreePoint, points_per_tree, tree_parent, tree_radius};
 
@@ -34,6 +45,7 @@ import package::trees::{TreePoint, points_per_tree, tree_parent, tree_radius};
 @group(0) @binding(8) var<storage> tree_points: array<TreePoint>;
 @group(0) @binding(9) var<storage> flag_points: array<ParticleState_3d>;
 @group(0) @binding(10) var<storage> pond_cells: array<WaterCell>;
+@group(0) @binding(11) var<storage> snow_cells: array<GroundCell>;
 
 // Keep the world position for haze and the projected position for rasterization.
 struct Vertex {
@@ -99,8 +111,8 @@ fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blad
     let across = normalize_or_zero_vec3f(cross(tangent, scene.camera - point));
     let half_width = 0.007 * (1.0 - t) * select(-1.0, 1.0, index % 2u == 1u);
 
-    // Shrink blades that would grow through the pool to a point.
-    if pond_covers(scene, shape.root.xz) {
+    // Shrink blades that would grow through the pool or the snow to a point.
+    if is_covered(shape.root.xz) {
         return vertex(shape.root, vec3f(0.0), 1.0);
     }
 
@@ -211,8 +223,8 @@ fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond
     let stem = frond_stem(frond);
     let base = frond_base(frond);
 
-    // Shrink ferns that would grow through the pool to a point.
-    if pond_covers(scene, base.xz) {
+    // Shrink ferns that would grow through the pool or the snow to a point.
+    if is_covered(base.xz) {
         return vertex(base, vec3f(0.0), 1.0);
     }
     let turn = quat_from_rotation_vector(frond_bends[frond].position);
@@ -286,13 +298,16 @@ fn pond_height(cell: vec2i) -> f32 {
     return pond_cells[flatten_2d(inside, pond_size)].height;
 }
 
-// Stretch a mesh between the centres of the cells and shade it by its slope.
+// Stretch a mesh between the centres of the cells and shade it by its slope. The outermost
+// vertices move out to the walls.
 @vertex
 fn pond_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let square = index / 6u;
     let across = pond_size.x - 1u;
     let cell = vec2i(vec2u(square % across, square / across) + vec2u(corner(index % 6u) * 0.5 + 0.5));
-    let place = pond_low + (vec2f(cell) + 0.5) * pond_spacing;
+    let to_wall = select(vec2f(0.0), vec2f(0.5), cell == vec2i(pond_size) - 1)
+        - select(vec2f(0.0), vec2f(0.5), cell == vec2i(0));
+    let place = pond_low + (vec2f(cell) + 0.5 + to_wall) * pond_spacing;
     let point = vec3f(place.x, pond_level + pond_height(cell), place.y);
 
     // Slopes tilt the normal, which changes how much sky and sun the water reflects.
@@ -343,6 +358,51 @@ fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) 
     const top = pond_level + 0.05;
     let point = vec3f(centre.x, 0.5 * top, centre.y) + place * vec3f(half_size.x, 0.5 * top, half_size.y);
     return vertex(point, vec3f(0.46, 0.44, 0.40) * (0.55 + 0.45 * max(dot(normal, sun), 0.0)), 1.0);
+}
+
+// Returns the snow's height above the ground in one cell. Cells past the edge repeat the
+// outermost.
+fn snow_height(cell: vec2i) -> f32 {
+    let inside = snow_nearest_cell(cell);
+    if snow_is_stored(scene.snow_window, inside) {
+        return snow_level + snow_cells[snow_slot(inside)].height;
+    }
+    return snow_level;
+}
+
+// Stretch a mesh between the centres of the cells. One more row of vertices all around drops
+// to the ground and closes the sides.
+@vertex
+fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
+    let square = index / 6u;
+    let across = u32(snow_size.x) + 1u;
+    let offset = vec2i(vec2u(square % across, square / across) + vec2u(corner(index % 6u) * 0.5 + 0.5)) - 1;
+    let cell = snow_first + offset;
+    let inside = snow_nearest_cell(cell);
+
+    // Move the outermost vertices of the surface and those on the ground to the edge.
+    let to_edge = select(vec2f(0.0), vec2f(0.5), offset >= snow_size - 1)
+        - select(vec2f(0.0), vec2f(0.5), offset <= vec2i(0));
+    let place = (vec2f(inside) + 0.5 + to_edge) * snow_spacing;
+    let is_side = any(cell != inside);
+    let point = vec3f(place.x, select(snow_height(cell), 0.0, is_side), place.y);
+
+    // Hollows get a blue tint, because only the sky lights them.
+    let slope = central_gradient_2d(
+        snow_height(cell - vec2i(1, 0)),
+        snow_height(cell + vec2i(1, 0)),
+        snow_height(cell - vec2i(0, 1)),
+        snow_height(cell + vec2i(0, 1)),
+        vec2f(snow_spacing),
+    );
+    let normal = normalize(vec3f(-slope.x, 1.0, -slope.y));
+    let light = max(dot(normal, sun), 0.0) * (1.0 - 1.5 * max(snow_level - point.y, 0.0));
+    return vertex(point, mix(vec3f(0.42, 0.50, 0.64), vec3f(0.95, 0.96, 0.98), light), 1.0);
+}
+
+// Returns whether the pond or the snow covers the ground at a place.
+fn is_covered(place: vec2f) -> bool {
+    return pond_covers(scene, place) || snow_covers(scene, place);
 }
 
 // Apply the same distance haze to every object in the scene.

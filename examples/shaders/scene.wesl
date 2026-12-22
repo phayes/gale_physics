@@ -30,6 +30,10 @@ public struct Scene {
     has_pond: u32,
     /// Wind shared by all effects after advancing it once for this frame.
     wind: Wind,
+    /// First cell of the window that stores the snow's marks after this frame.
+    snow_window: vec2i,
+    /// 1 while the snow is switched on, otherwise 0.
+    has_snow: u32,
 }
 
 /// Uniform data for one step of an effect that runs on a grid. These effects run a fixed
@@ -44,6 +48,8 @@ public struct GridStep {
     index: u32,
     /// 1 while it rains, otherwise 0.
     raining: u32,
+    /// First cell of the window that stored the snow's marks after the step before.
+    old_snow_window: vec2i,
 }
 
 /// Side length in metres of the square field centred at the origin.

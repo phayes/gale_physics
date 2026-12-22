@@ -39,7 +39,8 @@ public fn pond_grid_place(place: vec2f) -> vec2f {
 const water = WaterMaterial(1.6, 0.5);
 
 // Add up the parts of the column that the capsule fills. Two samples, each for one half of
-// the depth, follow its rounded lower end.
+// the depth, follow its rounded lower end. Count only half of the result. The capsule stands
+// on the bottom, and the whole of it would leave a hole through the pool behind it.
 fn filled(centre: vec2f, seconds_ago: f32) -> f32 {
     const part = 0.5 * pond_level;
     var total = 0.0;
@@ -47,7 +48,7 @@ fn filled(centre: vec2f, seconds_ago: f32) -> f32 {
         let point = vec3f(centre.x, (f32(i) + 0.5) * part, centre.y);
         total += water_filled(past_capsule_surface(scene, point, seconds_ago).distance, part, part);
     }
-    return total;
+    return 0.5 * total;
 }
 
 // Update one cell. Walls surround the pool, so a missing neighbour has the cell's own

@@ -29,15 +29,19 @@ const EFFECTS = {
 // order. All steps are equally long, so a frame runs as many as fit into its time.
 const GRIDS = {
   pond: { passes: ['step_pond'], stride: 12, binding: 10, size: [128, 128], vertices: 127 * 127 * 6 },
+  snow: { passes: ['press_snow', 'spread_snow', 'spread_snow'], stride: 20, binding: 11, size: [128, 128], vertices: 201 * 161 * 6 },
 };
 const GRID_DT = 1 / 120;
-const GRID_STEP_BYTES = 16;
+const GRID_STEP_BYTES = 24;
+
+// Match `snow_spacing` in `snow.wesl`.
+const SNOW_SPACING = 0.04;
 
 // Other effects that read the cells of a grid, with the binding in their compute shader.
-const GRID_READERS = { leaves: { pond: 2 } };
+const GRID_READERS = { leaves: { pond: 2, snow: 3 } };
 
 const SCRATCH_FEATURE ='unrestricted_pointer_parameters';
-const SCENE_BYTES = 208;
+const SCENE_BYTES = 224;
 const SAMPLES = 4;
 const MAX_FRAME_DT = 1 / 30;
 
@@ -224,11 +228,12 @@ async function main() {
     })));
   }));
 
-  const [ground, capsule, pondWall, pond, stand, grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag] = await Promise.all([
+  const [ground, capsule, pondWall, pond, snow, stand, grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag] = await Promise.all([
     drawPipeline('ground_vertex'),
     drawPipeline('capsule_vertex'),
     drawPipeline('pond_wall_vertex'),
     drawPipeline('pond_vertex'),
+    drawPipeline('snow_vertex'),
     drawPipeline('stand_vertex'),
     drawPipeline('grass_vertex', 'triangle-strip'),
     drawPipeline('leaf_vertex'),
@@ -240,7 +245,7 @@ async function main() {
     drawPipeline('tree_vertex'),
     drawPipeline('flag_vertex'),
   ]);
-  const drawings = { grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag, pond };
+  const drawings = { grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag, pond, snow };
 
   // Switch off the effects that this browser cannot run.
   const hasScratch = navigator.gpu.wgslLanguageFeatures?.has(SCRATCH_FEATURE) ?? false;
@@ -373,11 +378,13 @@ async function main() {
   controls.wind.addEventListener('input', showSpeed);
   showSpeed();
 
-  // Match the field order and alignment of `Scene` in `scene.wesl`. The two views let
+  // Match the field order and alignment of `Scene` in `scene.wesl`. The three views let
   // us write integers and floats into the same buffer without converting between them.
   const scene = new ArrayBuffer(SCENE_BYTES);
   const floats = new Float32Array(scene);
   const integers = new Uint32Array(scene);
+  const signed = new Int32Array(scene);
+  let snowWindow = [0, 0];
   const drift = [0, 0, 0];
   const period = 64;
   function writeScene(dt, frame) {
@@ -401,6 +408,8 @@ async function main() {
     integers[43] = 7;
     integers.set([10, 10, 10], 44);
     integers.set([40, 40, 40], 48);
+    signed.set(snowWindow, 52);
+    integers[54] = Number(controls.snow.checked);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -413,11 +422,17 @@ async function main() {
     const count = Math.min(Math.floor(gridTime / GRID_DT), mostSteps);
     gridTime -= count * GRID_DT;
     if (!count) return 0;
+
+    // Centre the snow's window on the capsule. Move it only in frames with a step, because
+    // the first step carries the marks over from the old window.
+    const oldWindow = snowWindow;
+    snowWindow = [walker.x, walker.z].map((v, i) => Math.floor(v / SNOW_SPACING) - GRIDS.snow.size[i] / 2);
     const data = new ArrayBuffer(stepSpacing * count);
     for (let i = 0; i < count; i++) {
       const secondsAgo = gridTime + (count - 1 - i) * GRID_DT;
       new Float32Array(data, i * stepSpacing, 2).set([GRID_DT, secondsAgo]);
       new Uint32Array(data, i * stepSpacing + 8, 2).set([gridSteps++, Number(controls.rain.checked)]);
+      new Int32Array(data, i * stepSpacing + 16, 2).set(i ? snowWindow : oldWindow);
     }
     device.queue.writeBuffer(stepBuffer, 0, data);
     return count;
@@ -461,8 +476,8 @@ async function main() {
     walker.vz = (step[1] * reach) / dt;
     walker.x += step[0] * reach;
     walker.z += step[1] * reach;
-    writeScene(dt, frame);
     const gridCount = writeGridSteps(dt);
+    writeScene(dt, frame);
 
     const activeGrids = Object.keys(GRIDS).filter((name) => controls[name].checked);
     const active = supported.filter((name) => name === 'grass' || controls[name].checked);
