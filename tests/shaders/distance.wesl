@@ -1,4 +1,5 @@
-// Solve separate links and record how far each one is from its rest length.
+// Correct each link towards its rest length of 0.1 and record the remaining
+// length error and stored energy.
 
 import gale_physics::constraints::distance::{
     PointPair_3d,

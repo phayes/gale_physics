@@ -30,7 +30,8 @@ fn test_distance_error() -> vec4<bool> {
     );
 }
 
-// The direction is lost between separations of 2^-50 and 2^-52.
+// A separation of 2^-50 still gives direction +y. At 2^-52 the points are too
+// close to define a direction, so expect the zero vector.
 @expects(vec2(true))
 fn test_distance_error_direction_cutoff() -> vec2<bool> {
     let near = distance_error_3d(PointPair_3d(vec3f(0.0), vec3f(0.0, 8.881784197001252e-16, 0.0)), 1.0);
@@ -41,7 +42,8 @@ fn test_distance_error_direction_cutoff() -> vec2<bool> {
     );
 }
 
-// Changing the length by 2 either way with compliance 0.25 stores 4 / 0.5 = 8.
+// Stretching or compressing by 2 at compliance 0.25 stores the same energy, 2^2
+// / (2 * 0.25) = 4 / 0.5 = 8.
 @expects(vec2(true))
 fn test_distance_energy() -> vec2<bool> {
     let points = PointPair_3d(vec3f(1.0), vec3f(4.0, 1.0, 5.0));
@@ -51,8 +53,9 @@ fn test_distance_energy() -> vec2<bool> {
     );
 }
 
-// A rigid link of length 5 must shrink to 1. Inverse masses 1 and 3 share the 4 units as
-// 1 and 3. Growing from 5 to 9 moves the points the other way.
+// Shortening a rigid link from 5 to 1 moves the ends together by 4. Inverse
+// masses 1 and 3 split that distance into 1 and 3. Lengthening the link from 5
+// to 9 reverses both movements.
 @expects(vec2(true))
 fn test_distance_xpbd_rigid() -> vec2<bool> {
     let points = PointPair_3d(vec3f(0.0), vec3f(3.0, 0.0, 4.0));
@@ -88,10 +91,10 @@ fn test_distance_xpbd_pinned_and_coincident() -> vec4<bool> {
     );
 }
 
-// Hang a point of mass 0.5 from a fixed hook on a link of length 1 and compliance 0.01.
-// It should settle 9.8 * 0.5 * 0.01 = 0.049 below the rest length. Drag of 4 per second
-// calms the bounce. Each step it also scales the speed gained from gravity by
-// exp(-4 / 600), which leaves 0.04867.
+// A mass of 0.5 hangs from a fixed hook on a link of rest length 1. At
+// compliance 0.01, its weight stretches the link by 9.8 * 0.5 * 0.01 = 0.049.
+// Drag of 4 per second damps the bounce and scales each step's velocity gain
+// from gravity by exp(-4 / 600). That reduces the final stretch to 0.04867.
 @expects(vec2(true))
 fn test_distance_xpbd_hanging_weight_settles() -> vec2<bool> {
     let dt = 1.0 / 600.0;

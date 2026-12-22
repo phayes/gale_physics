@@ -1,5 +1,5 @@
-// Unless stated otherwise, the parent segment points up at rest and the child belongs one
-// unit to its side along x.
+// Unless stated otherwise, the parent segment points up at rest and the child
+// extends one unit along x from the parent's tip.
 
 import gale_physics::constraints::bend::PointTriple_3d;
 import gale_physics::constraints::shape::{
@@ -21,15 +21,17 @@ fn same(points: PointTriple_3d, a: vec3f, b: vec3f, c: vec3f) -> bool {
         && approx_eq_abs_vec3f(points.c, c, tolerance);
 }
 
-// Returns where the child belongs relative to `b` when the parent has offset `parent`.
+// Returns the child's expected offset from `b` for a parent segment with
+// displacement `parent`.
 fn child_place(parent: vec3f) -> vec3f {
     let points = PointTriple_3d(vec3f(1.0), vec3f(1.0) + parent, vec3f(1.0) + parent);
     return -shape_error_3d(points, side_twig());
 }
 
-// An upright parent leaves the child along x. When the parent lies along x, a quarter
-// turn, the child points down. Leaning along z does not move it. Past a quarter turn, the
-// parent (0.6, -0.8, 0) turns the child to (-0.8, -0.6, 0). Lengths make no difference.
+// With the parent upright, the child points along x. A quarter turn towards x
+// points the child down. Tilting the parent towards z leaves the child
+// unchanged. Beyond a quarter turn, parent direction (0.6, -0.8, 0) gives child
+// direction (-0.8, -0.6, 0). Segment lengths do not affect the turn.
 @expects(vec4(true))
 fn test_shape_error_follows_parent() -> vec4<bool> {
     return vec4(
@@ -68,11 +70,12 @@ fn test_shape_energy() -> bool {
     return abs(shape_energy_3d(raised_twig(), side_twig(), 0.25) - 2.0) <= 1e-5;
 }
 
-// Raising the child by a small s has the same effect as tilting the parent's top by s
-// along x, because the child is as long as the parent. So the error grows at rates
-// a: (-1, 0, 0), b: (1, -1, 0) and c: (0, 1, 0), with a weight of 1 + 2 + 1 = 4 for unit
-// masses. A rigid solve moves the points by -1/4 of these. Compliance 1 with dt 0.5 adds 4
-// and halves that.
+// The parent and child have equal lengths, so raising the child by a small s
+// changes the error as much as tilting the parent's top by s along x. The error
+// gradients at a, b and c are (-1, 0, 0), (1, -1, 0) and (0, 1, 0). For unit
+// masses their squared lengths give weight 1 + 2 + 1 = 4. A rigid solve moves
+// each point by -1/4 of its gradient. Compliance 1 at dt = 0.5 adds 4 to the
+// denominator, halving each move.
 @expects(vec2(true))
 fn test_shape_xpbd_side_twig() -> vec2<bool> {
     let rigid = shape_xpbd_3d(raised_twig(), vec3f(1.0), side_twig(), 0.0, 0.5);
@@ -124,10 +127,10 @@ fn test_shape_xpbd_pinned() -> vec3<bool> {
     );
 }
 
-// The child points almost straight away from where only `a` can turn it. The gradient at
-// `a` is about 1/1024, which would send it 1024 units away for a rigid solve. It may move
-// by the parent's length of 1, along x. The same limit holds for a point of mass 2^50 with
-// a child of length 2^-35, where the unlimited multiplier would not fit in an f32.
+// Only `a` can move, and moving it barely changes the error. Its gradient is
+// about 1/1024, so a rigid solve would move it 1024 units. Limit the move along
+// x to the parent's length of 1. The same limit must hold for mass 2^50 and
+// child length 2^-35, even though the uncapped multiplier would overflow f32.
 @expects(vec2(true))
 fn test_shape_xpbd_limits_turn() -> vec2<bool> {
     let points = PointTriple_3d(vec3f(0.0), vec3f(0.0, 1.0, 0.0), vec3f(2.0, 1.0009765625, 0.0));
@@ -143,9 +146,10 @@ fn test_shape_xpbd_limits_turn() -> vec2<bool> {
     );
 }
 
-// The child of a parent that points down, 0.0001 or 0.1 radians from the opposite of its
-// rest direction, must settle in its place within 60 rigid solves. The points must not
-// fly away on the way, and the child must start far from its place.
+// The parent points almost opposite its rest direction, about 0.0001 or 0.1
+// radians off. The child's error must start above 0.5 and fall to at most 1e-3
+// in 60 rigid solves. Every point must stay within
+// 4 units of the origin throughout.
 @expects(vec2(true))
 fn test_shape_xpbd_folded_back() -> vec2<bool> {
     var ok = vec2(false);
@@ -164,10 +168,10 @@ fn test_shape_xpbd_folded_back() -> vec2<bool> {
     return ok;
 }
 
-// A twig that hangs back along its stem, on a fixed root. If the twig did not push back on
-// the stem, this plant would shake harder and harder without any wind. Push both free
-// points at 1 unit per second. They must move, then come to rest in the original shape
-// within 4 s, with no drag.
+// The twig folds back along a stem with a fixed root. Without a force from the
+// twig back onto the stem, oscillations would grow even in still air. Push both
+// free points at 1 unit per second. They must move and then settle into the
+// original shape within 4 s without drag.
 @expects(vec2(true))
 fn test_shape_drooping_twig_settles() -> vec2<bool> {
     let dt = 1.0 / 600.0;

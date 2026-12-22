@@ -19,8 +19,8 @@ struct PlantJoint {
     spring: SpringParams,
     // Where the joint is relative to its parent at rest.
     base: vec3f,
-    // Index of the parent, always smaller than the joint's own. Joint 0 is its own parent
-    // and never moves.
+    // Parent index. The fixed root (joint 0) points to itself. Every other
+    // joint has a parent with a smaller index.
     parent: u32,
 }
 
@@ -39,7 +39,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     let joint = joints[id.x];
 
-    // Combine the turns of all joints below this one.
+    // Follow the parents to the root, combining their rotations and offsets.
     var parent = Similarity(vec4f(0.0, 0.0, 0.0, 1.0), vec3f(0.0), 1.0);
     for (var next = joint.parent; next != 0u; next = joints[next].parent) {
         parent = similarity_compose(joint_turn(next), parent);

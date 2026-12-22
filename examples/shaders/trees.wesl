@@ -25,11 +25,12 @@ import nibe_gpu::transforms::quaternion::quat_identity;
 import package::scene::{Scene, capsule_surface, random};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
-/// One point of a tree and the bone that ends there. Each array element occupies 64 bytes.
+/// State of one tree point and the segment (bone) connecting it to its parent. Each
+/// point takes 64 bytes.
 public struct TreePoint {
-    /// How the bone is bent, and how fast that changes.
+    /// Bend of the segment and its rate of change.
     state: SpringState_vec3f,
-    /// Where the point is in world space, in metres, for drawing.
+    /// World position in metres and rotation used to draw the segment.
     pose: Similarity,
 }
 
@@ -48,7 +49,8 @@ const wind_drag_rate = 1.5;
 const wood_stiffness = 5e8;
 const wood_density = 700.0;
 
-/// Returns the number of a point's parent. Every parent comes before its children.
+/// Returns the parent index. The root is its own parent. All other parents have smaller
+/// indices than their children.
 @must_use
 public fn tree_parent(point: u32) -> u32 {
     if point < trunk_points || (point - trunk_points) % 3u != 0u {
@@ -87,14 +89,15 @@ fn tree_offset(tree: u32, point: u32) -> vec3f {
     return vec3f(cos(angle), rise, sin(angle)) * mix(0.26, 0.36, form.y);
 }
 
-// Returns everything the solver needs to know about a point.
+// Returns the point's attachment, mass and bending properties for the simulation.
 fn describe_point(tree: u32, point: u32) -> RiggedTreePoint {
     let offset = tree_offset(tree, point);
     let bone_length = length(offset);
     let radius = tree_radius(point);
 
-    // A round rod that is held at one end gives length^3 / (3 * stiffness * pi / 4 * radius^4)
-    // at the other. The mass is that of the bone, and the thin tips carry some leaves.
+    // Model each segment as a round rod fixed at one end. Its tip deflects by length^3
+    // / (3 * stiffness * pi / 4 * radius^4) per unit of sideways force. Add 0.02 kg to
+    // each segment to account for leaves near the tips.
     let compliance = bone_length * bone_length * bone_length / (2.36 * wood_stiffness * pow(radius, 4.0));
     let mass = wood_density * 3.14 * radius * radius * bone_length + 0.02;
     return RiggedTreePoint(offset, tree_parent(point), mass, compliance, 0.12, 0.7);
@@ -112,8 +115,8 @@ fn step_trees(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         state = tree_points[slot].state;
     }
 
-    // Catch the wind where each point is. `sail` replaces the mass here, in kilograms, because
-    // light leaves catch far more wind than a heavy trunk.
+    // Sample the wind at each point. Use `sail` in kilograms in place of the segment's
+    // mass for wind drag so leafy branches catch more wind than the heavier trunk.
     let tree = rigged_tree_begin(points_per_tree, ctx);
     let links = rigged_tree_connect(tree, point, ctx);
     let start = rigged_tree_pose(tree, links, point, state.position, root, ctx);

@@ -1,8 +1,7 @@
-//! Simulate a rope, cable or long strand, with one workgroup working on one rope.
+//! Simulate a rope, cable or long strand with one workgroup per rope.
 //!
-//! Each invocation looks after one point. The points live in the workgroup's scratch
-//! memory while the solver runs, so neighbours can see each other's changes without
-//! going through a storage buffer.
+//! Each point belongs to one invocation. The workgroup shares positions through
+//! scratch memory so each invocation can read its neighbours' updated positions.
 //!
 //! ```wesl
 //! import gale_physics::effects::rope::{
@@ -35,19 +34,21 @@
 //!
 //! ### Keep positions near the origin
 //!
-//! Store positions relative to a point near the rope, such as its fixed end. The distance
-//! that a point moves in one short step is tiny, and is lost when its coordinates are
-//! large. With gravity of 9.8, a resting rope never starts to fall at coordinates above
-//! about 128 with 1200 steps per second, or 512 with 600. Stay well below that: at 100 the
-//! motion is already several percent off.
+//! Measure positions from a point near the rope, such as its fixed end. At large
+//! coordinates, rounding can erase an entire step's motion. With gravity of 9.8, a
+//! resting rope never starts to fall above about 128 at 1200 steps per second, or 512
+//! at 600 steps per second. Stay well below these limits. At 100 the motion is
+//! already off by several percent.
 //!
 //! ### Step length
 //!
-//! Each solve passes tension along only part of the rope, so a hanging rope stretches a
-//! little more than its material says. The extra stretch grows with the number of points,
-//! and falls to about a quarter when the step halves. For a rope with rigid links and
-//! equal masses that bends freely, with points 0.1 apart and gravity of 9.8, it is about
-//! as follows. High bending stiffness adds up to half as much again.
+//! Each solve carries tension only partway along the rope. A hanging rope therefore
+//! stretches more than its material settings predict. More points increase this extra
+//! stretch. Halving the step reduces it to about a quarter.
+//!
+//! The table estimates the extra stretch for rigid links, equal masses, free bending,
+//! points 0.1 apart and gravity of 9.8. High bending stiffness can add up to half as
+//! much again.
 //!
 //! | Points | 600 steps per second | 1200 steps per second |
 //! |---|---|---|
@@ -91,8 +92,8 @@ public struct Rope {
     allocation: Allocation,
 }
 
-/// The masses that one invocation needs for its share of the solve. Create it with
-/// `rope_share_masses`. It differs between invocations.
+/// Inverse masses for one invocation's links and bends. Each invocation must use its
+/// own result from `rope_share_masses`.
 public struct RopeMasses {
     /// Inverse masses of this invocation's point and of the next two. Zero for points past
     /// the end of the rope.
@@ -103,7 +104,7 @@ public struct RopeMasses {
 public struct RopeMaterial {
     /// Distance between neighbouring points at rest. Must be nonnegative.
     spacing: f32,
-    /// Length that each link gives per unit of force. Zero makes it rigid.
+    /// Change in link length per unit of force. Zero makes the link rigid.
     stretch_compliance: f32,
     /// Inverse bending stiffness. See `gale_physics::constraints::bend` for how to choose
     /// it. Zero makes the rope as straight as one solve per step allows.
@@ -112,10 +113,12 @@ public struct RopeMaterial {
 
 /// Reserves scratch memory for a rope of `count` points. Collective.
 ///
-/// `count` must be from 1 to `WORKGROUP_SIZE` and the same in every invocation. Any other
-/// count fails without being reported as missing memory. Check `rope_ok` before using
-/// results. Store every point before the first solve, because the memory starts with
-/// unknown contents. Call `rope_end` when finished, also when `rope_ok` is false.
+/// Every invocation must pass the same `count`, from 1 to `WORKGROUP_SIZE`. Counts
+/// outside this range fail without reporting a memory shortage. Check `rope_ok`
+/// before using results.
+///
+/// Scratch memory starts with unknown contents. Store every point before the first
+/// solve. Always call `rope_end` when finished, even if `rope_ok` is false.
 @must_use
 public fn rope_begin(count: u32, ctx: WorkgroupContext) -> Rope {
     // A request for zero words fails without counting as a shortage.
@@ -131,13 +134,14 @@ public fn rope_ok(rope: Rope) -> bool {
     return point_count(rope) > 0u;
 }
 
-/// Tells each invocation the masses of the points after its own, and returns what
-/// `rope_relax_xpbd` needs. Collective. Call it once after `rope_begin`, and again only when
-/// a mass changes. It overwrites the positions, so store every point afterwards.
+/// Returns the inverse masses of this invocation's point and the next two points for
+/// `rope_relax_xpbd`. Call this collective once after `rope_begin` and again only
+/// when a mass changes. It overwrites positions, so store every point after each
+/// call.
 ///
-/// `inverse_mass` is one divided by the mass of this invocation's point. With zero, the
-/// point is pinned: solving leaves it exactly where it was stored. It is ignored in
-/// invocations without a point.
+/// Pass one divided by the mass of this invocation's point as `inverse_mass`. Zero
+/// pins the point exactly where you store it. Invocations without a point ignore this
+/// argument.
 @must_use
 public fn rope_share_masses(rope: Rope, inverse_mass: f32, ctx: WorkgroupContext) -> RopeMasses {
     // Borrow the first word of each point's position for its inverse mass.
@@ -160,9 +164,10 @@ public fn rope_share_masses(rope: Rope, inverse_mass: f32, ctx: WorkgroupContext
 
 /// Returns the position of a point, or zero for a point past the end of the rope.
 ///
-/// An invocation may read any point after a solve. Reading a point that belongs
-/// to another invocation needs a `workgroupBarrier()` in two places: after the last store
-/// if no solve came between, and before any invocation stores again.
+/// After a solve, any invocation may read any point. When reading another
+/// invocation's point, call `workgroupBarrier()` after the last store if no solve has
+/// run since then. Always call `workgroupBarrier()` after such reads before any
+/// invocation stores again.
 @must_use
 public fn rope_load(rope: Rope, point: u32) -> vec3f {
     if point >= point_count(rope) {
@@ -181,8 +186,8 @@ public fn rope_store(rope: Rope, point: u32, position: vec3f) {
     }
 }
 
-/// Moves the points to restore the rope's length and straightness. Collective. Call it
-/// once per step, after every point's predicted position is stored.
+/// Adjusts positions to bring the rope back towards its resting length and straighten
+/// bends. Call this collective once per step after storing every predicted position.
 ///
 /// `masses` is this invocation's result of `rope_share_masses`. `material` and `dt` must be
 /// the same in every invocation. `dt` is the length of the step in seconds and must be
@@ -201,7 +206,7 @@ public fn rope_relax_xpbd(
     let count = point_count(rope);
     workgroupBarrier();
 
-    // Links two apart share no points, so each half can be solved at the same time.
+    // Solve alternate links together so no two invocations write the same point.
     for (var color = 0u; color < 2u; color++) {
         if ctx.index % 2u == color && ctx.index + 1u < count {
             relax_link(rope, masses, material, dt, ctx.index);
@@ -209,7 +214,7 @@ public fn rope_relax_xpbd(
         workgroupBarrier();
     }
 
-    // A bend covers three points, so bends three apart share none.
+    // Each bend spans three points, so every third bend can be solved together.
     for (var color = 0u; color < 3u; color++) {
         if ctx.index % 3u == color && ctx.index + 2u < count {
             relax_bend(rope, masses, material, dt, ctx.index);
@@ -221,15 +226,15 @@ public fn rope_relax_xpbd(
 /// Releases the rope's scratch memory. Collective. Call it once for every `rope_begin`,
 /// also when `rope_ok` is false.
 ///
-/// Release everything acquired from the stack end of `workgroup::scratch` after this rope
-/// first, including newer ropes. Otherwise the rope's memory stays reserved.
+/// First release everything acquired from the stack end of `workgroup::scratch` after
+/// this rope, including newer ropes. Otherwise the rope's memory stays reserved.
 public fn rope_end(rope: Rope, ctx: WorkgroupContext) {
     // Releasing a failed allocation has no effect.
     _ = scratch_release(rope.allocation, ctx);
 }
 
-// Returns the number of points, or zero if the rope could not be created. Chrome accepts
-// the result as the same in every invocation because the allocation is.
+// Returns the point count, or zero if allocation failed. Chrome recognises the count
+// as uniform across the workgroup because the allocation is uniform.
 fn point_count(rope: Rope) -> u32 {
     return rope.allocation.length / words_per_point;
 }

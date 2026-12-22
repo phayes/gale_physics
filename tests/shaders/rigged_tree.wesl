@@ -1,5 +1,5 @@
-// Advance one tree per workgroup by one frame in the wind, push it out of the ground, and write
-// where every point is.
+// Simulate one tree per workgroup for one frame. Apply wind, correct ground
+// collisions and store each point's position.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import gale_physics::effects::rigged_tree::{

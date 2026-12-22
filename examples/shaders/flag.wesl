@@ -1,7 +1,7 @@
 //! Fly a flag from a pole and let the capsule push through it.
 //!
-//! One workgroup simulates the whole flag. Allocate 32 bytes per point and start the buffer at
-//! zero. The flag then starts out flat.
+//! Dispatch one workgroup for the whole flag. Allocate 32 bytes per point and zero the
+//! buffer to start with a flat flag.
 //!
 //! When you create the pipeline, set `WORKGROUP_SIZE` to any size that your device allows, and
 //! `SCRATCH_SIZE` to 6 words per point plus 1 for every 32 points. The browser or other WebGPU
@@ -33,14 +33,14 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read_write> flag_points: array<ParticleState_3d>;
 
-/// Number of points from the pole to the free edge. Match both sizes in `demo/main.js` and
-/// `examples/link_demo.rs`.
+/// Number of points from the pole to the free edge. Keep the row and column counts in
+/// sync with `demo/main.js` and `examples/link_demo.rs`.
 public const flag_columns = 32u;
 /// Number of points from the upper edge to the lower one.
 public const flag_rows = 16u;
 
-/// Upper end of the flag at the pole in world space, in metres. Positions in the buffer are
-/// relative to it.
+/// World position of the top corner at the pole, in metres. The buffer stores each
+/// point's offset from this corner.
 public const flag_corner = vec3f(3.2, 2.3, 0.5);
 
 const spacing = 0.05;
@@ -52,14 +52,14 @@ fn flat_position(point: u32) -> vec3f {
     return vec3f(f32(point % flag_columns), -f32(point / flag_columns), 0.0) * spacing;
 }
 
-// Update the whole flag. Each invocation looks after every point whose number leaves its own
-// when divided by the workgroup size.
+// Each invocation starts at its own index and advances by `WORKGROUP_SIZE` points at a
+// time. This lets one workgroup update a flag with more points than invocations.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn step_flag(ctx: WorkgroupContext) {
     let material = ClothMaterial(vec2f(spacing), 500.0, 1e-6, 1e-4, 3e-2);
     let dt = scene.dt / f32(steps_per_frame);
 
-    // Hold the first column. A new flag has every point at zero, where only the first belongs.
+    // Lay out the flag from the zeroed buffer and pin the first column to the pole.
     var cloth = cloth_begin(flag_columns, flag_rows, ctx);
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
         var state = flag_points[point];
@@ -72,8 +72,8 @@ fn step_flag(ctx: WorkgroupContext) {
 
     for (var step = 1u; step <= steps_per_frame; step++) {
         for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
-            // The cloth catches the wind broadside. Where it is folded too sharply to face any
-            // direction, use plain drag.
+            // Wind pushes hardest when it hits the cloth head-on. If a fold leaves no
+            // clear surface direction, apply drag alone.
             let state = cloth_load(cloth, point);
             let wind = wind_velocity(flag_corner + state.position, scene.wind);
             let normal = cloth_normal(cloth, point);

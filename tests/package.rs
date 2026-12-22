@@ -29,8 +29,8 @@ fn shaders(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Compiles the shader module `name` in `dir` to WGSL. Registers the same packages as an
-/// application does.
+/// Compiles module `name` in `dir` to WGSL with the same package registrations
+/// an application uses.
 fn compile(dir: &Path, name: &str) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(dir);
     for package in gale_physics::shader_packages() {
@@ -93,8 +93,8 @@ fn application_shaders_validate_without_extra_capabilities() {
     }
 }
 
-/// Returns the bytes of workgroup memory that the consumer shader `name` uses, counted as
-/// WebGPU does, with `lanes` invocations and `words` words of scratch memory.
+/// Returns the workgroup memory in bytes that WebGPU counts for shader `name`
+/// with `lanes` invocations and `words` words of shared scratch memory.
 fn workgroup_bytes(name: &str, lanes: u32, words: u32) -> u32 {
     let wgsl = compile(&root().join("tests/shaders"), name);
     let (module, info) = validate(name, &wgsl);
@@ -127,8 +127,9 @@ fn workgroup_bytes(name: &str, lanes: u32, words: u32) -> u32 {
 
 #[test]
 fn effects_use_the_documented_workgroup_memory() {
-    // Nothing may use workgroup memory besides the scratch words and the allocator's 32
-    // bytes. The shader tests check that a rope fits in 3 words per point and a tree in 7.
+    // WebGPU rounds the scratch array up to 16-byte blocks. The allocator adds
+    // 32 bytes. Any excess means the shader uses extra workgroup memory. Shader
+    // tests check that 3 words per rope point and 7 per tree point suffice.
     for (name, words) in [("rope", 3), ("rigged_tree", 7)] {
         for lanes in [7, 64, 256] {
             assert_eq!(
@@ -139,8 +140,9 @@ fn effects_use_the_documented_workgroup_memory() {
         }
     }
 
-    // The largest sheet of cloth has 677 points, with 6 words each and 22 words of pins. It
-    // leaves 16 of the 16384 bytes that WebGPU guarantees, and another point needs 24.
+    // At 677 points, cloth needs 6 words per point and 22 words for pins.
+    // Including the allocator leaves 16 of WebGPU's guaranteed 16384 bytes. One
+    // more point needs 24 bytes, so 677 is the largest sheet that fits.
     assert_eq!(
         workgroup_bytes("cloth", 256, 6 * 677 + 22),
         (6 * 677 + 22) * 4 + 32
@@ -157,8 +159,8 @@ fn building_blocks_do_not_depend_on_effects_or_scratch_memory() {
     assert!(!effects.is_empty() && !blocks.is_empty());
 
     for file in blocks {
-        // Print the parsed module to drop comments, which may mention effects, and to
-        // normalize the spacing of paths.
+        // Printing the parsed module removes comments that might mention
+        // effects and makes the spacing in import paths consistent.
         let source = fs::read_to_string(&file).unwrap();
         let module: wesl::syntax::TranslationUnit = source.parse().unwrap();
         let imports: String = module.imports.iter().map(ToString::to_string).collect();

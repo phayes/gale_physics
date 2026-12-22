@@ -5,12 +5,13 @@ const canvas = document.querySelector('#view');
 const controls = document.querySelector('#controls');
 const message = document.querySelector('#message');
 
-// Each effect pairs a compute entry point with a drawing buffer binding. Match the byte
-// stride to the shader's state array in `examples/shaders/`.
+// Each effect names the compute entry point that updates its buffer and the binding
+// that reads it in `draw.wesl`. Set `stride` to the size in bytes of one array element
+// in the effect's shader.
 //
-// `count` is the number of array elements, which is also the number of instances to draw.
-// `perGroup` is how many elements one workgroup updates. Effects marked `scratch` share
-// workgroup memory, which not every browser supports yet.
+// Draw one instance per element. `count` gives the total number of elements and
+// `perGroup` gives the number updated by one workgroup. Effects marked `scratch`
+// require the WGSL feature `unrestricted_pointer_parameters` to share workgroup memory.
 const EFFECTS = {
   grass: { entry: 'step_grass', stride: 16, binding: 1, count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
   leaves: { entry: 'step_leaves', stride: 48, binding: 2, count: () => 4000, perGroup: 64, vertices: 6 },
@@ -40,7 +41,7 @@ async function loadShader(device, name) {
   return module;
 }
 
-// Load the workgroup and scratch sizes, as pipeline constants for each effect that needs them.
+// Load the workgroup size and shared memory size for each effect that needs them.
 async function loadConstants() {
   const response = await fetch('generated/constants.json');
   if (!response.ok) fail('generated/constants.json is missing. Run: cargo run --example link_demo');
@@ -224,9 +225,9 @@ async function main() {
   const capsuleGroup = sceneGroup(capsule);
   const standGroup = sceneGroup(stand);
 
-  // Share each zeroed buffer between simulation and drawing. Grass and other plants begin at
-  // rest, particles with zero lifetime spawn on their first update, and ropes, hair and the
-  // flag begin straight.
+  // Simulation and drawing share a buffer for each effect. A zeroed buffer starts
+  // plants at rest and ropes, hair and the flag straight. Particles with zero lifetime
+  // spawn on the first update.
   const states = {};
   function resize(name) {
     const { stride, binding, count } = EFFECTS[name];
@@ -249,7 +250,7 @@ async function main() {
   controls.addEventListener('change', (event) => {
     if (event.target.name === 'blades') resize('grass');
 
-    // Start an effect afresh when it is switched back on. The capsule has moved since.
+    // Reset the effect when it resumes because the capsule may have moved.
     if (event.target.checked) resize(event.target.name);
     timer?.reset();
   });
@@ -291,8 +292,8 @@ async function main() {
   controls.wind.addEventListener('input', showSpeed);
   showSpeed();
 
-  // Write `Scene` in the field order and alignment used in `scene.wesl`. The two views
-  // share bytes so integer fields keep their bit patterns.
+  // Match the field order and alignment of `Scene` in `scene.wesl`. The two views let
+  // us write integers and floats into the same buffer without converting between them.
   const scene = new ArrayBuffer(SCENE_BYTES);
   const floats = new Float32Array(scene);
   const integers = new Uint32Array(scene);

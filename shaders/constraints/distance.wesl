@@ -1,8 +1,9 @@
 //! Keep two points a set distance apart, as in a rope, a hair or the threads of cloth.
 //!
-//! The link pulls when it is too long and pushes when it is too short. Compliance sets
-//! how much it gives. See `gale_physics::solvers::xpbd` for compliance and for how
-//! constraints fit into a time step.
+//! A stretched link pulls its ends together. A compressed link pushes them apart.
+//! Compliance controls how much the length changes under load. See
+//! `gale_physics::solvers::xpbd` for how to use compliance and solve constraints in a
+//! time step.
 //!
 //! ```wesl
 //! import gale_physics::constraints::distance::{PointPair_3d, distance_xpbd_3d};
@@ -31,7 +32,7 @@ public struct PointPair_3d {
     b: vec3f,
 }
 
-/// How far a link is from its rest length.
+/// The stretch or compression of a link and the direction along it.
 public struct DistanceError_3d {
     /// Current distance minus rest length. Positive when stretched and negative when
     /// compressed.
@@ -41,19 +42,18 @@ public struct DistanceError_3d {
     direction: vec3f,
 }
 
-/// Returns how far the points are from `rest_length` apart, and the direction between
-/// them. All lengths share one unit.
+/// Returns the distance between the points minus `rest_length`, along with the
+/// direction from `a` to `b`. Use the same unit for all lengths.
 ///
-/// Points closer than about 4.4e-16 have no usable direction. The result then has a zero
-/// `direction`.
+/// If the points are closer than about 4.4e-16, `direction` is zero.
 @must_use
 public fn distance_error_3d(points: PointPair_3d, rest_length: f32) -> DistanceError_3d {
     let offset = points.b - points.a;
     return DistanceError_3d(length(offset) - rest_length, normalize_or_zero_vec3f(offset));
 }
 
-/// Returns the energy stored in a stretched or compressed link, as in a spring:
-/// `value * value / (2 * compliance)`, with `value` the change in length.
+/// Returns the energy stored in a stretched or compressed link. For a change in
+/// length of `value`, the energy is `value * value / (2 * compliance)`.
 ///
 /// Use it to check or compare solvers. `rest_length` is a nonnegative length.
 /// `compliance` is the length the link gives per unit of force, and must be positive. The
@@ -64,8 +64,8 @@ public fn distance_energy_3d(points: PointPair_3d, rest_length: f32, compliance:
     return value * value / (2.0 * compliance);
 }
 
-/// Returns the positions after moving both points towards `rest_length` apart. Solve
-/// each link once per step.
+/// Returns the corrected positions as the link approaches `rest_length`. Solve each
+/// link once per step.
 ///
 /// - `inverse_masses` holds one divided by the mass of `a`, then of `b`. The lighter
 ///   point moves further. Zero pins a point, which then keeps its exact position.
@@ -74,9 +74,10 @@ public fn distance_energy_3d(points: PointPair_3d, rest_length: f32, compliance:
 ///   length completely.
 /// - `dt` is the length of the step in seconds and must be positive.
 ///
-/// The points move along the line between them and keep their centre of mass, unless one
-/// is pinned. If they are too close to have a direction, or both pinned, the result is
-/// `points`. The limits in `gale_physics::solvers::xpbd` apply.
+/// The points move along the line between them. Their centre of mass stays fixed
+/// unless one point is pinned. If both are pinned or the points are too close to
+/// determine a direction, the result is `points`. The limits in
+/// `gale_physics::solvers::xpbd` apply.
 @must_use
 public fn distance_xpbd_3d(
     points: PointPair_3d,

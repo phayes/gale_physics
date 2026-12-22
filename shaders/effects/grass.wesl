@@ -1,8 +1,8 @@
 //! Bend grass and other short strands in the wind while keeping their roots fixed.
 //!
-//! Each blade starts upright at the root and curves towards the tip. Store just the
-//! tip's sideways offset and velocity (16 bytes). A damped spring pulls the blade
-//! upright while wind and contact push it aside.
+//! Each blade grows upright from its root and curves towards the tip. Wind and
+//! contact push it aside. A spring pulls it upright again, with damping to settle the
+//! motion. You only need to store the tip's sideways offset and velocity (16 bytes).
 //!
 //! Call `grass_step` once per frame. For each point that might touch an object, build
 //! the curve, sample the surface at that point and call `grass_contact`. Rebuild the
@@ -31,10 +31,10 @@
 //!
 //! ### Limits of the model
 //!
-//! The straight line from root to tip stays one blade length long and at least about 18
-//! degrees above the ground plane. The curved blade stretches as it bends. Its length
-//! increases by about 4% at a sideways offset of half the blade length and by about 16%
-//! at the bend limit.
+//! The straight line from root to tip always measures one blade length and stays at
+//! least about 18 degrees above the ground plane. The curve itself stretches as the
+//! blade bends. It grows about 4% longer when the tip moves sideways by half the
+//! blade length, and about 16% longer at the bend limit.
 //!
 //! Use one length unit throughout and measure time in seconds.
 
@@ -46,8 +46,8 @@ import nibe_gpu::curve::bezier::QuadraticBezier_vec3f;
 // The tip can move sideways by at most this fraction of the blade length.
 const max_bend = 0.95;
 
-// Ignore contacts where a unit change in tip offset moves the contact point less than
-// this far along the surface normal.
+// Skip contact if moving the tip sideways by one unit moves the contact point less
+// than this far along the surface normal.
 const min_leverage = 0.001;
 
 /// Fixed root, length and local directions of a blade. Use three mutually perpendicular
@@ -65,9 +65,9 @@ public struct GrassShape {
     up: vec3f,
 }
 
-/// Caps on the response to one contact. Near the root, even a small overlap can require
-/// a large swing of the tip. These caps soften that swing. Changes from multiple calls
-/// in one frame add up.
+/// Limits on how far and how fast one contact can push the tip. Use them to soften
+/// large swings from small overlaps near the root. Changes from multiple calls in one
+/// frame add up.
 public struct GrassContactLimits {
     /// Maximum change in tip offset in length units. Must be nonnegative. Try one fifth
     /// of the blade length.
@@ -76,8 +76,8 @@ public struct GrassContactLimits {
     velocity: f32,
 }
 
-// Returns the height above the root using the fixed root-to-tip distance. Beyond the
-// bend limit, use the height at the limit.
+// Returns the tip height above the root that keeps the root-to-tip distance fixed.
+// Offsets beyond the bend limit give the height at the limit.
 fn tip_height(shape: GrassShape, offset: vec2f) -> f32 {
     let bend = offset / shape.length;
     return shape.length * sqrt(1.0 - min(dot(bend, bend), max_bend * max_bend));
@@ -85,10 +85,10 @@ fn tip_height(shape: GrassShape, offset: vec2f) -> f32 {
 
 /// Returns a quadratic Bézier curve from the root at `t = 0` to the tip at `t = 1`.
 ///
-/// Use the blade state's `position` as `offset`. Its components measure tip
-/// displacement along `shape.side` and `shape.forward` in length units. Its length must
-/// be at most 0.95 times `shape.length`. All state updates in this module enforce that
-/// limit.
+/// Pass the state's `position` as `offset`. Its x and y components are the tip's
+/// displacements along `shape.side` and `shape.forward` in length units. The offset's
+/// length must be at most 0.95 times `shape.length`. All state updates here enforce
+/// that limit.
 @must_use
 public fn grass_curve(shape: GrassShape, offset: vec2f) -> QuadraticBezier_vec3f {
     let middle = shape.root + shape.up * (0.5 * shape.length);
@@ -117,8 +117,9 @@ public fn grass_limit(shape: GrassShape, state: SpringState_vec2f) -> SpringStat
     return SpringState_vec2f(outward * limit, state.velocity - outward * outward_speed);
 }
 
-/// Returns the tip offset and velocity after `dt` seconds. Store them in `state` along
-/// the blade's `side` and `forward` axes, in length units and length units per second.
+/// Returns the tip's sideways offset and velocity after `dt` seconds. In `state`,
+/// measure both along `side` and `forward`. Use length units for the offset and
+/// length units per second for velocity.
 ///
 /// Pass external `acceleration` such as wind in length units per second squared. Only
 /// the components along those two axes contribute. Account for gravity when choosing
@@ -155,11 +156,12 @@ public fn grass_step(
 /// `limits` caps both changes. The position correction is accurate for shallow
 /// overlaps. Deep or capped corrections may need several calls.
 ///
-/// A zero normal or too little leverage skips the contact response. This happens when
-/// moving the tip sideways moves the point less than 0.001 times as far along the
-/// normal. For example, a side contact in the first 3% of the curve has too little
-/// leverage. A foot pressing straight down can pass through a perfectly upright blade.
-/// Give it a small steady sideways acceleration in `grass_step` to prevent this.
+/// The blade ignores contact if the normal is zero or if moving the tip sideways
+/// moves the contact point less than 0.001 times as far along the normal. A sideways
+/// push in the first 3% of the curve has too little leverage to bend the blade.
+///
+/// A foot pressing straight down can pass through a perfectly upright blade. To
+/// prevent this, give the blade a small steady sideways acceleration in `grass_step`.
 ///
 /// Every call enforces `grass_limit`, even without contact. This can remove more
 /// velocity than `limits` allows. At maximum bend the blade may still overlap the
@@ -184,9 +186,9 @@ public fn grass_contact(
         return grass_limit(shape, state);
     }
 
-    // Estimate the smallest offset change x that clears the overlap. As the tip leans
-    // farther it drops faster, helping a downward push and resisting a lift. Solve
-    // slope * x + curvature * x^2 / 2 = depth.
+    // Estimate the smallest offset change `x` that clears the overlap by solving
+    // `slope * x + curvature * x^2 / 2 = depth`. The tip drops faster as it leans
+    // farther, so pushing down gets easier and lifting gets harder.
     let push = old_leverage / old_slope;
     let height = tip_height(shape, state.position);
     let along = dot(state.position, push);
@@ -196,9 +198,9 @@ public fn grass_contact(
     let root = sqrt(max(old_slope * old_slope + 2.0 * curvature * depth, 0.0));
     var offset_change = 2.0 * depth / (old_slope + root);
 
-    // When lifting, stop at the farthest reachable point along the normal. The tip
-    // follows a circle in the push and up plane. At the extreme, its radius aligns with
-    // the projection of the normal onto that plane.
+    // Stop lifting when the tip reaches its greatest distance along the normal. In
+    // the plane of the push and the up direction, the tip traces a circle. At the
+    // farthest point the radius lines up with the normal projected onto that plane.
     if normal_up > 0.0 {
         let normal_push = dot(surface.normal, shape.side * push.x + shape.forward * push.y);
         let furthest = length(vec2f(along, height)) * normal_push / length(vec2f(normal_push, normal_up));
@@ -226,8 +228,9 @@ public fn grass_contact(
     );
 }
 
-// Returns the rate of motion along the normal for each component of tip offset. The tip
-// drops as it bends outward. The point at t moves t^2 times as far as the tip.
+// Returns how much the contact point moves along the normal per unit of each tip
+// offset component. The tip drops as it bends outward. The point at `t` moves `t^2`
+// times as far as the tip.
 fn contact_leverage(shape: GrassShape, offset: vec2f, t: f32, normal: vec3f) -> vec2f {
     return t * t * (sideways(shape, normal) - dot(normal, shape.up) * offset / tip_height(shape, offset));
 }

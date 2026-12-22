@@ -1,6 +1,6 @@
-// Tests whose tree has more points than the workgroup has invocations return true without
-// checking anything. The larger workgroup sizes cover them. All tests have 7 words of scratch
-// memory for each invocation at the largest size, 256, unless they say otherwise.
+// A workgroup needs one invocation per tree point. Smaller groups return true
+// without checking the result, so only larger groups cover those cases. Unless
+// stated otherwise, reserve 7 words per invocation at the largest size of 256.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import gale_physics::effects::rigged_tree::{
@@ -30,8 +30,9 @@ const at_rest = SpringState_vec3f(vec3f(0.0), vec3f(0.0));
 const no_turn = Similarity(vec4f(0.0, 0.0, 0.0, 1.0), vec3f(0.0), 1.0);
 const no_surface = SurfaceSample_3d(1.0, vec3f(0.0), vec3f(0.0));
 
-// Point 1 has four children, 2 to 5. Points 6, 7 and 8 continue the first of them. The second
-// and fourth carry a point each, 9 and 10. Every value differs between points.
+// Point 1 branches into points 2 through 5. Point 2 continues through 6, 7 and
+// 8. Points 3 and 5 carry 9 and 10 respectively. Distinct masses and
+// compliances make a mix-up between points visible.
 const fork_points = 11u;
 
 fn fork_point(point: u32) -> RiggedTreePoint {
@@ -50,7 +51,8 @@ fn fork_point(point: u32) -> RiggedTreePoint {
         case 8u: { parent = 7u; offset = vec3f(0.3, 0.4, 0.0); }
         case 9u: { parent = 3u; offset = vec3f(0.5, 0.5, 0.1); }
         case 10u: { parent = 5u; offset = vec3f(-0.1, 0.2, -0.6); }
-        // Invocations without a point describe one that would break the tree.
+        // Give unused invocations an invalid parent so
+        // the test detects accidental use.
         default: { parent = 4000000000u; }
     }
     return RiggedTreePoint(offset, parent, 0.5 + 0.1 * i, 0.01 * (i + 1.0), 0.25, 1.5);
@@ -83,8 +85,8 @@ fn fork_position(point: u32) -> vec3f {
     }
 }
 
-// Expected places of a vertex that is at (0.3, 0.2, 0.1) from its point at rest, from the
-// same program.
+// The same double-precision program transforms a vertex offset by (0.3, 0.2,
+// 0.1) from each point at rest. These are its expected positions.
 fn fork_vertex(point: u32) -> vec3f {
     switch point {
         case 0u: { return vec3f(1.8, 3.3, 4.1); }
@@ -121,8 +123,9 @@ fn fork_stepped(point: u32) -> SpringState_vec3f {
     }
 }
 
-// The poses and the step must match the program. A step must leave the poses as they were, so
-// a second step from the same states gives the same result.
+// Compare each pose and the state after one step with the reference. The step
+// must preserve the poses so repeating it from the same
+// initial states gives the same result.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_matches_reference(ctx: WorkgroupContext) -> vec4<bool> {
@@ -150,9 +153,11 @@ fn test_rigged_tree_matches_reference(ctx: WorkgroupContext) -> vec4<bool> {
     );
 }
 
-// Expected states after the push in the next test. The program turns each bone in proportion to
-// its compliance. It then removes velocity along the direction in which the rotation vector
-// turns the bone fastest about the same axis, so that it no longer turns back.
+// Expected states after pushing point 8. The reference program turns each bone
+// in proportion to its compliance (how easily it bends). In rotation-vector
+// coordinates it finds the direction that turns the bone fastest around the
+// correction axis. Removing velocity along that direction prevents the bone
+// from immediately turning back.
 fn fork_pushed(point: u32) -> SpringState_vec3f {
     let state = fork_state(point);
     switch point {
@@ -165,9 +170,10 @@ fn fork_pushed(point: u32) -> SpringState_vec3f {
     }
 }
 
-// Push point 8 along (0.6, 0, 0.8) out of an overlap of 0.01, with a branch radius of 0.02. It
-// must move by just that. Every bone from there to the root must turn, and no other. All
-// velocities point against the turn.
+// At point 8 the branch radius is 0.02 and the surface distance is 0.01. The
+// point must move 0.01 along (0.6, 0, 0.8) to clear the overlap. Only bones on
+// the path to the root should turn, and every bone on that path must turn. The
+// initial velocities oppose the turn.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_push_clears_overlap(ctx: WorkgroupContext) -> vec4<bool> {
@@ -201,19 +207,22 @@ fn test_rigged_tree_push_clears_overlap(ctx: WorkgroupContext) -> vec4<bool> {
     );
 }
 
-// Three pushes that a bone cannot answer in proportion.
+// Check three cases where a small turn gives little
+// or no movement along the push.
 //
-// In the first, the tip of an upright bone of length 1 is pushed down, except for 0.002 of the
-// push. Turning by p moves it by 0.002 sin(p) + 1 - cos(p), so clearing 0.0004 takes p =
-// 0.026355, from y towards x, which is about -z.
+// Push down on an upright bone of length 1 with a sideways component of 0.002.
+// Turning by p radians moves the tip approximately 0.002 sin(p) + 1 - cos(p)
+// along the push. Clearing 0.0004 takes p = 0.026355
+// from y towards x, around -z.
 //
-// In the second, the last of two bones points along x, and its end is right above the root. An
-// upward push of 0.01 there cannot turn the first bone, which is soft. The second, which is
-// stiff, must turn by 0.01 on its own.
+// The second bone points along x and ends directly above the root. An upward
+// push of 0.01 at that tip has no leverage around the root. Even though the
+// first bone bends more easily, the stiff second bone
+// must turn by 0.01 radians alone.
 //
-// In the third, the push (0.6, 0.8, 0) lifts the upright bone's end by 0.6 sin(p) + 0.8 cos(p) -
-// 0.8, which is never more than 0.2. To second order, 0.6 p - 0.4 p^2, the most is at p = 0.75.
-// The bone must turn that far and no further when asked for 1.
+// Along (0.6, 0.8, 0) the upright tip moves 0.6 sin(p) + 0.8 cos(p) - 0.8, at
+// most 0.2. The solver's quadratic approximation, 0.6 p - 0.4 p^2, peaks at p =
+// 0.75. A requested move of 1 must stop the turn at that peak.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_push_along_a_bone(ctx: WorkgroupContext) -> vec3<bool> {
@@ -247,10 +256,10 @@ fn test_rigged_tree_push_along_a_bone(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// Three points share one bone each with the same place, so they ask for the same push. The
-// trunk must turn once and not three times. Its bones are rigid next to it, so the trunk does
-// nearly all of the turning: 0.02 at a height of 2 is 0.01 radians, from y towards x, so about
-// -z. A cap of 0.004 must hold.
+// Three branches end at the same position and need the same correction. Their
+// shared trunk must turn once. The branches are much stiffer, so nearly all the
+// turn comes from the trunk. Moving 0.02 at height 2 takes 0.01 radians from y
+// towards x, around -z. With a cap of 0.004 the turn must stop there.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_push_does_not_add_up(ctx: WorkgroupContext) -> vec2<bool> {
@@ -273,9 +282,10 @@ fn test_rigged_tree_push_does_not_add_up(ctx: WorkgroupContext) -> vec2<bool> {
     );
 }
 
-// A bone of length 1 leans by 1.4 from y towards x, which is about -z. A ceiling presses its end
-// down by 0.3. Its height falls by sin(1.4) = 0.985 per radian, so it asks for a turn of about
-// 0.30. The bone must stop at its limit of 1.5 and lose the velocity that points beyond it.
+// A bone of length 1 leans 1.4 radians from y towards x around -z. A ceiling
+// pushes its tip down by 0.3. The height falls by sin(1.4) = 0.985 per radian,
+// so the push would add about 0.30 radians. Stop at 1.5 and remove any velocity
+// that would bend it further.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_push_stops_at_limit(ctx: WorkgroupContext) -> vec2<bool> {
@@ -320,10 +330,11 @@ fn same_state(a: SpringState_vec3f, b: SpringState_vec3f) -> bool {
     return all(a.position == b.position) && all(a.velocity == b.velocity);
 }
 
-// Each point is the child of the one before, so the last is as deep as the workgroup allows.
-// Bones of length 1/64 that each turn by 1/256 about z lie on a polygon: bone k points at the
-// angle k / 256 from y towards -x. The chord formula gives the end of n bones, sin(n / 512) /
-// sin(1 / 512) / 64 long, in the direction (n + 1) / 512.
+// Link each point to its predecessor to reach the maximum depth for this
+// workgroup. Bones of length 1/64 turn by 1/256 radians each about z, forming a
+// polygon. Bone k points k / 256 radians from y towards -x. After n bones the
+// chord from the root has length sin(n / 512) / sin(1 / 512) / 64 and direction
+// (n + 1) / 512 radians from y towards -x.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_pose_reaches_every_depth(ctx: WorkgroupContext) -> vec2<bool> {
@@ -339,8 +350,9 @@ fn test_rigged_tree_pose_reaches_every_depth(ctx: WorkgroupContext) -> vec2<bool
     return vec2(created, approx_eq_abs_vec3f(pose.translation, chord * vec3f(-sin(direction), cos(direction), 0.0), 2e-3));
 }
 
-// Return whether a tree of six points is accepted in which point 3 has the parent `third`. The
-// others hang from the root. A rejected tree must do nothing.
+// Give point 3 parent `third` and attach the other children to the root. Return
+// true if the tree is accepted or a rejected tree still produces a translation
+// or changes state. Invalid inputs must fail both checks.
 fn accepts(count: u32, third: u32, ctx: WorkgroupContext) -> bool {
     let parent = select(0u, third, ctx.index == 3u);
     let point = RiggedTreePoint(vec3f(0.0, 1.0, 0.0), parent, 1.0, 0.1, 0.2, 1.5);
@@ -374,8 +386,9 @@ fn test_rigged_tree_checks_parents(ctx: WorkgroupContext) -> vec4<bool> {
     return vec4(good, !itself, !later, !missing);
 }
 
-// Counts of zero and more than the workgroup fail without reporting missing memory. Seven
-// times the last count wraps around to 3 words, which would fit.
+// Reject zero points and counts above the workgroup size without reporting a
+// memory shortage. In 32 bits, 7 * 613566757 wraps to 3 words, so checking only
+// the allocation size would let the last count fit.
 @expects(vec3(true))
 fn test_rigged_tree_rejects_bad_counts(ctx: WorkgroupContext) -> vec3<bool> {
     let empty = accepts(0u, 0u, ctx);
@@ -384,9 +397,9 @@ fn test_rigged_tree_rejects_bad_counts(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(!empty, !long && !wrapped, scratch_max_missing(ctx) == 0u);
 }
 
-// A tree with a point for every invocation starts after three words that belong to someone
-// else, and two words follow it. Scratch has no room to spare at 256 invocations. No call may
-// touch the other words.
+// Reserve 3 words before the tree and 2 after it. At 256 invocations, one point
+// per invocation fills all remaining space. Changes to either neighbouring
+// region indicate an out-of-bounds write.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 1797u)
 fn test_rigged_tree_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
@@ -419,8 +432,9 @@ fn test_rigged_tree_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
     return vec2(ok && guarded, ctx.index == 0u || any(stepped.position != vec3f(0.0)));
 }
 
-// With 9 words, one of them taken, a tree of one point needs 7 and fits. While it is held, a
-// second one finds 1 word and reports 6 missing. After both end, a tree fits again.
+// Reserve 1 of 9 words. A one-point tree uses 7, leaving 1 for the next tree.
+// The second request must report 6 missing words. After both requests end,
+// another tree must fit.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 9u)
 fn test_rigged_tree_reports_missing_memory_and_recovers(ctx: WorkgroupContext) -> vec4<bool> {
@@ -467,10 +481,11 @@ fn sway(start: SpringState_vec3f, force: f32, steps: u32, ctx: WorkgroupContext)
     return sway;
 }
 
-// The bones settle where the torques balance: 20 p = 2 (2 cos(p) + cos(q)) and 5 (q - p) =
-// 2 cos(q), at angles p = 0.27480 and q = 0.60402 from upright. The lower bone must bend under
-// the push on the upper one. Released, the tip must swing past upright and then settle there.
-// In the double-precision program it reaches x = -0.450.
+// Let p and q be the lower and upper bones' angles from upright. Balancing
+// torques gives 20 p = 2 (2 cos(p) + cos(q)) and 5 (q - p) = 2 cos(q). Thus p =
+// 0.27480 and q = 0.60402, so the upper joint turns by q - p = 0.32922. The
+// lower bone must respond to the upper load. On release the tip must swing past
+// upright and settle there. The double-precision reference reaches x = -0.450.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_bends_and_recovers(ctx: WorkgroupContext) -> vec4<bool> {
@@ -488,9 +503,10 @@ fn test_rigged_tree_bends_and_recovers(ctx: WorkgroupContext) -> vec4<bool> {
     );
 }
 
-// A storm must line the bones up with it, and then keep them still. The lower bone stops at its
-// limit of 1.5. The upper one turns on until it points along x: 5 q = 5000 cos(1.5 + q) gives q
-// = 0.0707256.
+// In a storm the lower bone stops at its limit of 1.5 radians. The upper bone
+// turns almost parallel to x. Its additional angle q satisfies 5 q = 5000
+// cos(1.5 + q), giving q = 0.0707256. Both bones must settle and stay within
+// the limit even after the wind stops.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_survives_storm(ctx: WorkgroupContext) -> vec3<bool> {
@@ -507,10 +523,11 @@ fn test_rigged_tree_survives_storm(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// A bone of length 1/32 and mass 1024 has an inertia of 1. With a stiffness of (20 pi)^2 it
-// swings ten times per second. A steady wind pushes it with 32 times that force, so force times
-// length equals the stiffness. It must settle where p = cos(p), at 0.7390851, although each
-// step lasts a sixth of a swing. Far from the origin, the same must happen.
+// A bone of length 1/32 and mass 1024 has inertia 1024 * (1/32)^2 = 1.
+// Stiffness (20 pi)^2 gives ten swings per second. The wind force is 32 times
+// the stiffness, so force times length equals stiffness. The equilibrium angle
+// solves p = cos(p), giving 0.7390851 radians. Expect the same result far from
+// the origin, even with only six steps per swing.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_settles_in_steady_wind(ctx: WorkgroupContext) -> vec2<bool> {
@@ -616,9 +633,9 @@ fn test_rigged_tree_motion_dies_down(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(largest <= 0.01, ctx.index != 6u || lowest <= -0.005, length(state.position) <= 1e-5);
 }
 
-// A wall at x = 0.3 stands in the way of an upright tree of two bones and holds it there. The
-// tip must stay out of the wall while the springs pull back, and no velocity may build up.
-// Without the wall it must return.
+// A wall at x = 0.3 holds the tip of a two-bone tree away from upright. The tip
+// must reach the wall without sinking into it or building up speed as the
+// springs pull back. Once the wall disappears, the tree must return upright.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 1792u)
 fn test_rigged_tree_is_held_by_wall(ctx: WorkgroupContext) -> vec3<bool> {

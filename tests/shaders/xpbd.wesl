@@ -1,4 +1,5 @@
-// Hold points at a height and near a target with both kinds of constraint.
+// Apply a scalar constraint to pull each point towards y = 0, then a vector
+// constraint to move it to its target.
 
 import gale_physics::solvers::xpbd::{xpbd_multiplier_change_f32, xpbd_multiplier_change_vec3f};
 

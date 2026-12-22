@@ -1,4 +1,4 @@
-// Straighten separate groups of three points and record how bent each one still is.
+// Straighten each group of three points and measure the bend that remains.
 
 import gale_physics::constraints::bend::{
     PointTriple_3d,

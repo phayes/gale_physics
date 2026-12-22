@@ -1,4 +1,5 @@
-// Restore twigs whose branches have turned.
+// Restore each twig's shape after its branches turn, then record the remaining
+// error and energy.
 
 import gale_physics::constraints::bend::PointTriple_3d;
 import gale_physics::constraints::shape::{

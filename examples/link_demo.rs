@@ -7,14 +7,15 @@ use std::{error::Error, fs, path::Path};
 
 use workgroup::config::WorkgroupConfig;
 
-// Every effect has a shader of the same name. `draw` shows them all.
+// Each effect has its own simulation shader. The shared `draw` shader renders them all.
 const SHADERS: [&str; 10] = [
     "grass", "leaves", "sparks", "rain", "ropes", "hair", "ferns", "trees", "flag", "draw",
 ];
 
-// Effects that solve one object per workgroup, with the workgroup size and the words of
-// scratch memory they need. A rope takes 3 words per point and a rigged tree takes 7. The
-// flag takes 6, and 1 more for every 32 points.
+// Each entry gives the effect name, invocations per workgroup and 32-bit words of
+// shared memory per workgroup. One group updates one object. Allow 3 words per rope
+// point, 7 per tree point and 6 per flag point plus
+// one word per 32 flag points for pins.
 const WORKGROUPS: [(&str, u32, u32); 3] = [
     ("ropes", 32, 3 * 32),
     ("trees", 32, 7 * 32),
@@ -48,8 +49,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-// Return a JSON object with the pipeline constants of each effect in `WORKGROUPS`. The names
-// are the ones in the generated WGSL, which the linker has changed.
+// Return the pipeline constants for each effect in `WORKGROUPS` as JSON. WebGPU needs
+// the names the linker gives these constants in the generated WGSL.
 fn pipeline_constants() -> Result<String, Box<dyn Error>> {
     let mut effects = Vec::new();
     for (effect, size, words) in WORKGROUPS {

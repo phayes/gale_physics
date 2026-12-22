@@ -1,5 +1,6 @@
-// Tests whose rope has more points than the workgroup has invocations return true
-// without checking anything. The larger workgroup sizes cover them.
+// Each rope point needs its own invocation. Smaller workgroups return true
+// without checking a rope that does not fit. Only
+// larger groups cover those cases.
 
 import gale_physics::effects::rope::{
     RopeMaterial,
@@ -22,7 +23,7 @@ import workgroup::scratch::{
     scratch_release
 };
 
-// An uneven zigzag, so every link and bend has work to do.
+// An uneven zigzag makes every link and bend need a correction.
 fn zigzag(point: u32) -> vec3f {
     let i = f32(point);
     return vec3f(0.3 * i, 0.1 * f32(point % 2u), 0.05 * i * i);
@@ -36,9 +37,10 @@ fn zigzag_inverse_mass(point: u32) -> f32 {
 const zigzag_material = RopeMaterial(0.25, 0.5, 2.0);
 const zigzag_dt = 0.5;
 
-// Expected positions after one solve, from a double-precision program. It handles links 0-1,
-// 2-3, 1-2 and 3-4, then the bends starting at 0, 1 and 2. For each it finds the movement
-// that minimizes the sum of |movement|^2 / (2 * inverse_mass * dt^2) and the stored energy.
+// A double-precision reference program solves links 0-1, 2-3, 1-2 and 3-4 in
+// that order, then bends starting at 0, 1 and 2. For each constraint it
+// minimizes the sum of stored energy and |movement|^2 / (2 * inverse_mass *
+// dt^2). These are the positions after one pass.
 fn zigzag_reference(point: u32) -> vec3f {
     switch point {
         case 0u: { return vec3f(0.0); }
@@ -71,10 +73,10 @@ fn test_rope_relax_matches_sequential_solve(ctx: WorkgroupContext) -> bool {
     return created && approx_eq_abs_vec3f(solved, zigzag_reference(ctx.index), 1e-6) && moved == (ctx.index > 0u);
 }
 
-// In a rope of up to 5 points with inverse masses 10, 11, 12 and so on, each invocation
-// must learn its own and the next two. Points past the end count as 0, and so does every
-// point for invocations without one. The words after the rope belong to someone else. They
-// hold nonzero values, which must not be read as masses or change.
+// Give up to 5 points inverse masses 10, 11, 12 and so on. Each invocation must
+// read its own inverse mass and the next two, with zero for every index beyond
+// the rope. An invocation without a point must get three zeros. Nonzero words
+// after the rope expose stray reads and must remain unchanged.
 @expects(vec3(true))
 fn test_rope_share_masses(ctx: WorkgroupContext) -> vec3<bool> {
     let count = min(5u, WORKGROUP_SIZE);
@@ -97,10 +99,10 @@ fn test_rope_share_masses(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(created, untouched, all(masses.inverse == expected));
 }
 
-// A rope with a point for every invocation starts after three words that belong to
-// someone else, and two words follow it. Scratch has no room to spare at 256 invocations.
-// A store past the end must not touch the other words. Two solves in a row must both act,
-// and a rope of any length keeps its pinned end.
+// Reserve 3 words before the rope and 2 after it. With one point per
+// invocation, 256 invocations fill the remaining space. An out-of-range store
+// must preserve both reservations. Both consecutive solves must move free
+// points, and the pinned end must stay fixed at every rope length.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 773u)
 fn test_rope_stays_in_its_memory(ctx: WorkgroupContext) -> vec3<bool> {
@@ -141,8 +143,8 @@ fn test_rope_stays_in_its_memory(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(created && guarded, shortens, all(pinned == vec3f(0.0, 1.0, 0.0)));
 }
 
-// Lengths of zero and more than the workgroup fail without reporting missing memory, and
-// using such a rope does nothing.
+// Reject zero points and counts above the workgroup size without reporting a
+// memory shortage. Operations on an invalid rope must have no effect.
 @expects(vec3(true))
 fn test_rope_rejects_bad_lengths(ctx: WorkgroupContext) -> vec3<bool> {
     let empty = rope_begin(0u, ctx);
@@ -153,8 +155,9 @@ fn test_rope_rejects_bad_lengths(ctx: WorkgroupContext) -> vec3<bool> {
     let loaded = rope_load(empty, 0u);
     rope_end(empty, ctx);
 
-    // Three times the second length wraps around to 5 words. That would fit, except with
-    // one invocation, where it would count as missing memory.
+    // In 32 bits, 3 * 1431655767 wraps to 5 words. An unchecked allocation
+    // would fit except at one invocation, where it
+    // would falsely report a shortage.
     let long = rope_begin(WORKGROUP_SIZE + 1u, ctx);
     let long_ok = rope_ok(long);
     rope_end(long, ctx);
@@ -169,9 +172,9 @@ fn test_rope_rejects_bad_lengths(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// With 5 words, one of them taken, a rope of one point needs 3 and fits. While it is
-// held, a second one finds 1 word and reports 2 missing. After both end, a rope fits
-// again.
+// Reserve 1 of 5 words. A one-point rope takes 3, leaving just 1 for a second
+// rope. Expect a shortage of 2 words. After both
+// requests end, another rope must fit.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 5u)
 fn test_rope_reports_missing_memory_and_recovers(ctx: WorkgroupContext) -> vec4<bool> {
@@ -211,7 +214,8 @@ fn hang_chain(start: vec3f, drag: f32, bend_compliance: f32, steps: u32, dt: f32
     let rope = rope_begin(min(chain_points, WORKGROUP_SIZE), ctx);
     let masses = rope_share_masses(rope, select(chain_inverse_mass, 0.0, pinned), ctx);
     for (var i = 0u; i < steps; i++) {
-        // Predict with the end velocity, solve, then work out the new velocity.
+        // Predict the position using the end-of-step velocity. Correct the
+        // rope's shape, then recompute velocity from the displacement.
         let velocity = (state.velocity + vec3f(0.0, -9.8, 0.0) * dt) * exp(-drag * dt);
         let predicted = select(state.position + velocity * dt, state.position, pinned);
         rope_store(rope, ctx.index, predicted);
@@ -225,8 +229,9 @@ fn hang_chain(start: vec3f, drag: f32, bend_compliance: f32, steps: u32, dt: f32
     return state;
 }
 
-// A link that carries k points of mass 0.01 stretches by 0.001 * 9.8 * 0.01 * k. Point i
-// hangs below links that carry 6, 5, ... points.
+// Each link supporting k points of mass 0.01 stretches by 0.001 * 9.8 * 0.01 *
+// k. Sum the rest lengths and stretches above point i, starting with 6 points
+// on the top link, 5 on the next and so on.
 fn chain_depth(point: u32) -> f32 {
     var depth = 0.0;
     for (var link = 0u; link < point; link++) {
@@ -235,9 +240,10 @@ fn chain_depth(point: u32) -> f32 {
     return depth;
 }
 
-// Solving once per step leaves some extra stretch, which must fall about fourfold when
-// the step halves. A CPU model of the same solve gives 0.0111 and 0.0028 at the last
-// point. The bend is too soft to matter. The chain must have come to rest.
+// One solve per step leaves extra stretch even after the chain comes to rest.
+// Halving the step should reduce that error about fourfold. A CPU model gives
+// 0.0111 at the last point at 120 Hz and 0.0028 at 240 Hz. The bend constraint
+// is too soft to affect the result appreciably.
 @expects(vec3(true))
 fn test_rope_hanging_chain_approaches_exact_stretch(ctx: WorkgroupContext) -> vec3<bool> {
     let start = vec3f(0.0, -chain_spacing * f32(ctx.index), 0.0);

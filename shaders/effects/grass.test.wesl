@@ -16,7 +16,8 @@ import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
 import nibe_gpu::math::float::comparison::{approx_eq_abs_vec2f, approx_eq_abs_vec3f};
 import nibe_gpu::sdf::gradient::sdf_capsule_grad_3d;
 
-// For coordinates up to 15 this tolerance allows about 5 ULP at 15.
+// For blade coordinates up to 15, this tolerance allows about 5 times the
+// spacing between adjacent f32 values at 15.
 const tolerance = 5e-6;
 
 const no_limits = GrassContactLimits(1000.0, 1000.0);
@@ -43,9 +44,9 @@ fn test_grass_curve() -> vec4<bool> {
     );
 }
 
-// The limit is 0.95 * 5 = 4.75. Shorten (6, 8) to 4.75 (0.6, 0.8). The outward speed of
-// (5, 0) is 3, so subtract 3 (0.6, 0.8). Keep inward velocity (-5, 0) and leave states
-// inside the limit unchanged.
+// The bend limit is 0.95 * 5 = 4.75. Scale (6, 8) to 4.75 * (0.6, 0.8).
+// Velocity (5, 0) has outward speed 3, so subtract 3 * (0.6, 0.8). Preserve
+// inward velocity (-5, 0) and leave states inside the limit unchanged.
 @expects(vec4(true))
 fn test_grass_limit() -> vec4<bool> {
     let outward = grass_limit(blade(), SpringState_vec2f(vec2f(6.0, 8.0), vec2f(5.0, 0.0)));
@@ -71,8 +72,8 @@ fn test_grass_limit_at_boundary() -> vec2<bool> {
     );
 }
 
-// From (8, 100, 4) discard the vertical component. With omega = 2, the steady offset is
-// (8, 4) / 4 = (2, 1).
+// Only the horizontal part of (8, 100, 4) bends the blade. Divide (8, 4) by the
+// squared spring frequency, omega^2 = 2^2 = 4, to get the steady offset (2, 1).
 @expects(true)
 fn test_grass_step_settles_in_wind() -> bool {
     var state = SpringState_vec2f(vec2f(0.0), vec2f(0.0));
@@ -104,9 +105,9 @@ fn test_grass_step_recovers_from_storm() -> vec3<bool> {
     return vec3(pressed, lowest <= -1.0, length(state.position) <= 1e-3 && length(state.velocity) <= 1e-3);
 }
 
-// Start at offset (2, -1) with overlap 0.25 - 0.24 = 0.01 at `t`. Measure how much
-// overlap remains along the plane normal. Allow for curvature of the path on the scale
-// of the squared overlap.
+// At offset (2, -1), the point at `t` overlaps the plane by 0.25 - 0.24 = 0.01.
+// Measure the remaining overlap perpendicular to the plane. The point follows a
+// curve, so allow an error on the scale of the squared overlap.
 fn remaining_overlap(t: f32, normal: vec3f) -> f32 {
     let before = point_at(vec2f(2.0, -1.0), t);
     let state = SpringState_vec2f(vec2f(2.0, -1.0), vec2f(0.0));
@@ -125,8 +126,9 @@ fn test_grass_contact_clears_overlap() -> vec4<bool> {
     );
 }
 
-// A foot lowers the nearly upright tip from sqrt(5^2 - 0.01^2) by 0.01. The new offset
-// is about 0.31623. Ignoring curvature would push the blade all the way to its limit.
+// A foot lowers the nearly upright tip by 0.01 from height sqrt(5^2 - 0.01^2).
+// At the new height h, the offset is sqrt(5^2 - h^2) ≈ 0.31623. Ignoring the
+// curved path would push the blade to its limit.
 @expects(true)
 fn test_grass_contact_pressed_from_above() -> bool {
     let foot = SurfaceSample_3d(0.24, vec3f(0.0, -1.0, 0.0), vec3f(0.0));
@@ -164,10 +166,11 @@ fn test_grass_contact_lifted_out_of_reach() -> bool {
     return length(grass_contact(blade(), state, 1.0, 0.25, lift, no_limits).position) <= 0.005;
 }
 
-// The slope moves along its normal (0.8, 0.6, 0). The tip reaches farthest at 5 * (0.8,
-// 0.6), giving offset 4 and projection 5. At offset 3.9 the projection is 0.8 * 3.9 +
-// 0.6 * sqrt(5^2 - 3.9^2) ≈ 4.9973. Clearing 0.003 would exceed 5. Stop at the maximum,
-// where the slope can no longer accelerate the tip.
+// The slope moves along its normal (0.8, 0.6, 0). The tip reaches farthest
+// along that normal at 5 * (0.8, 0.6), with offset 4 and projection 5. At
+// offset 3.9 the projection is 0.8 * 3.9 + 0.6 * sqrt(5^2 - 3.9^2) ≈ 4.9973.
+// Clearing 0.003 would exceed 5, so the tip must stop at maximum reach without
+// gaining speed from the slope.
 @expects(vec2(true))
 fn test_grass_contact_stops_at_furthest_place() -> vec2<bool> {
     let normal = vec3f(0.8, 0.6, 0.0);
@@ -196,9 +199,10 @@ fn test_grass_contact_limits_bend() -> vec4<bool> {
     );
 }
 
-// At offset 4.5, height is sqrt(4.75). The upward motion at t = 0.025 per unit of tip
-// offset is 0.025^2 * 4.5 / sqrt(4.75) ≈ 0.0013, above the cutoff. At t = 0.02 it is
-// only 0.0008.
+// At offset 4.5 the tip height is sqrt(4.75). At t = 0.025 the lift per unit of
+// inward tip motion is 0.025^2 * 4.5 / sqrt(4.75) ≈ 0.0013. This exceeds the
+// cutoff, so the blade must straighten slightly. At t = 0.02 the rate is only
+// 0.0008, so the bend must stay unchanged.
 @expects(vec2(true))
 fn test_grass_contact_leverage_threshold() -> vec2<bool> {
     let lift = SurfaceSample_3d(0.249, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
@@ -264,8 +268,9 @@ fn unchanged(offset: vec2f, t: f32, surface: SurfaceSample_3d) -> bool {
     return all(state.position == offset) && all(state.velocity == vec2f(-3.0, 1.0));
 }
 
-// At t = 0.1 the required offset change is 1 / 0.1^2 = 100 and the speed change is 3 /
-// 0.1^2 = 300. Cap them at 0.5 and 2 respectively, both along x.
+// At t = 0.1 the contact point moves only 0.1^2 as far as the tip. A push of 1
+// requires a tip offset change of 1 / 0.1^2 = 100 and a speed change of 3 /
+// 0.1^2 = 300. Limit those changes to 0.5 and 2 respectively, both along x.
 @expects(vec2(true))
 fn test_grass_contact_limits() -> vec2<bool> {
     let limits = GrassContactLimits(0.5, 2.0);

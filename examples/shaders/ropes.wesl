@@ -1,7 +1,7 @@
-//! Swing a row of ropes that hang from a beam, in the wind and around the capsule.
+//! Simulate ropes hanging from a beam as wind and the moving capsule push them aside.
 //!
-//! Each workgroup simulates one rope. Allocate 32 bytes per point and start the buffer at
-//! zero. The ropes then start out straight.
+//! Dispatch one workgroup per rope. Allocate 32 bytes per point and zero the buffer to
+//! start with straight ropes.
 //!
 //! When you create the pipeline, set `WORKGROUP_SIZE` to at least the number of points per
 //! rope, and `SCRATCH_SIZE` to 3 words per point. The browser or other WebGPU implementation
@@ -70,7 +70,8 @@ fn step_ropes(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let rope = rope_begin(points_per_rope, ctx);
     let masses = rope_share_masses(rope, select(inverse_mass, 0.0, pinned), ctx);
     for (var step = 1u; step <= steps_per_frame; step++) {
-        // Predict with the velocity at the end of the step, then solve.
+        // Estimate the next position using the end-of-step
+        // velocity, then correct the link lengths.
         let velocity = particle_step_3d(state, gravity, wind, wind_drag_rate, dt).velocity;
         rope_store(rope, ctx.index, select(state.position + velocity * dt, state.position, pinned));
         rope_relax_xpbd(rope, masses, material, dt, ctx);

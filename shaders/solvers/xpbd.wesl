@@ -1,10 +1,10 @@
 //! Solve constraints such as fixed lengths by moving points directly.
 //!
-//! A constraint measures how far some points are from where they should be, such as how
-//! much a link is stretched. Extended position-based dynamics (XPBD) removes that error
-//! by moving the points, then works out their velocities from how far they moved. The
-//! modules in `gale_physics::constraints` provide common constraints. Use this module to
-//! write your own.
+//! Use this module to write a constraint, or choose one from
+//! `gale_physics::constraints`. A constraint measures an error, such as the extra
+//! length of a stretched link. Extended position-based dynamics (XPBD) moves points
+//! to reduce the error. You then calculate their velocities from their changes in
+//! position.
 //!
 //! ```wesl
 //! import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
@@ -20,16 +20,18 @@
 //!
 //! ### Write a constraint
 //!
-//! 1. Compute the error, and for each point the gradient: the direction in which moving
-//!    that point increases the error fastest, scaled by how fast it increases.
+//! 1. Compute the error and each point's gradient. The gradient points in the
+//!    direction that increases the error fastest. Its length tells you how fast the
+//!    error grows per unit of movement.
 //! 2. Add up `inverse_mass * dot(gradient, gradient)` over the points to get
 //!    `weight_sum`. Use an inverse mass of zero for a point that must not move.
 //! 3. Call this module for the multiplier change, then move each point by
 //!    `inverse_mass * change * gradient`.
 //!
-//! For a limit that acts in one direction, such as a string that cannot push, skip the
-//! constraint while the limit is met. When repeating the solve within a step, instead keep
-//! the running total from changing sign and apply only the change that remains.
+//! Some constraints act in only one direction. For example, a string can pull but
+//! cannot push. For a single solve, skip the constraint while the limit is satisfied.
+//! For repeated solves in one step, restrict the change so the running total cannot
+//! change sign. Apply only that restricted change.
 //!
 //! ### Use constraints in a time step
 //!
@@ -42,11 +44,13 @@
 //!
 //! ### Stiffness
 //!
-//! Compliance is the inverse of stiffness. Zero makes the constraint rigid. A constraint
-//! with error `value` stores the energy `value * value / (2 * compliance)`, which sets
-//! the units: when the error is a length, compliance is the length it gives per unit of
-//! force. The force on a point is `multiplier * gradient / (dt * dt)`, with the total
-//! multiplier for the step.
+//! Compliance is the inverse of stiffness. Zero makes the constraint rigid. When the
+//! error is a length, compliance measures how far the constraint yields per unit of
+//! force.
+//!
+//! For positive compliance, an error of `value` stores energy
+//! `value * value / (2 * compliance)`. The force on a point is
+//! `multiplier * gradient / (dt * dt)`. Use the total multiplier for the step.
 //!
 //! Compliance means the same for any `dt`, but solving once leaves some extra stretch
 //! where many constraints meet, as in a rope. Shorter steps reduce it.
@@ -61,18 +65,19 @@
 //!
 //! ### Limits
 //!
-//! `compliance / (dt * dt)` must be zero or between 2^-100 and 2^100, and its product with
-//! the multiplier below 2^120 in magnitude. A multiplier change smaller than 2^-126 can
-//! become zero, and its magnitude must stay below 2^120. When solving once, the magnitude
-//! is at most that of the error divided by `weight_sum`, if `weight_sum` is positive.
-//! Typical scenes are well within this range.
+//! - `compliance / (dt * dt)` must be zero or between 2^-100 and 2^100. Its product
+//!   with the multiplier must stay below 2^120 in magnitude.
+//! - The magnitude of the multiplier change must stay below 2^120. Changes smaller
+//!   than 2^-126 in magnitude can become zero.
+//! - For a single solve with positive `weight_sum`, the magnitude of the multiplier
+//!   change is at most the magnitude of the error divided by `weight_sum`.
 //!
 //! Corrected positions are accurate to the spacing of `f32` values at the largest
 //! coordinate or error involved. Pulling a point back over a very long distance therefore
 //! lands only near the target.
 
-/// Returns how much to change a constraint's multiplier, for an error that is a single
-/// number. See the module introduction for how to turn it into movement.
+/// Returns the change in the multiplier for a constraint with a single error value,
+/// such as a change in length. Move each point by `inverse_mass * change * gradient`.
 ///
 /// - `value` is the error, in length units for a distance.
 /// - `weight_sum` is the sum of `inverse_mass * dot(gradient, gradient)` over the points.
@@ -95,9 +100,8 @@ public fn xpbd_multiplier_change_f32(
     return -(value + softness * multiplier) / (weight_sum + softness);
 }
 
-/// Returns how much to change a constraint's multiplier, for an error that is a vector,
-/// such as the offset from a target position. See the module introduction for how to turn
-/// it into movement.
+/// Returns the change in the multiplier for a vector error, such as the offset from a
+/// target position. Each component gives the change along one axis.
 ///
 /// Use this when each point's gradient is a single number that applies to all three axes.
 /// For an offset from a target it is 1. Move each point by

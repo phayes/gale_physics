@@ -335,10 +335,11 @@ fn test_sliding_particle_stops() -> vec2<bool> {
     );
 }
 
-// The step lasts 0.5 s and the ground is y = 0. From (1, 1, 0) to (4, 0, 0) the ball of
-// radius 0.5 approaches by 1 and slides by 3. The push of 0.5 undoes half the approach,
-// so the ball ends at y = 0.5 with velocity (0.5 - 1) / 0.5 = -1. Friction 0.25 removes
-// 0.125 of the slide, leaving 2.875 / 0.5 = 5.75. Friction 6 could remove 3 and stops it.
+// In 0.5 s the ball moves from (1, 1, 0) to (4, 0, 0), sliding 3 and dropping 1
+// towards the ground at y = 0. Its radius is 0.5, so lifting it by 0.5 undoes
+// half the drop. The final height is 0.5 and the vertical velocity is (0.5 - 1)
+// / 0.5 = -1. Friction 0.25 removes 0.125 of the slide, leaving speed 2.875 /
+// 0.5 = 5.75. Friction 6 can remove all 3 and stop the slide.
 @expects(vec2(true))
 fn test_contact_project_stops_approach_and_slows_sliding() -> vec2<bool> {
     let previous = vec3f(1.0, 1.0, 0.0);
@@ -349,10 +350,11 @@ fn test_contact_project_stops_approach_and_slows_sliding() -> vec2<bool> {
     );
 }
 
-// The ball starts 0.25 deep. Sliding sideways or rising 0.125 keeps its velocity while
-// the push removes all the overlap, even with strong friction. Sinking 0.125 further
-// needs a push of 0.375, of which 0.125 undoes this step. Friction 2 removes 0.25 of the
-// slide of 1.
+// The ball already overlaps the floor by 0.25. Correcting that overlap must
+// preserve its velocity when it slides sideways or rises 0.125, even with
+// strong friction. If it sinks another 0.125, only 0.125 of the total push of
+// 0.375 counters new motion. Friction 2 therefore
+// removes 0.25 from a slide of 1.
 @expects(vec3(true))
 fn test_contact_project_older_overlap_adds_no_velocity() -> vec3<bool> {
     let previous = vec3f(0.0, 0.25, 0.0);
@@ -363,8 +365,8 @@ fn test_contact_project_older_overlap_adds_no_velocity() -> vec3<bool> {
     );
 }
 
-// A gap and a missing normal both keep the solver's position. Moving 1 in 0.5 s gives
-// speed 2. Exact touch while level changes nothing either.
+// With a gap or no surface normal, keep the solver's position. Moving 1 in 0.5
+// s gives speed 2. Sliding level while just touching also needs no correction.
 @expects(vec3(true))
 fn test_contact_project_without_contact() -> vec3<bool> {
     let previous = vec3f(0.0, 1.0, 0.0);
@@ -376,18 +378,19 @@ fn test_contact_project_without_contact() -> vec3<bool> {
     );
 }
 
-// The ball starts 0.25 deep and sinks 0.125 more while sliding by 1 along z. Undoing the
-// sinking ignores the cap. The cap of 0.0625 then limits the push out of the older
-// overlap, so y = 0.25 + 0.0625. Friction 2 removes 0.25 of the slide, leaving
-// 0.75 / 0.5 = 1.5.
+// The ball starts 0.25 deep and sinks another 0.125 while sliding 1 along z.
+// Undo the full 0.125 first. Only the original overlap is subject to the cap of
+// 0.0625, so y = 0.25 + 0.0625. Friction 2 removes 0.25 of the slide, leaving
+// speed 0.75 / 0.5 = 1.5.
 @expects(true)
 fn test_contact_project_limits_only_older_overlap() -> bool {
     let state = contact_project_3d(vec3f(0.0, 0.125, 1.0), vec3f(0.0, 0.25, 0.0), radius, ground_3d(0.125), 2.0, 0.0625, 0.5);
     return same_3d(state, vec3f(0.0, 0.3125, 0.75), vec3f(0.0, 0.0, 1.5));
 }
 
-// A smooth floor moves sideways by 2^25 per step, where f32 can only count in steps of 4.
-// Without friction it must not change the ball's slide of 1.
+// The floor moves sideways by 2^25 per step. The next larger f32 is 4 away, so
+// subtracting and adding the floor motion can erase a slide of 1. With zero
+// friction the slide must survive.
 @expects(true)
 fn test_contact_project_fast_smooth_surface_keeps_sliding() -> bool {
     let floor = SurfaceSample_3d(0.25, vec3f(0.0, 1.0, 0.0), vec3f(33554432.0, 0.0, 0.0));
@@ -395,9 +398,10 @@ fn test_contact_project_fast_smooth_surface_keeps_sliding() -> bool {
     return same_3d(state, vec3f(1.0, 0.5, 0.0), vec3f(1.0, 0.0, 0.0));
 }
 
-// The floor moves by (2, 0.5, 0) in 0.5 s and reaches a ball that stayed still. Relative
-// to the floor the ball approaches by 0.5 and slides by -2. Friction 4 holds it, so it
-// moves with the floor. Friction 1 removes 0.5 of the slide, a speed of 1.
+// The floor moves (2, 0.5, 0) in 0.5 s and reaches a stationary ball. Relative
+// to the floor, the ball approaches by 0.5 and slides by -2. Friction 4 cancels
+// all 2 of the slide, carrying the ball with the floor. Friction 1 removes 0.5,
+// changing the sideways speed by 1.
 @expects(vec2(true))
 fn test_contact_project_moving_surface_carries_particle() -> vec2<bool> {
     let floor = SurfaceSample_3d(0.0, vec3f(0.0, 1.0, 0.0), vec3f(4.0, 1.0, 0.0));
@@ -408,12 +412,11 @@ fn test_contact_project_moving_surface_carries_particle() -> vec2<bool> {
     );
 }
 
-// Release a ball on a slope and take 600 steps of 1/600 s, as a constraint solver would:
-// predict with the end velocity, then project. The slope has sine 0.6 and cosine 0.8 and
-// passes through a point away from the origin, so rounding has an effect. The correction
-// limit is far below the 2.7e-5 that the ball falls in the first step. Return the
-// distance and speed along the steepest way down, and the largest gap or overlap after
-// any step.
+// Release a ball on a slope with sine 0.6 and cosine 0.8. Offset the slope from
+// the origin to expose rounding errors. For 600 steps of 1/600 s, predict the
+// position using the end velocity, then correct for contact. The correction cap
+// is much smaller than the first drop of 2.7e-5. Return downhill distance,
+// downhill speed and the largest gap or overlap after any step.
 fn slide_down(friction: f32) -> vec3f {
     let normal = vec3f(0.36, 0.8, 0.48);
     let downhill = vec3f(0.48, -0.6, 0.64);
@@ -431,10 +434,11 @@ fn slide_down(friction: f32) -> vec3f {
     return vec3f(dot(state.position - start, downhill), dot(state.velocity, downhill), worst_gap);
 }
 
-// Friction above 0.75 holds the ball. With friction 0.5 it accelerates at
-// 9.8 (0.6 - 0.5 * 0.8) = 1.96, and without friction at 5.88. After 1 s its speed equals
-// that number. It never sinks. Rounding allows a few units in the last place near 3,
-// which is 2.4e-7, and that much per step in velocity.
+// Friction above 0.6 / 0.8 = 0.75 holds the ball. At friction 0.5 the
+// acceleration is 9.8 * (0.6 - 0.5 * 0.8) = 1.96. With no friction it is 5.88.
+// After 1 s these are also the expected speeds. The ball must stay on the
+// slope. Allow a few units in the last place (2.4e-7 each near 3) for position
+// and that much per step for velocity.
 @expects(vec4(true))
 fn test_contact_project_on_slope() -> vec4<bool> {
     let held = slide_down(0.8);

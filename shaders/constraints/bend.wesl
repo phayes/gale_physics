@@ -1,8 +1,8 @@
 //! Make a rope, hair or stem resist bending.
 //!
-//! The constraint acts on three neighbouring points of a strand that is straight at rest
-//! and has its points evenly spaced. It pulls the middle point towards the midpoint of
-//! its neighbours, and the neighbours the other way.
+//! Use three consecutive points on a strand that is straight and evenly spaced at
+//! rest. The constraint pulls the middle point towards the midpoint of its neighbours
+//! and moves the neighbours the other way.
 //!
 //! ```wesl
 //! import gale_physics::constraints::bend::{PointTriple_3d, bend_xpbd_3d};
@@ -15,10 +15,10 @@
 //!
 //! ### Choose the compliance
 //!
-//! The same material needs a different compliance when its points are closer together.
-//! For a strand of bending stiffness `B`, in units of force times length squared, with
-//! points `spacing` apart, use `spacing * spacing * spacing / B`. The strand then bends
-//! about the same however many points it has.
+//! Compliance controls how easily the strand bends. To keep the bend about the same
+//! when you change the number of points, use `spacing * spacing * spacing / B`. Here
+//! `spacing` is the distance between points at rest and `B` is the bending stiffness
+//! in units of force times length squared.
 //!
 //! See `gale_physics::solvers::xpbd` for how constraints fit into a time step. Triples
 //! that share a point must be solved one after the other, not at the same time.
@@ -36,17 +36,17 @@ public struct PointTriple_3d {
     c: vec3f,
 }
 
-/// Returns how far the strand is from straight, as the vector `a - 2 b + c`. It is zero
-/// when `b` is halfway between its neighbours, and otherwise points from `b` towards
-/// their midpoint with twice that distance.
+/// Returns `a - 2 b + c`, twice the vector from `b` to the midpoint of `a` and `c`.
+/// Even on a straight strand, the error is zero only when `b` is halfway between
+/// its neighbours.
 @must_use
 public fn bend_error_3d(points: PointTriple_3d) -> vec3f {
     // Subtract neighbours first to keep precision far from the origin.
     return (points.a - points.b) + (points.c - points.b);
 }
 
-/// Returns the energy stored in the bend: the squared length of `bend_error_3d` divided
-/// by `2 * compliance`.
+/// Returns the energy stored in the bend. It equals the squared length of
+/// `bend_error_3d` divided by `2 * compliance`.
 ///
 /// Use it to check or compare solvers. `compliance` is the inverse stiffness, in length
 /// per unit of force, and must be positive. The energy itself must stay below 2^127.
@@ -55,8 +55,8 @@ public fn bend_energy_3d(points: PointTriple_3d, compliance: f32) -> f32 {
     return length_squared_vec3f(bend_error_3d(points)) / (2.0 * compliance);
 }
 
-/// Returns the positions after moving the three points towards a straight line. Solve
-/// each triple once per step.
+/// Returns the corrected positions of three points as the strand straightens and the
+/// spacing evens out. Solve each triple once per step.
 ///
 /// - `inverse_masses` holds one divided by the mass of `a`, `b` and `c`, in that order.
 ///   Zero pins a point, which then keeps its exact position.
@@ -75,7 +75,8 @@ public fn bend_xpbd_3d(
     compliance: f32,
     dt: f32,
 ) -> PointTriple_3d {
-    // The error changes by 1, -2 and 1 times the movement of each point.
+    // The coefficients of `a`, `b` and `c` in the error are 1, -2 and 1. Squaring
+    // them gives the weights for the inverse masses.
     let weight_sum = dot(inverse_masses, vec3f(1.0, 4.0, 1.0));
     let change = xpbd_multiplier_change_vec3f(bend_error_3d(points), weight_sum, compliance, vec3f(0.0), dt);
     return PointTriple_3d(

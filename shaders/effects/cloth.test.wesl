@@ -30,7 +30,7 @@ import workgroup::scratch::{
     scratch_release
 };
 
-// An uneven sheet of 5 columns and 4 rows, so every link has work to do.
+// Distort a sheet of 5 columns and 4 rows so every link needs a correction.
 fn crumpled(point: u32) -> vec3f {
     let column = f32(point % 5u);
     let row = f32(point / 5u);
@@ -41,9 +41,9 @@ fn crumpled(point: u32) -> vec3f {
     );
 }
 
-// Expected positions after one solve with points 0 and 4 pinned, from a double-precision
-// program that solves one link after another. For each link it moves the two points along
-// their connecting line by the XPBD formula.
+// A double-precision reference program pins points 0 and 4 and solves one link
+// at a time. For each link it applies the XPBD correction along the line
+// joining the two points. These are the positions after one pass.
 fn crumpled_reference(point: u32) -> vec3f {
     switch point {
         case 0u: { return vec3f(0.0); }
@@ -69,9 +69,9 @@ fn crumpled_reference(point: u32) -> vec3f {
     }
 }
 
-// Every point must match the reference at every workgroup size. Every free point must
-// move and the two pinned ones must keep their exact place. The solve must leave the
-// positions from the start of the step alone.
+// At every workgroup size, the solved positions must match the reference. Each
+// free point must move, both pinned points must stay exactly in place and the
+// original positions must remain available unchanged.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool> {
@@ -100,13 +100,15 @@ fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool
     return vec4(created, matches, moves, kept);
 }
 
-// Pin every third of 35 points, so the marks fill one word and part of another. Pinned
-// points start without velocity and the others keep theirs.
+// Pin every third point in a sheet of 35. The pin bits span two words, so this
+// checks that pins survive the word boundary. Pinned points start with zero
+// velocity. Free points keep their velocities.
 //
-// Points past the end are not pinned and read as zero. Words of ones follow the sheet's 212
-// words, and the points are chosen so that reading them anyway would show. Point 64 has its
-// pin bit in the first word of ones, and point 36 its solved position in the others. The
-// neighbours of point 42 would be other points and velocities, which do have a normal.
+// Out-of-range points must read as unpinned with zero state and normal. The
+// four words after the sheet's 212 words are nonzero with the low bit set. An
+// unchecked read would find point 64 pinned in the first word and a solved
+// position for point 36 in the others. For point 42, unrelated positions and
+// velocities would give a nonzero normal.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 216u)
 fn test_cloth_share_pins(ctx: WorkgroupContext) -> vec4<bool> {
@@ -138,9 +140,10 @@ fn test_cloth_share_pins(ctx: WorkgroupContext) -> vec4<bool> {
     return vec4(created, pins, states, past);
 }
 
-// A sheet of 3 x 3 points lies between others' memory: 3 words before it and 2 after. It
-// needs 6 * 9 + 1 = 55 words, so 60 words leave no room. Stores past the end must not touch
-// the other words, before or after the halves swap.
+// Reserve 3 words before a 3 x 3 sheet and 2 after it. The sheet needs 6 * 9 +
+// 1 = 55 words, filling all 60 with those reservations. Out-of-range stores
+// must preserve both neighbouring regions before
+// and after the buffer halves swap.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
@@ -183,8 +186,9 @@ fn test_cloth_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
     return vec2(created, guarded);
 }
 
-// Sizes of zero and above 4096 fail without reporting missing memory, and using such a
-// sheet does nothing. In 32 bits 65536 * 65536 wraps around to zero.
+// Reject zero sizes and sizes above 4096 without reporting a memory shortage.
+// Operations on a rejected sheet must have no effect. Check for overflow too,
+// since 65536 * 65536 wraps to zero in 32 bits.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_rejects_bad_sizes(ctx: WorkgroupContext) -> vec3<bool> {
@@ -213,8 +217,8 @@ fn test_cloth_rejects_bad_sizes(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// A sheet of 3 x 3 points needs 55 words. With 60 words and 10 taken, 5 are missing. Once
-// those are released, it fits.
+// A 3 x 3 sheet needs 55 words. Reserving 10 of 60 leaves only 50, so expect a
+// shortage of 5 words. Releasing the 10 must let the sheet fit again.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_reports_missing_memory_and_recovers(ctx: WorkgroupContext) -> vec3<bool> {
@@ -262,9 +266,10 @@ fn test_cloth_normal(ctx: WorkgroupContext) -> vec2<bool> {
     return vec2(bent, all(flat == vec3f(0.0)));
 }
 
-// At the corner of a collapsed sheet, the row leads to (2, 3, 7) and the column to five
-// times that. They are parallel, so there is no normal, although rounding can give their
-// cross product a length of about 1e-8. Opening the angle to a sine of about 1e-3 gives one.
+// At the collapsed corner the row points along (2, 3, 7) and the column along
+// five times that vector. Parallel edges have no normal even if rounding gives
+// their cross product a length near 1e-8. When the sine of the angle reaches
+// about 1e-3, the normal must reappear.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 25u)
 fn test_cloth_normal_collapsed(ctx: WorkgroupContext) -> vec2<bool> {
@@ -341,10 +346,12 @@ fn level(point: u32) -> vec3f {
     return vec3f(0.1 * f32(point % 4u), 0.0, 0.1 * f32(point / 4u));
 }
 
-// Links between rows carry 5, 4, 3, 2 and 1 points of mass 0.01, and stretch by 0.001 * 9.8
-// * 0.01 for each. The last row hangs 0.5 + 15 * 0.000098 = 0.50147 below the first. The
-// sheet must swing past the vertical before it settles. A CPU model leaves 0.0079 and
-// 0.0020 of extra stretch from solving once per step, and swings to z = -0.215 and -0.226.
+// In each column the links support 5, 4, 3, 2 and 1 points of mass 0.01. Each
+// supported point adds 0.001 * 9.8 * 0.01 of stretch, so the last row hangs 0.5
+// + 15 * 0.000098 = 0.50147 below the first. The sheet must swing past vertical
+// before settling. With one solve per step, a CPU model gives extra stretch of
+// 0.0079 at 120 Hz and 0.0020 at 240 Hz. The corresponding swings reach z =
+// -0.215 and -0.226.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 145u)
 fn test_cloth_hangs_and_settles(ctx: WorkgroupContext) -> vec4<bool> {

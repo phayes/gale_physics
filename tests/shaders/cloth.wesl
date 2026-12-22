@@ -1,4 +1,5 @@
-// Advance one flag per workgroup by one frame of 10 steps, in wind and above the ground.
+// Simulate one windblown flag per workgroup in 10
+// steps per frame above the ground.
 
 import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::collision::surface::SurfaceSample_3d;
@@ -49,7 +50,7 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             let gravity = vec3f(0.0, -9.8, 0.0);
             let wind = vec3f(6.0, 0.0, 1.0);
 
-            // Use plain drag where the cloth is folded too sharply to face any direction.
+            // If a fold leaves no clear surface direction, apply drag alone.
             let normal = cloth_normal(cloth, point);
             var moved = plate_step(state, gravity, wind, normal, 20.0, 1.0, dt);
             if all(normal == vec3f(0.0)) {

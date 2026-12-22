@@ -1,16 +1,20 @@
 //! Sway bushes, ferns, flowers and distant trees, with one spring for each stem.
 //!
-//! A plant is a tree of joints. Each joint holds one stem, such as a trunk, a branch, a
-//! frond or a flower stalk, which turns at its base and stays straight or keeps the shape
-//! of its mesh. A damped spring pulls it back to its rest direction. Turning a stem carries
-//! along everything that grows from it. Contact turns only the stem that was touched, and
-//! does not pull on the stem that carries it.
+//! Each joint lets one stem turn at its base. A stem can be a trunk, branch, frond or
+//! flower stalk. It stays straight or keeps the shape of its mesh as it turns. A
+//! spring pulls it back towards its rest direction, and damping slows the sway.
 //!
-//! Store a `SpringState_vec3f` for each joint (32 bytes) and start it at zero. Its
-//! `position` is the stem's bend from rest: a vector along the axis of the turn, whose
-//! length is the angle in radians. Its `velocity` is how fast that vector changes, in
-//! radians per second. If you edit them, keep both perpendicular to the stem's rest
-//! direction, because a stem cannot turn about its own length. The functions here do so.
+//! Turning a stem carries everything growing from it. Touching a twig turns that twig
+//! without pulling on the branch that supports it.
+//!
+//! Store a `SpringState_vec3f` for each joint (32 bytes) and initialise it to zero.
+//! Its `position` describes the bend from rest. The vector points along the rotation
+//! axis and its length gives the angle in radians. Its `velocity` measures how fast
+//! that vector changes in radians per second.
+//!
+//! A stem cannot twist about its own length. If you edit the state, keep both vectors
+//! perpendicular to the stem's rest direction. The functions here maintain that
+//! relationship.
 //!
 //! ```wesl
 //! import gale_physics::collision::surface::surface_from_grad_3d;
@@ -46,10 +50,10 @@
 //!
 //! ### Choose the spring
 //!
-//! Give each stem its own spring. A thick trunk needs a high `omega`, so that it hardly
-//! moves. Twigs need a lower one, and little damping to make them tremble. A steady
-//! acceleration `a` across a stem of length `l` turns it by about `a / (l * omega * omega)`
-//! radians.
+//! Give each stem its own spring. Use a high `omega` for a thick trunk that barely
+//! moves. For trembling twigs, lower `omega` and use little damping. A steady
+//! sideways acceleration `a` turns a stem of length `l` by about
+//! `a / (l * omega * omega)` radians.
 //!
 //! ### Units
 //!
@@ -68,13 +72,14 @@ import nibe_gpu::transforms::quaternion::{
     quat_to_rotation_vector
 };
 
-// Ignore contacts that push a stem along itself, within this sine of the angle between
-// them. Turning hardly moves the point along the normal then.
+// Ignore pushes when the sine of the angle between the stem and the normal falls
+// below this threshold. Turning the stem then barely moves the point along the
+// normal.
 const min_leverage = 0.0015;
 
-// Treat a stem as pointing along the normal when the cosine between them is this close to 1.
-// That is a sine of 0.0014. Keep it below `min_leverage`, so that a stem starting this close
-// is ignored whether or not it overlaps the surface.
+// Treat the stem as aligned with the normal when the cosine of their angle is this
+// close to 1. The corresponding sine is about 0.0014. Keep that below `min_leverage`
+// so a stem starting this close ignores contact even if it overlaps the surface.
 const furthest_tolerance = 1e-6;
 
 /// The rest direction, length and bend limit of a stem.
@@ -90,8 +95,9 @@ public struct PlantStem {
     max_angle: f32,
 }
 
-/// Caps on the response to one contact. Near the base, even a small overlap can require a
-/// large turn. These caps soften it. Changes from multiple calls in one frame add up.
+/// Limits on how much one contact can change the bend and its velocity. A small
+/// overlap near the base can require a large turn. Use these limits to soften it.
+/// Changes from multiple calls in one frame add up.
 public struct PlantContactLimits {
     /// Maximum turn in radians. Must be from 0 to 1.5. Try 0.2.
     angle: f32,
@@ -121,17 +127,17 @@ public fn plant_limit(stem: PlantStem, state: SpringState_vec3f) -> SpringState_
 ///
 /// - `parent_rotation` is the rotation of the joint that carries the stem, as a unit
 ///   quaternion. For a stem on the ground, pass the rotation of the whole plant.
-/// - `acceleration` pushes the stem as if all its weight were at the tip, in length units
-///   per second squared and in scene directions. For wind, sample its velocity where the
-///   stem is, so that stems do not all sway in step, and multiply it by a drag rate. Leave
-///   out gravity, because the rest direction already includes it.
+/// - Pass `acceleration` in scene coordinates, in length units per second squared. It
+///   acts as if all the mass were at the tip. For wind, multiply the local wind
+///   velocity by a drag rate. Sample at each stem so they can sway independently.
+///   Leave out gravity because the rest direction already accounts for it.
 /// - `spring` pulls the stem back to rest. See the module introduction. Without
 ///   `max_angle`, the spring and the push must turn the stem by at most 2^60 radians.
 /// - `dt` must be nonnegative. Zero applies only `plant_limit` to `state`.
 ///
-/// Only the acceleration across the rest direction counts, however far the stem is bent.
-/// That keeps the motion stable for any wind and step length. Very strong wind bends the
-/// stem to its limit instead of lining it up with the wind.
+/// Only acceleration perpendicular to the rest direction affects the bend, even when
+/// the stem leans far over. This keeps motion stable for any wind and step length.
+/// Very strong wind bends the stem to its limit instead of aligning it with the wind.
 @must_use
 public fn plant_step(
     stem: PlantStem,
@@ -141,7 +147,7 @@ public fn plant_step(
     spring: SpringParams,
     dt: f32,
 ) -> SpringState_vec3f {
-    // Turning from the stem towards the push happens about the axis across both.
+    // The cross product gives the axis that turns the stem towards the push.
     let push = quat_rotate(quat_conjugate(parent_rotation), acceleration);
     let angular = cross(stem.direction, push) / stem.length;
     return plant_limit(stem, anchored_spring_step_vec3f(state, angular, spring, dt));
@@ -151,17 +157,18 @@ public fn plant_step(
 /// within `stem.max_angle`.
 ///
 /// - `parent_rotation` is the same as for `plant_step`.
-/// - `t` chooses the point, from 0 at the base to 1 at the tip. Avoid points extremely close
-///   to the base: except at 0, the surface's speed divided by the point's distance from the
-///   base must be at most 2^40 per second.
+/// - `t` selects a point from 0 at the base to 1 at the tip. Avoid points extremely
+///   close to the base. For any nonzero `t`, the surface speed divided by the point's
+///   distance from the base must be at most 2^40 per second.
 /// - `radius` is half the thickness of the stem there, a nonnegative length.
 /// - `surface` is the surface sampled at that point, in scene coordinates.
 /// - `limits` caps the response.
 ///
-/// When `surface.distance` exceeds `radius`, there is no contact. Otherwise the stem turns
-/// until the point has cleared the overlap along the normal, or as far as it can. If the
-/// point moves into the surface, it then takes on the surface's velocity along the normal.
-/// There is no bounce or friction, and movement of the stem's base is not considered.
+/// There is no contact if `surface.distance` exceeds `radius`. Otherwise the stem
+/// turns to clear the overlap along the normal, as far as the limits allow. If the
+/// point moves into the surface, the response matches the surface velocity along the
+/// normal subject to those limits. It ignores motion of the stem's base and applies
+/// neither bounce nor friction.
 ///
 /// The angle is accurate to about 0.002 radians.
 ///
@@ -189,9 +196,9 @@ public fn plant_contact(
         return plant_limit(stem, state);
     }
 
-    // Work relative to the parent, where the rest direction is fixed. Split the normal into
-    // its parts along the stem and towards `side`, the way in which the stem can turn.
-    // Combined rotations can be slightly off unit length, so normalize both directions.
+    // Use the parent's coordinates so the rest direction stays fixed. Normalize both
+    // directions to undo rounding from combined rotations. Split the normal into
+    // components along the stem and along `side`, the direction the stem can turn.
     let normal = normalize_or_zero_vec3f(quat_rotate(quat_conjugate(parent_rotation), surface.normal));
     let current = normalize(quat_rotate(quat_from_rotation_vector(state.position), stem.direction));
     let axis = cross(current, normal);
@@ -216,8 +223,8 @@ public fn plant_contact(
         let square_drop = rise * (2.0 * old_cosine + rise);
         let sine = sqrt(max(old_sine * old_sine - square_drop, 0.0));
 
-        // Work out the turn from the rise, which keeps small turns accurate. It is the
-        // difference between the old and the new angle.
+        // Compute the difference between the old and new angles from the rise to
+        // preserve precision for small turns.
         var turn_cosine = old_cosine * (old_cosine + rise) + old_sine * sine;
         var turn_sine = old_sine * rise + old_cosine * square_drop / (old_sine + sine);
         if turn_cosine <= 0.0 || turn_sine > sin(limits.angle) {
@@ -245,8 +252,8 @@ public fn plant_contact(
     let approach_speed = max(dot(surface.normal, surface.velocity) - reach * dot(leverage, moved.velocity), 0.0);
     var change = leverage * (approach_speed / (reach * slope * slope));
 
-    // At the bend limit, that change must not bend the stem further. If it would, stop the
-    // inward motion and make up the rest sideways.
+    // At the bend limit, cancel motion back towards rest only as far as needed. Use
+    // sideways motion for any remaining correction so the stem cannot bend further.
     if at_limit {
         let outward = bend / angle;
         let outward_speed = dot(moved.velocity, outward);
@@ -275,11 +282,12 @@ public fn plant_contact(
     return plant_limit(stem, SpringState_vec3f(bend, moved.velocity + change));
 }
 
-// Returns how fast the stem's direction moves along `normal` for each component of the
-// bend's velocity.
+// Returns the change in the stem direction along `normal` per unit change in each
+// bend component.
 fn contact_leverage(stem: PlantStem, bend: vec3f, normal: vec3f) -> vec3f {
-    // With angle `a` and unit axis `u`, the stem points to cos(a) d + sin(a) cross(u, d).
-    // This is the derivative of its part along the normal by the vector a * u.
+    // For rest direction `d`, angle `a` and unit axis `u`, the stem points along
+    // `cos(a) d + sin(a) cross(u, d)`. Differentiate its projection onto the normal
+    // with respect to `a * u`.
     let across = cross(stem.direction, normal);
     let along = dot(stem.direction, normal);
     let angle = length(bend);

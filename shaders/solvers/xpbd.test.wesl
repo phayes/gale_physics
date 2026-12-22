@@ -3,9 +3,10 @@
 
 import gale_physics::solvers::xpbd::{xpbd_multiplier_change_f32, xpbd_multiplier_change_vec3f};
 
-// Rigid: -1 / 2. With weight sum 3 and compliance 0.25, s = 1 gives -1 / 4. With
-// compliance 0.5, s = 2 and a running multiplier of 0.5 give -(1 + 1) / 4. With dt 0.25
-// and weight sum 8, s = 8 gives -1 / 16.
+// A rigid constraint gives -1 / 2. At weight sum 3 and compliance 0.25, s = 1
+// gives -1 / 4. Raising compliance to 0.5 gives s = 2. With weight sum 2 and
+// running multiplier 0.5 the change is -(1 + 1) / 4. At dt = 0.25 and weight
+// sum 8, s = 8 gives -1 / 16.
 @expects(vec4f(-0.5, -0.25, -0.5, -0.0625))
 fn test_xpbd_multiplier_change_f32() -> vec4f {
     return vec4f(
@@ -16,7 +17,9 @@ fn test_xpbd_multiplier_change_f32() -> vec4f {
     );
 }
 
-// The same cases on separate axes, with values 1, -2 and 0.
+// Apply the first three cases independently to axis values 1, -2 and 0. In the
+// third case the running multipliers are 0.5, 0 and 1, so even the axis with
+// zero error needs a change of -2 / 4.
 @expects(vec3(true))
 fn test_xpbd_multiplier_change_vec3f() -> vec3<bool> {
     let value = vec3f(1.0, -2.0, 0.0);
@@ -38,10 +41,11 @@ fn test_xpbd_multiplier_change_when_nothing_can_move() -> vec4<bool> {
     );
 }
 
-// Hold a point of inverse mass 2 to zero with compliance 0.5 and dt 0.5, starting at 1.
-// The least total of inertia (x - 1)^2 / (2 * 2 * 0.25) and spring x^2 / (2 * 0.5) is at
-// x = 0.5. Repeating with the running multiplier stays there. Dropping it makes the
-// point move on to 0.25.
+// Pull a point from x = 1 towards zero with inverse mass 2, compliance 0.5 and
+// dt = 0.5. The inertia term (x - 1)^2 / (2 * 2 * 0.25) plus spring energy x^2
+// / (2 * 0.5) is smallest at x = 0.5. Keeping the accumulated multiplier must
+// hold that position on later solves. Resetting
+// it moves the point again to 0.25.
 @expects(vec3f(0.5, 0.5, 0.25))
 fn test_xpbd_repeats_need_running_multiplier() -> vec3f {
     var x = 1.0;

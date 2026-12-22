@@ -1,4 +1,4 @@
-// Link every public grass function by stepping grass beside a wall.
+// Simulate grass beside a wall to check that every public grass function links.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import gale_physics::dynamics::spring::SpringParams;

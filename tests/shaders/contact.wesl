@@ -24,8 +24,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
 
-    // Let the ground change position and velocity. At the wall x = 0, correct only the
-    // position.
+    // Correct both position and velocity at the ground. At the wall at x = 0,
+    // correct only the position.
     var flat = flat_states[id.x];
     flat = contact_resolve_2d(flat, radius, SurfaceSample_2d(flat.position.y, vec2f(0.0, 1.0), vec2f(0.0)), material);
     flat.position += contact_correction_2d(

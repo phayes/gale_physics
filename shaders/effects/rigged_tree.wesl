@@ -1,16 +1,17 @@
-//! Bend trees and large plants whose branches have several joints, with one workgroup
-//! working on one tree.
+//! Animate trees and large plants with several joints per branch. Use one workgroup
+//! per tree.
 //!
-//! The tree is a set of points joined by straight bones. Each bone runs from a point to its
-//! parent and turns at the parent's end, where a damped spring pulls it back to its rest
-//! direction. Turning a bone carries along everything that grows from it. A push on a twig
-//! also bends the branches below it, down to the trunk. For plants whose stems bend
-//! independently, `gale_physics::effects::plant` is cheaper.
+//! A bone is a straight segment joining a point to its parent. It pivots at the
+//! parent, where a damped spring pulls it back towards its rest direction. When a
+//! branch turns, it carries its twigs with it. A push on a twig also bends the
+//! branches below it, all the way to the trunk. For stems that bend independently,
+//! `gale_physics::effects::plant` costs less.
 //!
-//! Each invocation looks after one point. Store a `SpringState_vec3f` for each point and
-//! start it at zero. Its `position` is the bone's turn from rest relative to the parent's
-//! bone: a vector along the axis of the turn, whose length is the angle in radians. Its
-//! `velocity` is how fast that vector changes, in radians per second.
+//! Assign one invocation to each point. Store a `SpringState_vec3f` per point and
+//! start it at zero. Its `position` describes how far the bone has turned from rest
+//! relative to its parent's bone. The vector points along the rotation axis and its
+//! length gives the angle in radians. Its `velocity` measures how fast that vector
+//! changes in radians per second.
 //!
 //! ```wesl
 //! import gale_physics::effects::rigged_tree::{
@@ -47,15 +48,15 @@
 //!
 //! ### Build the tree
 //!
-//! Number the points so that every parent comes before its children. Point 0 is the root,
-//! which never bends. Place the others where branches fork, along branches that should
-//! curve, and at the tips. The most is 256 points, and the workgroup needs at least as many
-//! invocations as the tree has points. A point can have any number of children.
+//! Start with point 0, the root, which never bends. Number every parent before its
+//! children. A point can have any number of children. Place points at forks and tips,
+//! and add points along branches where you want them to curve. Use at most 256 points
+//! and at least as many workgroup invocations as points.
 //!
-//! A branch that grows from the middle of a bone needs a point at its base. Make the bone's
-//! far end the parent of that point, and give it a tiny `compliance`, such as a thousandth of
-//! the others. The branch then moves with the bone. In this way 32 points are enough for
-//! about 10 branches, and 64 for about 20.
+//! To attach a branch midway along a bone, add a point at the branch base. Set its
+//! parent to the far end of the bone. Give the new point a very small `compliance`,
+//! such as a thousandth of the others, so it moves with the bone. This layout fits
+//! about 10 branches in 32 points or 20 in 64.
 //!
 //! To save points, leave out the smallest twigs and attach their vertices to the bone that
 //! carries them. They then move with the branch, but do not sway on their own. Animate them
@@ -63,13 +64,15 @@
 //!
 //! ### Choose stiffness and mass
 //!
-//! `compliance` is the distance that the bone's end gives per unit of force across it. For a
-//! round branch, use `length^3 / (stiffness * thickness^4)`, with the same stiffness for the
-//! whole tree, so that twigs give far more than the trunk. A branch made of one bone gives up
-//! to three times as much as the same branch made of many.
+//! A bone's `compliance` measures how far its tip moves per unit of sideways force.
+//! For round branches, use `length^3 / (stiffness * thickness^4)` with the same
+//! stiffness throughout the tree. Thin twigs then bend much more than the trunk. A
+//! branch with one bone can bend up to three times as far as the same branch with
+//! many bones.
 //!
-//! Give each point the mass of about half of every bone that meets there. For the same force,
-//! mass only sets how fast the tree sways.
+//! At each point, add up half the mass of each bone that meets there. Use about that
+//! much mass for the point. For a given force, mass affects only how fast the tree
+//! sways.
 //!
 //! ### Strong wind
 //!
@@ -94,22 +97,30 @@
 //!
 //! ### Limits
 //!
-//! - A moving twig does not jolt the branch that carries it. Only the forces that you pass
-//!   in are handed down.
+//! - Only the forces you supply pass down the tree. A moving twig does not jolt the
+//!   branch that carries it.
 //! - A bone resists twisting about its own length as much as bending.
 //! - Bending does not change how fast a tree sways.
-//! - For each bone, three values must stay between 2^-60 and 2^60: its squared length divided
-//!   by its compliance, the sum of mass times squared distance over all points that it carries,
-//!   and the same sum of force times distance. Forces may also be zero.
-//! - Call these three values stiffness, inertia and push, and let `load` be the largest push of
-//!   any bone times the number of points. For each bone, `(stiffness + load) / inertia` must be
-//!   at most 2^60, and `dt` times its square root at most 65536.
+//!
+//! For each bone, keep the following three values between 2^-60 and 2^60. Forces may
+//! also be zero.
+//!
+//! - Stiffness is the squared bone length divided by its compliance.
+//! - Inertia is the sum of mass times squared distance from the joint over all points
+//!   the bone carries.
+//! - Push is the sum of force magnitude times distance from the joint over those same
+//!   points.
+//!
+//! Multiply the largest push on any bone by the number of points to get `load`.
+//!
+//! - For each bone, `(stiffness + load) / inertia` must be at most 2^60. Multiply its
+//!   square root by `dt` and keep the result at most 65536.
 //! - If `load` is more than ten thousand times a bone's stiffness, rounding can keep that bone
 //!   from settling at the right angle for as long as the push lasts.
 //! - Where surfaces push on the tree, bone lengths must be between 2^-7 and 2^10, and
 //!   stiffnesses between 2^-30 and 2^40.
-//! - No bone may be shorter than a millionth of the length of all bones from the root to its
-//!   end, added up.
+//! - Add up the bone lengths along the path from the root to each bone's tip. That
+//!   bone must be at least a millionth as long as the total.
 //!
 //! ### Memory
 //!
@@ -140,14 +151,15 @@ import workgroup::arena::Allocation;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::{scratch, scratch_acquire, scratch_release};
 
-// Between calls, each point keeps its rotation in words 0 to 3, and in words 4 to 6 its
-// position relative to the root.
+// In a stored pose, words 0 to 3 hold the rotation and words 4 to 6 hold the position
+// relative to the root.
 const words_per_point = 7u;
 const max_points = 256u;
 
 const no_pose = Similarity(vec4f(0.0, 0.0, 0.0, 1.0), vec3f(0.0), 1.0);
 
-// Ignore a push that is this close to pointing along the bones, as a squared sine.
+// Ignore a push when the squared sine of the angle between the push and the lever is
+// at or below this threshold.
 const min_leverage_squared = 1e-6;
 
 /// A tree held in scratch memory. Create it with `rigged_tree_begin`.
@@ -176,19 +188,20 @@ public struct RiggedTreePoint {
     max_angle: f32,
 }
 
-/// What one invocation knows about the place of its point in the tree. Create it with
-/// `rigged_tree_connect`. It differs between invocations.
+/// Connections and inertia for one point. Each invocation uses its own result from
+/// `rigged_tree_connect`.
 public struct RiggedTreeLinks {
     /// One bit for each point that this point carries, directly or indirectly.
     descendants: array<vec4u, 2>,
-    /// The points 1, 2, 4, up to 128 bones closer to the root, with 8 bits each.
+    /// Indices of ancestors 1, 2, 4 and successive powers of two up to 128 bones
+    /// towards the root. Each index uses 8 bits.
     ancestors: vec2u,
     /// Number of the parent. The root is its own parent.
     parent: u32,
     /// Number of bones between the point and the root.
     depth: u32,
-    /// How hard the point's bone is to turn at rest, with everything it carries: the sum of
-    /// mass times squared distance from the joint.
+    /// Resistance to changes in rotation at rest. Sum each point's mass times its
+    /// squared distance from the joint for this point and all its descendants.
     inertia: f32,
     /// Whether the tree is usable. The same in every invocation.
     valid: bool,
@@ -196,9 +209,9 @@ public struct RiggedTreeLinks {
 
 /// Reserves scratch memory for a tree of `count` points. Collective.
 ///
-/// `count` must be from 1 to `WORKGROUP_SIZE`, at most 256, and the same in every
-/// invocation. Any other count fails without being reported as missing memory. Call
-/// `rigged_tree_end` when finished, also if this fails.
+/// Every invocation must pass the same `count`, from 1 to `WORKGROUP_SIZE` and at
+/// most 256. Counts outside that range fail without reporting a memory shortage.
+/// Always call `rigged_tree_end` when finished, even if allocation fails.
 @must_use
 public fn rigged_tree_begin(count: u32, ctx: WorkgroupContext) -> RiggedTree {
     // A request for zero words fails without counting as a shortage.
@@ -206,9 +219,9 @@ public fn rigged_tree_begin(count: u32, ctx: WorkgroupContext) -> RiggedTree {
     return RiggedTree(scratch_acquire(words, ctx));
 }
 
-/// Works out how the points are connected and how the weight is spread. Collective. Call it
-/// once after `rigged_tree_begin`, and again only when a parent, offset or mass changes. It
-/// discards the poses, so call `rigged_tree_pose` next.
+/// Returns the connections and inertia for this invocation's point. Call this
+/// collective once after `rigged_tree_begin` and again only when a parent, offset or
+/// mass changes. It discards the poses, so call `rigged_tree_pose` next.
 ///
 /// `point` describes this invocation's point. It is ignored in invocations without one.
 ///
@@ -222,7 +235,7 @@ public fn rigged_tree_connect(tree: RiggedTree, point: RiggedTreePoint, ctx: Wor
     var links = RiggedTreeLinks();
     links.parent = select(point.parent, 0u, is_root);
 
-    // Publish the parents. Mark one that does not come first.
+    // Share parent indices, marking any parent that fails to precede its child.
     workgroupBarrier();
     if has_point {
         let ordered = is_root || links.parent < ctx.index;
@@ -230,8 +243,8 @@ public fn rigged_tree_connect(tree: RiggedTree, point: RiggedTreePoint, ctx: Wor
     }
     workgroupBarrier();
 
-    // Check all parents, and collect the points that this one carries. A parent comes first,
-    // so its bit is already known.
+    // Check every parent and mark descendants. Since parents come first, each
+    // parent's bit is already known when processing its children.
     links.valid = count > 0u;
     for (var other = 1u; other < count; other++) {
         let above = scratch[first_word(tree, other)];
@@ -276,9 +289,9 @@ public fn rigged_tree_connect(tree: RiggedTree, point: RiggedTreePoint, ctx: Wor
     return links;
 }
 
-/// Returns whether the tree fits in memory and `rigged_tree_connect` accepted it. All
-/// invocations receive the same answer. If it is false, poses have no rotation or
-/// translation, and states stay as they are.
+/// Returns whether the tree fits in memory and passed the parent checks in
+/// `rigged_tree_connect`. All invocations get the same answer. If false, poses have
+/// no rotation or translation and spring states stay unchanged.
 ///
 /// Do not use the answer to skip collective calls or barriers. Compilers cannot tell that it
 /// is the same everywhere.
@@ -287,8 +300,8 @@ public fn rigged_tree_ok(tree: RiggedTree, links: RiggedTreeLinks) -> bool {
     return point_count(tree) > 0u && links.valid;
 }
 
-/// Works out where every point is, and returns the pose of this invocation's point.
-/// Collective.
+/// Computes all point positions and returns the pose of this invocation's point. This
+/// is a workgroup collective.
 ///
 /// - `point` describes this invocation's point.
 /// - `bend` is the `position` of its spring state. The root ignores it.
@@ -308,8 +321,8 @@ public fn rigged_tree_pose(
     let count = point_count(tree);
     let has_point = holds_point(tree, links, ctx);
 
-    // Start with the pose relative to the parent. Leave out where the root is until the end,
-    // because small bones would get lost next to large coordinates.
+    // Start with the pose relative to the parent. Add the root translation last so
+    // large scene coordinates do not round away short bones.
     var pose = Similarity(quat_identity, vec3f(0.0), 1.0);
     if has_point {
         if ctx.index == 0u {
@@ -325,8 +338,8 @@ public fn rigged_tree_pose(
     }
     workgroupBarrier();
 
-    // In each round, a pose that covers some bones takes on the pose of the point below them,
-    // which covers as many again. All poses reach the root after a few rounds.
+    // Each round combines the current pose with an ancestor's pose, doubling the
+    // number of bones covered until the path reaches the root.
     for (var reach = 1u; reach < count; reach *= 2u) {
         let extend = has_point && links.depth >= reach;
         if extend {
@@ -349,9 +362,10 @@ public fn rigged_tree_pose(
 /// `rigged_tree_pose` first, with the same states.
 ///
 /// - `point` describes this invocation's point, and `state` is its spring state.
-/// - `force` pushes the point, in scene directions. For wind, multiply its velocity by the
-///   mass and a drag rate. Sample it where the point is, so that branches do not all sway in
-///   step. Leave out gravity, because the modelled shape already includes it.
+/// - Apply `force` in scene coordinates. For wind, multiply the wind velocity at the
+///   point by its mass and a drag rate. Sampling locally lets branches sway
+///   independently. Leave out gravity because the modelled shape already accounts for
+///   it.
 /// - `dt` is in seconds and must be nonnegative and the same in every invocation. With zero,
 ///   only `max_angle` is applied.
 ///
@@ -378,14 +392,14 @@ public fn rigged_tree_step(
     }
     workgroupBarrier();
 
-    // Lend the words of the rotation to the force.
+    // Temporarily store the force in the rotation's scratch words.
     if has_point {
         store_vec4(tree, ctx.index, vec4f(force, 0.0));
     }
     workgroupBarrier();
 
-    // Add up the turning effect on everything that this bone carries, and the largest effect
-    // that the same forces could have at any angle.
+    // Sum the torque from forces on this point and its descendants. Also sum the
+    // maximum torque each force could exert at its current distance from the joint.
     let has_bone = has_point && ctx.index > 0u;
     var torque = vec3f(0.0);
     var most_torque = 0.0;
@@ -407,10 +421,10 @@ public fn rigged_tree_step(
 
     var next = state;
     if has_bone {
-        // The torque changes while this bone and its relatives turn. `hold` bounds that change
-        // per radian, for levers as long as they are now. Adding it as a second spring, which
-        // pulls towards the current turn, keeps the bones from overshooting and does not move
-        // the balance point.
+        // As connected bones turn, `hold` bounds the change in torque per radian for
+        // the current lever lengths. A second spring centred on the current bend
+        // resists overshoot without shifting the equilibrium of the original spring
+        // and applied forces.
         var hold = f32(links.depth) * most_torque;
         for (var other = ctx.index + 1u; other < point_count(tree); other++) {
             if carries(links, other) {
@@ -441,8 +455,8 @@ public fn rigged_tree_step(
     return next;
 }
 
-/// Returns the spring state of this invocation's bone after pushing the tree out of
-/// surfaces. Collective. Call `rigged_tree_pose` first, with the same states.
+/// Returns this bone's spring state after correcting surface overlaps across the
+/// tree. Before this collective, call `rigged_tree_pose` with the same states.
 ///
 /// - `point` describes this invocation's point, and `state` is its spring state.
 /// - `radius` is half the thickness of the branch at the point, a nonnegative length.
@@ -450,16 +464,17 @@ public fn rigged_tree_step(
 /// - `max_turn` is the most that this bone may turn in one call, in radians. It must be from
 ///   0 to 1.5. Try 0.2.
 ///
-/// A point overlaps the surface when `surface.distance` is less than `radius`. The bones
-/// from there to the root then turn to clear the overlap. Soft bones turn the most. Small
-/// overlaps of one point are cleared in one call. Several overlapping points or a deep
-/// overlap can take a few calls, so a fast object can sink in briefly. If the wind or a stiff
-/// tree presses points against a surface, they can stay a little inside it. Repeat
-/// `rigged_tree_pose` and this call to bring them closer.
+/// A point overlaps when `surface.distance` is less than `radius`. The bones between
+/// that point and the root turn to clear the overlap. Softer bones turn more.
 ///
-/// `max_angle` wins over the surface. If a soft bone reaches it, the stiffer bones do not take
-/// over its share, and the tree stays inside the surface. Give bones that surfaces push on a
-/// generous `max_angle`.
+/// One call clears a small overlap at a single point. Deep overlaps or several
+/// contacts can take a few calls, so a fast object can sink in briefly. Wind or stiff
+/// branches can keep points slightly inside a surface. Repeat `rigged_tree_pose` and
+/// `rigged_tree_push` together to reduce the overlap.
+///
+/// The bend limit `max_angle` takes priority. If a soft bone reaches it, stiffer
+/// bones do not make up the missing turn and the tree stays inside the surface. Allow
+/// a generous `max_angle` for bones that need to respond to contact.
 ///
 /// While a surface holds the tree, how the bend is shared between the bones is only
 /// approximate.
@@ -497,7 +512,8 @@ public fn rigged_tree_push(
     }
     workgroupBarrier();
 
-    // Lend the words of the rotation to the stiffness and the parent.
+    // Temporarily store stiffness and the parent index in the rotation's scratch
+    // words.
     if has_point {
         let first = first_word(tree, ctx.index);
         scratch[first] = bitcast<u32>(stiffness);
@@ -541,8 +557,8 @@ public fn rigged_tree_push(
 
     var next = state;
     if has_bone {
-        // Each push asks for its own turn. Average them, counting large turns more, so that
-        // several points on one object do not push the bone several times as far.
+        // Average the requested turns, weighting each by its angle. This keeps
+        // several contacts with one object from multiplying the turn.
         var weighted = vec3f(0.0);
         var total = 0.0;
         for (var other = ctx.index; other < point_count(tree); other++) {
@@ -573,15 +589,15 @@ public fn rigged_tree_push(
 /// Releases the tree's scratch memory. Collective. Call it once for every
 /// `rigged_tree_begin`, also when `rigged_tree_ok` is false.
 ///
-/// Release everything acquired from the stack end of `workgroup::scratch` after this tree
-/// first, including newer trees. Otherwise the tree's memory stays reserved.
+/// First release everything acquired from the stack end of `workgroup::scratch` after
+/// this tree, including newer trees. Otherwise the tree's memory stays reserved.
 public fn rigged_tree_end(tree: RiggedTree, ctx: WorkgroupContext) {
     // Releasing a failed allocation has no effect.
     _ = scratch_release(tree.allocation, ctx);
 }
 
-// Returns the number of points, or zero if the tree could not be created. Chrome accepts the
-// result as the same in every invocation because the allocation is.
+// Returns the point count, or zero if allocation failed. Chrome recognises the count
+// as uniform across the workgroup because the allocation is uniform.
 fn point_count(tree: RiggedTree) -> u32 {
     return tree.allocation.length / words_per_point;
 }
@@ -591,13 +607,13 @@ fn holds_point(tree: RiggedTree, links: RiggedTreeLinks, ctx: WorkgroupContext) 
     return rigged_tree_ok(tree, links) && ctx.index < point_count(tree);
 }
 
-// Returns whether `other`, which must be below 256, grows from this invocation's point.
+// Returns whether `other` is a descendant of this point. Its index must be below 256.
 fn carries(links: RiggedTreeLinks, other: u32) -> bool {
     return bitset_test(links.descendants[other / 128u][other / 32u % 4u], other);
 }
 
-// Returns the point that is `reach` bones closer to the root. `reach` must be a power of two
-// and at most the depth.
+// Returns the ancestor `reach` bones towards the root. Use a power of two no greater
+// than the point's depth.
 fn ancestor(links: RiggedTreeLinks, reach: u32) -> u32 {
     let slot = firstTrailingBit(reach);
     return (links.ancestors[slot / 4u] >> (slot % 4u * 8u)) & 255u;
@@ -616,9 +632,9 @@ fn leverage(lever: vec3f, direction: vec3f) -> vec3f {
     return select(vec3f(0.0), torque, enough);
 }
 
-// Returns how strongly `torque` pushes on each component of the rotation vector `bend`. While a
-// bone is bent, changing one component turns it about a slightly different axis. This applies
-// the transposed left Jacobian of the rotation vector.
+// Converts torque into the force on each component of `bend`. Once the bone bends,
+// the rotation axes for those components also change. The transpose of the rotation
+// vector's left Jacobian accounts for that change.
 fn torque_along_bend(bend: vec3f, torque: vec3f) -> vec3f {
     let angle = length(bend);
     if angle < 1e-4 {
@@ -635,8 +651,9 @@ fn torque_along_bend(bend: vec3f, torque: vec3f) -> vec3f {
     return along * torque + (1.0 - along) * dot(axis, torque) * axis - across * cross(axis, torque);
 }
 
-// Applies the largest angle of a bone. A bone beyond it stops there: also dropping velocity
-// that points back keeps it from trembling when the time step varies.
+// Clamp bends beyond the maximum angle and remove velocity in both directions along
+// the bend. Removing even the return motion prevents trembling when step length
+// varies.
 fn limit_bone(point: RiggedTreePoint, state: SpringState_vec3f) -> SpringState_vec3f {
     let angle = length(state.position);
     if angle <= point.max_angle {
@@ -646,8 +663,8 @@ fn limit_bone(point: RiggedTreePoint, state: SpringState_vec3f) -> SpringState_v
     return SpringState_vec3f(outward * point.max_angle, state.velocity - outward * dot(state.velocity, outward));
 }
 
-// Turns a bone by the rotation vector `turn`, given relative to its parent and shortened to
-// `max_turn`. Removes the velocity that would undo the turn.
+// Apply `turn` relative to the parent, limiting the angle to `max_turn`. Remove the
+// velocity component that would undo the turn.
 fn turn_bone(state: SpringState_vec3f, turn: vec3f, max_turn: f32) -> SpringState_vec3f {
     let angle = length(turn);
     if angle == 0.0 || max_turn == 0.0 {

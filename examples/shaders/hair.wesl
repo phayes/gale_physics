@@ -1,8 +1,7 @@
 //! Grow short hair on top of the capsule and let it swing as the capsule moves.
 //!
-//! Each invocation simulates a whole strand, reading and writing its points in the storage
-//! buffer. Allocate 32 bytes per point and start the buffer at zero. The hair then starts out
-//! straight.
+//! Each invocation updates one strand in the storage buffer. Allocate 32 bytes per
+//! point and zero the buffer to start with straight hair.
 
 import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::constraints::bend::{PointTriple_3d, bend_xpbd_3d};
@@ -26,15 +25,14 @@ const wind_drag_rate = 3.0;
 const hair_radius = 0.004;
 const steps_per_frame = 8u;
 
-// Returns the direction in which a strand grows, somewhere on the upper part of the capsule's
-// rounded end.
+// Returns the outward direction at the strand's root on the rounded top of the capsule.
 fn root_direction(strand: u32) -> vec3f {
     let direction = sphere_direction(random(strand, 0u, 11u).xy);
     return normalize(vec3f(direction.x, abs(direction.y) + 0.15, direction.z));
 }
 
-// Update one strand. Positions in the buffer are relative to the centre of the capsule's upper
-// end, where it is at the end of the frame.
+// Update one strand. The buffer stores offsets from the centre of the capsule's upper
+// end at the end of the frame.
 @compute @workgroup_size(64)
 fn step_hair(@builtin(global_invocation_id) id: vec3u) {
     let base = id.x * points_per_strand;
@@ -46,8 +44,8 @@ fn step_hair(@builtin(global_invocation_id) id: vec3u) {
     let wind = wind_velocity(scene.capsule_b + root, scene.wind);
     let dt = scene.dt / f32(steps_per_frame);
 
-    // Start new hair straight. Move old hair back by the distance that the capsule covers in
-    // this frame, because positions are relative to it.
+    // Start new strands straight. Subtract the capsule's movement from existing offsets
+    // so the hair keeps its world position as the capsule moves.
     for (var i = 1u; i < points_per_strand; i++) {
         let position = hair_points[base + i].position;
         if all(position == vec3f(0.0)) {
@@ -58,15 +56,15 @@ fn step_hair(@builtin(global_invocation_id) id: vec3u) {
     }
 
     for (var step = 1u; step <= steps_per_frame; step++) {
-        // Hold the root, and a point below it that gives the hair its direction.
+        // Fix the root and a point just below it to set the direction of growth.
         let seconds_ago = scene.dt - f32(step) * dt;
         let moved_root = root - scene.capsule_velocity * seconds_ago;
         var a = moved_root - outward * spacing;
         var b = moved_root;
         var weights = vec3f(0.0, 0.0, inverse_mass);
 
-        // Work from the root to the tip. Only three points are needed at a time. A point is
-        // finished when the next two have been solved.
+        // Slide a window of three points from root to tip. Once the next two points are
+        // solved, the first point can be stored.
         for (var i = 1u; i < points_per_strand; i++) {
             let state = hair_points[base + i];
             let velocity = particle_step_3d(state, gravity, wind, wind_drag_rate, dt).velocity;

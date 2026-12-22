@@ -1,9 +1,10 @@
 //! Make a plant or branch spring back to its original shape.
 //!
-//! The constraint acts on two segments joined end to end: a parent from `a` to `b`, and a
-//! child from `b` to `c`. The child remembers its direction and length relative to the
-//! parent. When the parent turns, the place where the child belongs turns too, so a bent
-//! stem carries its side branches along. The child pushes back on the parent.
+//! Think of a stem and a twig joined at `b`. The stem runs from `a` to `b` (the
+//! parent) and the twig from `b` to `c` (the child). As the stem bends, the twig's
+//! target direction turns with it. The constraint tries to restore the twig's
+//! original length and direction relative to the stem. The twig also pushes back on
+//! the stem.
 //!
 //! ```wesl
 //! import gale_physics::constraints::bend::PointTriple_3d;
@@ -25,6 +26,9 @@
 //!
 //! ### Limits
 //!
+//! - On a plant with many branches, solving the constraints once per step and always in the
+//!   same order can add energy, until the plant shakes itself apart. Use
+//!   `gale_physics::effects::rigged_tree` for trees and bushes.
 //! - Twist is ignored. If a plant turns about its own axis, its side branches do not turn
 //!   with it correctly.
 //! - When the parent points almost opposite to its rest direction, a small movement can
@@ -38,8 +42,8 @@ import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
 import nibe_gpu::math::vector::{length_squared_vec3f, normalize_or_zero_vec3f};
 import nibe_gpu::transforms::quaternion::{quat_from_to, quat_rotate};
 
-/// The original shape of two joined segments. Give both offsets in the same orientation,
-/// for example as the plant was modelled.
+/// The two segments at rest. Measure both offsets in the same orientation, for
+/// example in the original plant model.
 public struct ShapeRest_3d {
     /// The parent segment, `b - a`. Only its direction matters.
     parent: vec3f,
@@ -47,11 +51,11 @@ public struct ShapeRest_3d {
     child: vec3f,
 }
 
-/// Returns how far the child's end `c` is from where it belongs, as a vector from that
-/// place to `c`.
+/// Returns the vector from the child's target position to its current tip `c`. The
+/// target is the child's rest offset rotated with the parent and added to `b`.
 ///
-/// If the parent segment is shorter than about 4.4e-16, now or at rest, its direction is
-/// unknown and the child belongs at its unrotated rest offset.
+/// If the parent is shorter than about 4.4e-16 now or at rest, its direction is
+/// unknown. The target is then `b + rest.child` without rotation.
 @must_use
 public fn shape_error_3d(points: PointTriple_3d, rest: ShapeRest_3d) -> vec3f {
     let rest_direction = normalize_or_zero_vec3f(rest.parent);
@@ -59,8 +63,8 @@ public fn shape_error_3d(points: PointTriple_3d, rest: ShapeRest_3d) -> vec3f {
     return (points.c - points.b) - turned_offset(rest_direction, direction, rest.child);
 }
 
-/// Returns the energy stored when the child is out of place: the squared length of
-/// `shape_error_3d` divided by `2 * compliance`.
+/// Returns the energy stored when the child moves away from its target. It equals the
+/// squared length of `shape_error_3d` divided by `2 * compliance`.
 ///
 /// Use it to check or compare solvers. `compliance` is the length the child gives per unit
 /// of force, and must be positive. The energy itself must stay below 2^127.
@@ -69,8 +73,8 @@ public fn shape_energy_3d(points: PointTriple_3d, rest: ShapeRest_3d, compliance
     return length_squared_vec3f(shape_error_3d(points, rest)) / (2.0 * compliance);
 }
 
-/// Returns the positions after moving the three points so that the child approaches its
-/// place. Solve each child once per step.
+/// Returns the three positions after one correction towards the child's target. Solve
+/// each child once per step.
 ///
 /// - `inverse_masses` holds one divided by the mass of `a`, `b` and `c`, in that order.
 ///   Zero pins a point, which then keeps its exact position.
@@ -104,9 +108,9 @@ public fn shape_xpbd_3d(
         + inverse_masses.y * length_squared_vec3f(gradient_b)
         + inverse_masses.z * length_squared_vec3f(away);
 
-    // The gradient holds only for small turns. Where it is nearly zero it would ask for a
-    // huge one. A larger weight shortens the whole correction to a turn that the parent
-    // can make.
+    // The gradient estimates only small turns. A nearly zero gradient can produce a
+    // very large correction. Increase the weight to limit the movement from turning
+    // to the parent's length.
     let value = length(error);
     let reach = distance(points.a, points.b);
     if reach > 0.0 {
@@ -131,8 +135,8 @@ fn turned_offset(rest_direction: vec3f, direction: vec3f, offset: vec3f) -> vec3
     return quat_rotate(quat_from_to(rest_direction, direction), offset);
 }
 
-// Returns how fast `dot(away, target_offset)` grows as `b` moves, counting only the
-// turning of the parent. For `a` the rate is the negative of this.
+// Returns the gradient of `dot(away, target_offset)` with respect to `b` from turning
+// the parent alone. Moving `a` has the opposite effect.
 fn turning_gradient(rest_parent: vec3f, parent: vec3f, target_offset: vec3f, away: vec3f) -> vec3f {
     let rest_direction = normalize_or_zero_vec3f(rest_parent);
     let direction = normalize_or_zero_vec3f(parent);

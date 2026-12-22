@@ -1,5 +1,5 @@
-// Bend the middle point 1 below its neighbours along y and 2 along z, so the error
-// a - 2b + c is (0, 2, 4) and its squared length is 20.
+// Place the middle point 1 unit below its neighbours in y and 2 units below in
+// z. The bend error a - 2b + c is (0, 2, 4), with squared length 20.
 
 import gale_physics::constraints::bend::{
     PointTriple_3d,
@@ -20,8 +20,8 @@ fn same(points: PointTriple_3d, a: vec3f, b: vec3f, c: vec3f) -> bool {
         && approx_eq_abs_vec3f(points.c, c, tolerance);
 }
 
-// A straight, evenly spaced strand has no error in any direction. With compliance 0.25
-// the bent one stores 20 / 0.5 = 40.
+// A straight, evenly spaced strand has zero bend error. At compliance 0.25 the
+// bent strand stores energy 20 / (2 * 0.25) = 20 / 0.5 = 40.
 @expects(vec3(true))
 fn test_bend_error_and_energy() -> vec3<bool> {
     let straight = PointTriple_3d(vec3f(1.0, 2.0, 3.0), vec3f(2.0, 4.0, 6.0), vec3f(3.0, 6.0, 9.0));
@@ -32,9 +32,10 @@ fn test_bend_error_and_energy() -> vec3<bool> {
     );
 }
 
-// Rigid. Equal masses have weight 1 + 4 + 1 = 6, so the change is -1/6 of the error: the
-// ends move by -1/6 and the middle by 2/6 of it, and all meet at y = 2/3. A middle point
-// of twice the mass has weight 1 + 2 + 1 = 4 and they meet at y = 1/2.
+// A rigid constraint removes the entire bend. Equal masses give total weight 1
+// + 4 + 1 = 6, so the multiplier changes by -1/6 of the error. The ends move by
+// -1/6 of the error and the middle by 2/6, aligning at y = 2/3. Doubling the
+// middle mass gives weight 1 + 2 + 1 = 4 and aligns the points at y = 1/2.
 @expects(vec2(true))
 fn test_bend_xpbd_rigid() -> vec2<bool> {
     let even = 2.0 / 3.0;
@@ -54,9 +55,10 @@ fn test_bend_xpbd_rigid() -> vec2<bool> {
     );
 }
 
-// Inverse masses 1, 0.5 and 3 have weight 1 + 2 + 3 = 6. Compliance 0.5 with dt 0.5 adds
-// 2, so the change is -1/8 of the error, or (0, -0.25, -0.5). The points move by 1, -1
-// and 3 times that.
+// Inverse masses 1, 0.5 and 3 give total weight 1 + 2 + 3 = 6. Compliance 0.5
+// at dt = 0.5 adds 0.5 / 0.5^2 = 2 to the denominator. The multiplier changes
+// by -1/8 of the error, or (0, -0.25, -0.5). The three displacements are 1, -1
+// and 3 times that vector.
 @expects(true)
 fn test_bend_xpbd_compliant() -> bool {
     return same(

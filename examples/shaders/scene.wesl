@@ -45,9 +45,9 @@ public fn capsule_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
     return surface_from_grad_3d(grad, scene.capsule_velocity);
 }
 
-/// Returns the capsule's surface as it was `seconds_ago`, measured back from the end of the
-/// frame. Use it when an effect takes several short steps per frame, so that the capsule
-/// sweeps through them instead of jumping.
+/// Samples the capsule at `point`, `seconds_ago` seconds before the frame ends. For
+/// several steps per frame, sample at each step so
+/// collisions follow the capsule as it moves.
 @must_use
 public fn past_capsule_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> SurfaceSample_3d {
     // Moving the sample forward has the same effect as moving the capsule back.
@@ -62,17 +62,17 @@ public fn scene_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
     return surface_nearest_3d(ground, capsule_surface(scene, point));
 }
 
-/// Returns the nearest surface at `point` as it was `seconds_ago`, measured back from the end
-/// of the frame. The stationary ground wins a tie with the capsule.
+/// Returns the ground or capsule sample with the smaller signed distance at `point`,
+/// `seconds_ago` seconds before the frame ends. Ties favour the ground.
 @must_use
 public fn past_scene_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> SurfaceSample_3d {
     let ground = SurfaceSample_3d(point.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
     return surface_nearest_3d(ground, past_capsule_surface(scene, point, seconds_ago));
 }
 
-/// Returns three repeatable random values from 0 up to 1. Use a different `purpose` for
-/// unrelated draws. The demo uses 1 through 18. Keep `frame` fixed for a stable
-/// appearance or vary it for each new particle.
+/// Returns three repeatable random values from 0 up to 1 for an object `index`. Keep
+/// `frame` fixed for a consistent appearance or vary it when a particle spawns. Give
+/// unrelated uses distinct `purpose` values. The demo uses 1 through 18.
 @must_use
 public fn random(index: u32, frame: u32, purpose: u32) -> vec3f {
     return hash_to_unit_vec3f(pcg3d(vec3u(index, frame, purpose)));

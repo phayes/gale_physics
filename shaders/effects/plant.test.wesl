@@ -1,5 +1,5 @@
-// The stem is 2 long and grows along y from a parent turned a quarter turn about z. That
-// turn takes x to y and y to -x, so at rest the stem points along -x in the scene.
+// The stem extends 2 units along its parent's y axis. A quarter turn about z
+// maps x to y and y to -x, so the resting stem points along -x in the scene.
 
 import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_grad_3d};
 import gale_physics::dynamics::spring::SpringParams;
@@ -19,8 +19,9 @@ const upright = vec4f(0.0, 0.0, 0.0, 1.0);
 const stem = PlantStem(vec3f(0.0, 1.0, 0.0), 2.0, 1.25);
 const no_limits = PlantContactLimits(1.5, 1000.0);
 
-// Where the point at `t` is, relative to the base and to the parent, from Rodrigues'
-// formula for turning the y axis by `bend`.
+// Returns the offset from the base at fraction `t` along the stem, in the
+// parent's coordinates. Use Rodrigues' rotation formula
+// to rotate the y axis by `bend`.
 fn point_at(bend: vec3f, t: f32) -> vec3f {
     let y = vec3f(0.0, 1.0, 0.0);
     let angle = length(bend);
@@ -36,9 +37,10 @@ fn to_scene(v: vec3f) -> vec3f {
     return vec3f(-v.y, v.x, v.z);
 }
 
-// The push of (-100, 8, 0) in the scene is (8, 100, 0) for the parent. Only the 8 across the
-// stem counts. It accelerates the turn by 8 / 2 = 4, from y towards x, so about -z. With
-// omega = 2, the spring balances it at 4 / 4 = 1 radian.
+// A push of (-100, 8, 0) in the scene becomes (8, 100, 0) in the parent's
+// coordinates. Only the sideways component of 8 bends the stem. It gives
+// angular acceleration 8 / 2 = 4 from y towards x, around -z. With omega = 2
+// the spring balances the push at 4 / 4 = 1 radian.
 @expects(vec2(true))
 fn test_plant_step_settles_in_wind() -> vec2<bool> {
     var state = SpringState_vec3f(vec3f(0.0), vec3f(0.0));
@@ -92,16 +94,17 @@ fn test_plant_step_recovers_from_storm() -> vec3<bool> {
     return vec3(pressed, highest >= 0.4, length(state.position) <= 1e-3 && length(state.velocity) <= 1e-3);
 }
 
-// Overlap a plane by 0.05 and return how much is left, measured along the normal. `normal`
-// is given in the parent's frame.
+// Start with an overlap of 0.25 - 0.2 = 0.05. Return the overlap left after
+// contact, measured along `normal` in the parent's coordinates.
 fn remaining_overlap(bend: vec3f, t: f32, normal: vec3f) -> f32 {
     let surface = SurfaceSample_3d(0.2, to_scene(normal), vec3f(0.0));
     let after = plant_contact(stem, SpringState_vec3f(bend, vec3f(0.0)), parent, t, 0.25, surface, no_limits);
     return 0.05 - dot(point_at(after.position, t) - point_at(bend, t), normal);
 }
 
-// The turn must clear the overlap exactly: from the side of a stem at rest, obliquely and
-// halfway up a bent one, from below, and from above.
+// The stem must turn just enough to clear the overlap in four cases. Push
+// sideways at rest, diagonally halfway up a bent
+// stem, from below and from above.
 @expects(vec4(true))
 fn test_plant_contact_clears_overlap() -> vec4<bool> {
     return vec4(
@@ -112,9 +115,9 @@ fn test_plant_contact_clears_overlap() -> vec4<bool> {
     );
 }
 
-// The stem must turn straight towards the normal. From rest, a push along (0.6, 0, 0.8)
-// turns it about y x n = (0.8, 0, -0.6). A depth of 1 at the tip needs a sine of 1 / 2, so
-// 30 degrees.
+// At rest the stem points along y. To turn towards the normal n = (0.6, 0,
+// 0.8), rotate about y cross n = (0.8, 0, -0.6). Moving the tip by 1 along the
+// normal requires sin(angle) = 1 / 2 for a stem of length 2, giving 30 degrees.
 @expects(true)
 fn test_plant_contact_turns_towards_normal() -> bool {
     let surface = SurfaceSample_3d(-0.75, to_scene(vec3f(0.6, 0.0, 0.8)), vec3f(0.0));
@@ -132,8 +135,9 @@ fn test_plant_contact_pressed_from_above() -> bool {
     return approx_eq_abs_vec3f(after.position, vec3f(0.10054, 0.0, 0.0), 5e-4);
 }
 
-// A lift by 9 is out of reach. The stem must stop where it points along the normal, here
-// (0.6, 0.8, 0), at an angle with sine 0.6 about -z. It can no longer gain speed there.
+// A lift of 9 exceeds the stem's reach. The tip reaches farthest when the stem
+// points along the normal (0.6, 0.8, 0). Stop there, at a rotation around -z
+// with sine 0.6, without gaining speed.
 @expects(vec2(true))
 fn test_plant_contact_stops_at_furthest_place() -> vec2<bool> {
     let normal = vec3f(0.6, 0.8, 0.0);
@@ -206,10 +210,10 @@ fn test_plant_contact_limits() -> vec2<bool> {
     );
 }
 
-// At its limit of 1.25 about x, the stem slides sideways into a resting surface. The push
-// away from it has a part that would bend the stem further, which the limit takes away.
-// The point must stop all the same, and the stem must not gain outward speed. Below the
-// limit the same push may use both directions.
+// The stem slides into a stationary surface at its bend limit of 1.25 radians
+// around x. Discard the part of the push that would bend it further. The rest
+// must stop motion into the surface without adding outward speed. Below the
+// limit, both components can contribute.
 @expects(vec3(true))
 fn test_plant_contact_at_bend_limit() -> vec3<bool> {
     let normal = vec3f(0.6, -0.8, 0.0);
@@ -245,9 +249,9 @@ fn test_plant_contact_stops_inward_swing_at_limit() -> vec4<bool> {
     );
 }
 
-// A stem at its limit swings inward and sideways into a resting surface. The plain change
-// would bend it past the limit, so the inward part is stopped first and the rest sideways.
-// Together they bring the stem to rest.
+// At the bend limit the stem swings inward and sideways into a stationary
+// surface. A single correction along the normal would bend it too far. Stop the
+// inward swing first, then the sideways motion. The stem should come to rest.
 @expects(vec2(true))
 fn test_plant_contact_stops_mixed_swing_at_limit() -> vec2<bool> {
     let normal = vec3f(0.6, -0.8, 0.0);
@@ -273,11 +277,12 @@ fn test_plant_contact_holds_stem_at_limit() -> vec2<bool> {
     );
 }
 
-// With a parent quaternion that is slightly too short or too long, a stem turned as far as it
-// goes may not line up exactly with the normal. It must not be kicked by a surface moving
-// along the normal. The parent is turned half way round, so the normal is (0.99271297,
-// 0.12050277, 0) for the stem, at acos(0.12050277) = 1.45 radians. The second overlap is
-// barely enough to get there, 1 - 0.12050277 = 0.87949723.
+// A half turn of the parent puts the normal at (0.99271297, 0.12050277, 0) in
+// the stem's coordinates. The stem reaches farthest at acos(0.12050277) = 1.45
+// radians. The second overlap barely covers the required 1 - 0.12050277 =
+// 0.87949723. A parent quaternion slightly shorter or longer than unit length
+// can leave a small misalignment. Even then, the moving surface must add no
+// velocity at maximum reach.
 @expects(vec4(true))
 fn test_plant_contact_no_kick_at_furthest_place() -> vec4<bool> {
     let short = PlantStem(vec3f(0.0, 1.0, 0.0), 1.0, 1.5);
@@ -295,9 +300,10 @@ fn test_plant_contact_no_kick_at_furthest_place() -> vec4<bool> {
     );
 }
 
-// A push within 0.07 degrees of the stem has no effect, whether the point just touches the
-// surface or overlaps it slightly. At 0.17 degrees both must move it along. There the sine is
-// 0.003, so a speed of 0.01 along the normal needs 0.01 / (2 * 0.003) = 1.667 about -z.
+// A push within 0.07 degrees of the stem must have no effect at exact contact
+// or with slight overlap. At 0.17 degrees both cases must respond. The sine is
+// 0.003, so a normal speed of 0.01 requires 0.01 / (2 * 0.003) = 1.667 radians
+// per second around -z.
 @expects(vec4(true))
 fn test_plant_contact_push_along_stem_is_consistent() -> vec4<bool> {
     return vec4(
@@ -315,10 +321,12 @@ fn pushed_along(sine: f32, depth: f32) -> f32 {
     return plant_contact(stem, rest, upright, 1.0, 0.0, surface, no_limits).velocity.z;
 }
 
-// Tiny overlaps must turn the stem the right way and by the right amount. The normal is
-// nearly along the stem, with a sine of 0.002, so clearing 1e-6 of 2 needs a turn of about
-// 5e-7 / 0.002 = 2.5e-4. Subtracting angles worked out from rounded cosines would be off by
-// more. A turn cap of zero must hold the stem still.
+// Clearing 1e-6 with a stem of length 2 requires a projected change of 5e-7 per
+// unit length. The angle to the normal has sine 0.002, so a first estimate is
+// 5e-7 / 0.002 = 2.5e-4 radians. Including curvature gives 0.002 p - p^2 / 2 ≈
+// 5e-7, with the smaller root p ≈ 2.68e-4 around -z. Subtracting angles from
+// rounded cosines loses too much precision. A zero
+// turn cap must keep the stem still.
 @expects(vec2(true))
 fn test_plant_contact_small_overlap() -> vec2<bool> {
     let rest = SpringState_vec3f(vec3f(0.0), vec3f(0.0));
@@ -329,10 +337,11 @@ fn test_plant_contact_small_overlap() -> vec2<bool> {
     return vec2(abs(after.position.z + 2.68e-4) <= 5e-6, all(held.position == vec3f(0.0)));
 }
 
-// A parent rotation combined from several joints is not exactly a unit quaternion. With a push
-// almost straight against the stem, the cosine between them can then round to below -1. The
-// result must still be a valid bend. The normal is about 0.06 degrees from the stem, so the
-// tiny overlap may turn it by no more than about 1e-7 / 0.001 = 1e-4, plus rounding.
+// Combining several joint rotations can leave the parent quaternion slightly
+// off unit length. For a nearly opposing push the cosine can round below -1.
+// The bend must remain valid. The normal is about 0.06 degrees from opposing
+// the stem, so allow at most about 1e-7 / 0.001 =
+// 1e-4 radians of turn plus rounding.
 @expects(true)
 fn test_plant_contact_with_inexact_parent() -> bool {
     let turned = vec4f(-0.49566451, 0.17512837, -0.80846673, 0.26462924);

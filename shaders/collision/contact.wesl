@@ -20,8 +20,9 @@
 //!
 //! ### Step length
 //!
-//! Only the end of a step counts for contact. By then a particle can already overlap
-//! the surface. Shorter steps reduce three common errors.
+//! Contact checks use only the particle's final position. They can miss a collision
+//! or catch it after the particle has entered the surface. Shorter steps help with
+//! three common problems.
 //!
 //! - A particle can pass through a thin object if it travels farther than its diameter
 //!   plus the object's thickness in one step.
@@ -194,34 +195,35 @@ public fn contact_resolve_3d(
     return ParticleState_3d(position, surface.velocity + (sliding * kept + surface.normal * rebound));
 }
 
-/// Returns the position and velocity of a round particle after contact, for particles
-/// that are also held by constraints such as the links of a rope. Use
-/// `contact_resolve_3d` for free particles that should bounce.
+/// Returns a round particle's position and velocity after contact without a bounce.
+/// Use this for particles held together by constraints, such as points on a rope. For
+/// free particles that should bounce, use `contact_resolve_3d`.
 ///
-/// A constraint solver moves positions directly, so the velocity must be worked out
-/// from where the particle ended up. Call this once per particle, last in each step. A
-/// second call would count the first one's push as motion. Where several surfaces are
-/// close, choose one with `surface_nearest_3d`.
+/// Call this once per particle at the end of each step. The solver moves points
+/// directly, so this function calculates velocity from the change in position. A
+/// second call would count the first correction as motion. If several surfaces are
+/// close, pick one with `surface_nearest_3d`.
 ///
 /// - `position` is where the solver put the particle.
 /// - `previous` is where it was at the start of the step.
-/// - `surface` is sampled at `position`, with a moving surface where it is at the end of
-///   the step.
+/// - Sample `surface` at `position`. For a moving surface, use its location at the
+///   end of the step.
 /// - `radius` is a nonnegative length.
 /// - `friction` is a nonnegative coefficient.
-/// - `max_correction` is the greatest length of older overlap to remove in one step. It
-///   must be nonnegative.
+/// - `max_correction` is a nonnegative length. It limits how much overlap from
+///   earlier steps you can remove in one step.
 /// - `dt` is the length of the step in seconds and must be positive.
 ///
-/// Without overlap, or with a zero normal, the result is `position` with velocity
-/// `(position - previous) / dt`. With overlap:
+/// If there is no overlap or the normal is zero, the result is `position` with
+/// velocity `(position - previous) / dt`. When the particle overlaps the surface and
+/// the normal is usable, the function takes these steps.
 ///
 /// - Undo the part of this step's motion that went into the surface. There is no bounce.
 /// - Reduce this step's sliding by at most `friction` times the distance undone. On a
 ///   slope that friction can hold, a resting particle stays in place apart from rounding.
-/// - Set the velocity to the motion that remains, divided by `dt`. After a landing it can
-///   still point into the surface, because the particle first crossed a gap. The next
-///   step removes that part.
+/// - Divide the remaining motion by `dt` to get the velocity. If the particle crossed
+///   a gap before landing, this velocity can still point into the surface. The next
+///   step removes that inward motion.
 /// - Push the particle out of any overlap left from before this step, by at most
 ///   `max_correction`. This does not change the velocity, so a particle that starts
 ///   inside an object is not launched out of it.

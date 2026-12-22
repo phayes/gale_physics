@@ -48,7 +48,8 @@ fn step_ferns(@builtin(global_invocation_id) id: vec3u) {
     let spring = SpringParams(5.0 / stem.length, 0.18);
     var state = plant_step(stem, frond_bends[id.x], quat_identity, wind_drag_rate * wind, spring, scene.dt);
 
-    // Test the middle, then the tip with the bend that results.
+    // Check the middle of the frond for contact first. Use
+    // the resulting bend to check the tip.
     for (var i = 1u; i <= 2u; i++) {
         let t = 0.5 * f32(i);
         let point = base + quat_rotate(quat_from_rotation_vector(state.position), stem.direction) * (t * stem.length);

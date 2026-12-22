@@ -142,8 +142,8 @@ fn rain_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
     return vertex(point, vec3f(0.85, 0.92, 1.0), select(0.0, 0.5, drop.time_left > 0.0));
 }
 
-// Returns a vertex of a flat strip from `a` to `b` that faces the camera, for drawing round
-// things such as ropes and branches. `radii` holds half the width at each end.
+// Returns a vertex of a camera-facing strip from `a` to `b`. Set `radii.x` and
+// `radii.y` to half the strip width at `a` and `b`, respectively.
 fn strip(index: u32, a: vec3f, b: vec3f, radii: vec2f) -> vec3f {
     let place = corner(index);
     let t = 0.5 * place.y + 0.5;
@@ -152,7 +152,7 @@ fn strip(index: u32, a: vec3f, b: vec3f, radii: vec2f) -> vec3f {
     return point + across * (place.x * mix(radii.x, radii.y, t));
 }
 
-// Shades a round strip from one edge to the other, so that it does not look flat.
+// Brighten one edge and darken the other to make a flat strip look round.
 fn round_light(index: u32) -> f32 {
     return 0.8 + 0.25 * corner(index).x;
 }
@@ -173,7 +173,8 @@ fn stand_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) part
     return vertex(point, vec3f(0.42, 0.33, 0.24) * round_light(index), 1.0);
 }
 
-// Draw one link of a rope. The last point of each rope has no link.
+// Join each rope point to the next. Repeat the last point
+// to avoid drawing a link to the next rope.
 @vertex
 fn rope_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
     let next = id + select(1u, 0u, id % points_per_rope == points_per_rope - 1u);
@@ -182,7 +183,8 @@ fn rope_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
     return vertex(point, vec3f(0.72, 0.58, 0.36) * round_light(index), 1.0);
 }
 
-// Draw one link of a hair, narrowing towards the tip. The last point has no link.
+// Taper each strand towards its tip. Repeat the last
+// point so adjacent strands stay separate.
 @vertex
 fn hair_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
     let along = id % points_per_strand;
@@ -207,7 +209,7 @@ fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond
         return vertex(strip(index, base, tip, vec2f(0.010, 0.003)), green * 0.7, 1.0);
     }
 
-    // Each of the seven leaflet pairs is two triangles that point away from the stalk.
+    // Draw seven pairs of leaflets, one triangle on each side of the stalk per pair.
     let t = f32(part) / 7.5;
     let level = normalize_or_zero_vec3f(cross(stem.direction, vec3f(0.0, 1.0, 0.0)));
     let side = quat_rotate(turn, level) * (stem.length * 0.75 * t * (1.05 - t));
@@ -218,7 +220,8 @@ fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond
     return vertex(centre + side * out + along, green * (0.8 + 0.3 * t), 1.0);
 }
 
-// Draw the bone that ends at a point, and eight leaves along it if it belongs to a branch.
+// Draw the segment from the parent to this point. Add
+// eight leaves to each branch segment.
 @vertex
 fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
     let point = id % points_per_tree;
@@ -230,7 +233,7 @@ fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
         return vertex(strip(index, start, pose.translation, widths), vec3f(0.36, 0.26, 0.17) * round_light(index), 1.0);
     }
 
-    // Turn the leaves with the bone. The trunk has none, so all of their corners meet.
+    // Rotate the leaves with the branch. On the trunk, shrink each leaf to a point.
     let leaf = index / 6u;
     let form = random(id, leaf, 18u);
     let place = corner(index % 6u) * vec2f(0.035, 0.06) * select(0.0, 1.0, point >= 5u);
@@ -244,8 +247,8 @@ fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
     return vertex(corner_point, colour * (0.6 + 0.4 * abs(dot(normal, sun))), 1.0);
 }
 
-// Draw the square of cloth below and to the right of a point. Points on the last row or column
-// have none.
+// Draw the cloth square below and to the right of each point. On the last row or
+// column, collapse the square to avoid reading past the edge.
 @vertex
 fn flag_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
     let cell = vec2u(id % flag_columns, id / flag_columns);

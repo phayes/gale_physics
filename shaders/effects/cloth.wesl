@@ -1,11 +1,12 @@
-//! Simulate a flag, curtain or other sheet of cloth, with one workgroup working on one
-//! sheet.
+//! Simulate a flag, curtain or other sheet of cloth with one workgroup per sheet.
 //!
-//! The sheet is a grid of points joined by links. Links between neighbours resist
-//! stretching, diagonal links resist shearing, and links that skip a point resist
-//! bending. The points live in the workgroup's scratch memory while you take steps. A
-//! sheet can have more points than the workgroup has invocations. Each invocation then
-//! looks after several points.
+//! Model the sheet as a grid of points. Links between neighbours resist stretching.
+//! Diagonal links resist shear, which would skew a rectangle into a parallelogram.
+//! Links that skip a point resist bending.
+//!
+//! The workgroup keeps the points in scratch memory during the simulation. Each
+//! invocation can handle several points, so the grid can have more points than the
+//! workgroup has invocations.
 //!
 //! ```wesl
 //! import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
@@ -37,25 +38,24 @@
 //!
 //! 1. Call `cloth_begin`. Read your buffers, and pass every point to `cloth_store`. Then
 //!    call `cloth_share_pins`.
-//! 2. Take one or more steps, as in the example. For wind, get each point's direction from
-//!    `cloth_normal` before the solve, and move it with
-//!    `gale_physics::dynamics::particle::plate_step`. Where the direction is zero, use
-//!    `particle_step_3d`, because `plate_step` then leaves out gravity too. For contact,
-//!    resolve it between `cloth_solved` and `cloth_finish`.
+//! 2. Take one or more steps as in the example. For wind, call `cloth_normal` before
+//!    solving to find which way each point faces. Pass that direction to
+//!    `gale_physics::dynamics::particle::plate_step`. If the direction is zero, use
+//!    `particle_step_3d` because `plate_step` would skip gravity too. Resolve any
+//!    contact between `cloth_solved` and `cloth_finish`.
 //! 3. Read the result with `cloth_load`, write your buffers and call `cloth_end`.
 //!
-//! Points are numbered along each row: `column + row * columns`. Only one invocation may
-//! store, predict or finish a given point. The loops in the example divide the points
-//! evenly.
+//! Number points along each row using `column + row * columns`. Only one invocation
+//! may store, predict or finish a given point. The example splits this work evenly.
 //!
 //! ### Read points of other invocations
 //!
-//! An invocation may also need points that others look after, for example to keep the cloth
-//! from passing through itself. Such a point can change while you read it, unless you
-//! follow these rules:
+//! When reading another invocation's point, make sure it cannot change during the
+//! read. Follow these rules even if you only need a few neighbours.
 //!
-//! - `cloth_pinned` works for any point once `cloth_share_pins` has returned, and
-//!   `cloth_normal` until `cloth_relax_xpbd`. Neither needs anything extra.
+//! - After `cloth_share_pins` returns, you can call `cloth_pinned` for any point. You
+//!   can also call `cloth_normal` for any point until `cloth_relax_xpbd`. Neither
+//!   needs an extra barrier.
 //! - Call `cloth_load` for other points only right after `cloth_share_pins` or
 //!   `cloth_advance`. Then call `workgroupBarrier()` before any `cloth_predict`.
 //! - Call `cloth_solved` for other points only right after `cloth_relax_xpbd`. Then call
@@ -71,12 +71,14 @@
 //!
 //! ### Step length and stretch
 //!
-//! Each step solves every link once, which passes tension along only part of the sheet. A
-//! hanging sheet therefore stretches a little more than its material says. The extra
-//! stretch grows with the number of points between the pins and the far edge, and falls to
-//! about a quarter when the step halves. For rigid stretch links and soft shear and bend
-//! links, with points 0.1 apart and gravity of 9.8, it is about as follows. Stiffer shear
-//! and bend links reduce it.
+//! Each step solves every link once, so tension travels only partway across the
+//! sheet. A hanging sheet stretches more than the material settings predict. This
+//! extra stretch increases with the number of points between the pins and the far
+//! edge. Halving the step reduces it to about a quarter.
+//!
+//! The table estimates the extra stretch for rigid stretch links, soft shear and bend
+//! links, points 0.1 apart and gravity of 9.8. Stiffer shear and bend links reduce
+//! it.
 //!
 //! | Points from top to bottom | 600 steps per second | 1200 steps per second |
 //! |---|---|---|
@@ -117,13 +119,14 @@ import workgroup::arena::Allocation;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::{scratch, scratch_acquire, scratch_release};
 
-// Largest number of rows or columns. It keeps the number of words from overflowing.
+// Limit each grid dimension so the scratch word count cannot overflow.
 const max_side = 4096u;
 
 // Smallest sine of the angle between a row and a column that gives a usable normal.
 const min_normal_sine = 1e-5;
 
-// Marks a pinned point in its velocity until `cloth_share_pins` collects the marks.
+// Temporary value in a pinned point's velocity slot until `cloth_share_pins` records
+// the pin.
 const pin_mark = 0xffffffffu;
 
 /// A sheet held in scratch memory. Create it with `cloth_begin`.
@@ -133,13 +136,15 @@ public struct Cloth {
     allocation: Allocation,
     /// Number of columns and rows, or zero if the sheet could not be created.
     size: vec2u,
-    /// Which half of the memory holds the positions, 0 or 1. `cloth_advance` changes it.
+    /// Half of scratch storage holding the positions (0 or 1). `cloth_advance` swaps
+    /// the halves.
     front: u32,
 }
 
-/// How a sheet of cloth resists being deformed. For each compliance, zero is rigid.
+/// How the sheet responds to stretching, shearing and bending. Higher compliance lets
+/// a link change length more easily. Zero makes it rigid.
 public struct ClothMaterial {
-    /// Distance at rest between neighbouring columns and neighbouring rows. Both must be
+    /// Spacing at rest between columns (`x`) and between rows (`y`). Both must be
     /// positive.
     spacing: vec2f,
     /// One divided by the mass of each point. Must be positive. Pinned points ignore it.
@@ -149,16 +154,17 @@ public struct ClothMaterial {
     /// Length that a diagonal link gives per unit of force. Larger values let the cloth
     /// drape more easily.
     shear_compliance: f32,
-    /// Length that a link across two spacings gives per unit of force. Larger values make
-    /// the cloth softer to fold.
+    /// Change in length per unit of force for a link spanning two grid spacings.
+    /// Larger values let the sheet fold more easily.
     bend_compliance: f32,
 }
 
 /// Reserves scratch memory for a sheet of `columns` by `rows` points. Collective.
 ///
-/// Both must be from 1 to 4096 and the same in every invocation. Any other value fails
-/// without being reported as missing memory. Check `cloth_ok` before using results. Call
-/// `cloth_end` when finished, also when `cloth_ok` is false.
+/// Every invocation must pass the same `columns` and `rows`, each from 1 to 4096.
+/// Values outside this range fail without reporting a memory shortage. Check
+/// `cloth_ok` before using results. Always call `cloth_end` when finished, even if
+/// `cloth_ok` is false.
 @must_use
 public fn cloth_begin(columns: u32, rows: u32, ctx: WorkgroupContext) -> Cloth {
     // A request for zero words fails without counting as a shortage.
@@ -183,9 +189,9 @@ public fn cloth_count(cloth: Cloth) -> u32 {
 
 /// Sets the position and velocity of a point before the first step.
 ///
-/// If `pinned` is true, solving leaves the point exactly where `cloth_predict` puts it. Its
-/// velocity then starts at zero, whatever `state` says. Store every point, then call
-/// `cloth_share_pins`.
+/// Set `pinned` to true to keep the point exactly where `cloth_predict` puts it
+/// during the solve. A pinned point starts with zero velocity regardless of `state`.
+/// Store every point before calling `cloth_share_pins`.
 public fn cloth_store(cloth: Cloth, point: u32, state: ParticleState_3d, pinned: bool) {
     if point < cloth_count(cloth) {
         store_words(position_start(cloth, point), bitcast<vec3u>(state.position));
@@ -193,10 +199,9 @@ public fn cloth_store(cloth: Cloth, point: u32, state: ParticleState_3d, pinned:
     }
 }
 
-/// Tells all invocations which points are pinned. Collective. Call it once, after every
-/// point is stored and before anything else uses the sheet.
-///
-/// Waits for all invocations before and after.
+/// Shares the pin settings across the workgroup. Call this collective once after
+/// storing every point and before any other use of the sheet. It waits for all
+/// invocations before and after sharing the settings.
 public fn cloth_share_pins(cloth: Cloth, ctx: WorkgroupContext) {
     let count = cloth_count(cloth);
     workgroupBarrier();
@@ -234,9 +239,9 @@ public fn cloth_pinned(cloth: Cloth, point: u32) -> bool {
 /// Returns a point's position and velocity at the start of the current step, or zero for a
 /// point past the end of the sheet.
 ///
-/// Within a step, `cloth_predict` replaces the velocity, so read it first. The position
-/// stays available until `cloth_finish`. The module introduction explains how to read
-/// points of other invocations.
+/// Read the velocity before `cloth_predict` overwrites it. The position remains
+/// available until `cloth_finish`. See the module introduction before reading another
+/// invocation's point.
 @must_use
 public fn cloth_load(cloth: Cloth, point: u32) -> ParticleState_3d {
     if point >= cloth_count(cloth) {
@@ -245,9 +250,9 @@ public fn cloth_load(cloth: Cloth, point: u32) -> ParticleState_3d {
     return ParticleState_3d(load_vector(position_start(cloth, point)), load_vector(other_start(cloth, point)));
 }
 
-/// Returns a unit vector perpendicular to the sheet at a point, at the start of the current
-/// step. It points along the cross product of the directions of growing column and growing
-/// row.
+/// Returns a unit vector perpendicular to the sheet at the start of the step. Its
+/// direction is the cross product of the direction of increasing column number with
+/// the direction of increasing row number.
 ///
 /// The result is zero where the sheet has collapsed so far that its row and column run
 /// along the same line, within about 0.0006 degrees, or where neighbours are closer than
@@ -267,8 +272,9 @@ public fn cloth_normal(cloth: Cloth, point: u32) -> vec3f {
     let along_row = position_at(cloth, vec2u(high.x, place.y)) - position_at(cloth, vec2u(low.x, place.y));
     let along_column = position_at(cloth, vec2u(place.x, high.y)) - position_at(cloth, vec2u(place.x, low.y));
 
-    // Use directions instead of lengths, so a fine grid gives no tiny cross product. Its
-    // length is the sine of the angle between them. Below the limit it is mostly rounding.
+    // Normalize both directions so grid spacing does not affect the result. The cross
+    // product's length is then the sine of the angle. Below the threshold, rounding
+    // dominates.
     let normal = cross(normalize_or_zero_vec3f(along_row), normalize_or_zero_vec3f(along_column));
     let sine = length(normal);
     if sine < min_normal_sine {
@@ -277,8 +283,8 @@ public fn cloth_normal(cloth: Cloth, point: u32) -> vec3f {
     return normal / sine;
 }
 
-/// Sets where a point would be at the end of the step if nothing held it. This replaces the
-/// velocity that `cloth_load` returns.
+/// Stores a point's predicted position before the links pull it into place. This
+/// overwrites the velocity returned by `cloth_load`.
 ///
 /// Call it for every point before each `cloth_relax_xpbd`. For a pinned point, pass the
 /// place where it should be: its current position, or a new one to drag the cloth along.
@@ -288,8 +294,9 @@ public fn cloth_predict(cloth: Cloth, point: u32, position: vec3f) {
     }
 }
 
-/// Moves the predicted points to restore the shape of the cloth. Collective. Call it once
-/// per step, after `cloth_predict`, and read the result with `cloth_solved`.
+/// Adjusts the predicted positions to bring links back towards their rest lengths.
+/// Call this collective once per step after `cloth_predict`. Read the result with
+/// `cloth_solved`.
 ///
 /// `dt` is the length of the step in seconds and must be positive. The limits in
 /// `gale_physics::solvers::xpbd` apply. Points of a link closer than about 4.4e-16 have no
@@ -322,7 +329,8 @@ public fn cloth_solved(cloth: Cloth, point: u32) -> vec3f {
 /// Sets a point's position and velocity at the end of the step. Call it for every point
 /// after `cloth_relax_xpbd`, then call `cloth_advance`.
 ///
-/// Until then, `cloth_load` and `cloth_solved` return mixed-up values for this point.
+/// After finishing a point, wait for `cloth_advance` before reading it again. Until
+/// then, `cloth_load` and `cloth_solved` can read the wrong values.
 public fn cloth_finish(cloth: Cloth, point: u32, state: ParticleState_3d) {
     // Write each value where the next step expects it, after the halves have swapped.
     if point < cloth_count(cloth) {
@@ -331,8 +339,8 @@ public fn cloth_finish(cloth: Cloth, point: u32, state: ParticleState_3d) {
     }
 }
 
-/// Ends a step and returns the sheet to use from now on. Collective. Call it after
-/// `cloth_finish`, and do not use the old `cloth` again.
+/// Ends the step and returns the sheet for the next step. Call this collective after
+/// `cloth_finish`. Use only the returned sheet from then on.
 ///
 /// Waits for all invocations, so every point can be read afterwards.
 @must_use
@@ -344,8 +352,8 @@ public fn cloth_advance(cloth: Cloth) -> Cloth {
 /// Releases the sheet's scratch memory. Collective. Call it once for every `cloth_begin`,
 /// also when `cloth_ok` is false.
 ///
-/// Release everything acquired from the stack end of `workgroup::scratch` after this sheet
-/// first. Otherwise the sheet's memory stays reserved.
+/// First release everything you acquired from the stack end of `workgroup::scratch`
+/// after creating this sheet. Otherwise the sheet's memory stays reserved.
 public fn cloth_end(cloth: Cloth, ctx: WorkgroupContext) {
     // Releasing a failed allocation has no effect.
     _ = scratch_release(cloth.allocation, ctx);
@@ -364,8 +372,9 @@ struct LinkSet {
     compliance: f32,
 }
 
-// Solves all links of a set in two halves, with a barrier after each. Along a line, starts
-// alternate between the halves in groups of `reach`, so links in one half share no points.
+// Solve the links in two passes with a barrier after each. Assign groups of `reach`
+// consecutive starting points to alternate passes so no two links in a pass share a
+// point.
 fn relax_links(cloth: Cloth, links: LinkSet, inverse_mass: f32, dt: f32, ctx: WorkgroupContext) {
     // Measure the sheet along the links and across them.
     let along = select(cloth.size.x, cloth.size.y, links.down);
@@ -374,7 +383,8 @@ fn relax_links(cloth: Cloth, links: LinkSet, inverse_mass: f32, dt: f32, ctx: Wo
     let period = 2u * links.reach;
 
     for (var half = 0u; half < 2u; half++) {
-        // Count the links that start on one line, then share all of them out evenly.
+        // Count the links per line in this pass, then distribute them across
+        // invocations.
         let first = half * links.reach;
         let room = max(along, first + links.reach) - first - links.reach;
         let per_line = room / period * links.reach + min(room % period, links.reach);
@@ -391,7 +401,7 @@ fn relax_links(cloth: Cloth, links: LinkSet, inverse_mass: f32, dt: f32, ctx: Wo
     }
 }
 
-// Solves the link between the points at grid places `a` and `b`.
+// Adjust the two endpoints of a link at grid coordinates `a` and `b`.
 fn relax_link(cloth: Cloth, a: vec2u, b: vec2u, links: LinkSet, inverse_mass: f32, dt: f32) {
     let first = a.x + a.y * cloth.size.x;
     let second = b.x + b.y * cloth.size.x;
@@ -407,12 +417,13 @@ fn relax_link(cloth: Cloth, a: vec2u, b: vec2u, links: LinkSet, inverse_mass: f3
     store_words(other_start(cloth, second), bitcast<vec3u>(solved.b));
 }
 
-// Returns where a point's position is stored.
+// Returns the first scratch word index for the point's position.
 fn position_start(cloth: Cloth, point: u32) -> u32 {
     return cloth.allocation.first + 3u * (point + cloth.front * cloth_count(cloth));
 }
 
-// Returns where a point's velocity is stored, or during a step its predicted position.
+// Returns the first scratch word index for the velocity, reused for the predicted
+// position during a step.
 fn other_start(cloth: Cloth, point: u32) -> u32 {
     return cloth.allocation.first + 3u * (point + (1u - cloth.front) * cloth_count(cloth));
 }
