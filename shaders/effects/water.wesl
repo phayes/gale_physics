@@ -144,7 +144,9 @@ public fn water_wave_speed(speed: f32, spacing: f32, dt: f32) -> f32 {
 /// `spacing` is the positive distance between the centres of neighbouring cells. Waves
 /// travel at most 0.7 of it per step, so a long step slows them down instead of making them
 /// grow without limit. This holds for waves left to themselves, as long as `dt`, `spacing`
-/// and each cell's `material` stay the same from step to step.
+/// and each cell's `material` stay the same from step to step. If you set velocities
+/// yourself, make them add up to zero over the grid. Otherwise the whole surface keeps
+/// rising or falling until damping stops it.
 @must_use
 public fn water_step(
     cell: WaterCell,
@@ -157,7 +159,7 @@ public fn water_step(
 ) -> WaterCell {
     // The surface accelerates towards the average height of its neighbours. Measuring
     // distance in cells keeps the numbers moderate for any spacing.
-    let travel = min(material.speed * dt / spacing, max_travel);
+    let cells_per_second = min(material.speed / spacing, max_travel / dt);
     let curvature = central_laplacian_2d(
         cell.height,
         neighbours_x.x,
@@ -166,7 +168,7 @@ public fn water_step(
         neighbours_z.y,
         vec2f(1.0),
     );
-    let velocity = cell.velocity + travel * travel * curvature / dt;
+    let velocity = cell.velocity + (cells_per_second * dt) * (cells_per_second * curvature);
 
     // Moving the surface with the new velocity keeps undamped waves from growing.
     let height = cell.height + dt * velocity + (filled - cell.filled);
@@ -195,9 +197,10 @@ public fn water_filled(distance: f32, part: f32, softness: f32) -> f32 {
 /// positive width of the absorbing band, both in length units. The result is 0 outside the
 /// band. `speed` is how fast the waves really travel, from `water_wave_speed`.
 ///
-/// Make the band at least as wide as the longest wave you want to absorb. Then about 1% of
-/// the height of a wave that meets the edge head-on comes back, about 10% at an angle of 45
-/// degrees and about a third at 60. Longer waves reflect more.
+/// Make the band at least as wide as the longest wave you want to absorb. In a band exactly
+/// one wavelength wide, about 1% of the height of a wave that meets the edge head-on comes
+/// back, about 10% at an angle of 45 degrees and about a third at 60. Doubling the width
+/// removes most of the slanted reflections. Waves longer than the band reflect more.
 ///
 /// The cells on the very edge still need a value for the missing neighbour in `water_step`.
 /// Pass their own height.

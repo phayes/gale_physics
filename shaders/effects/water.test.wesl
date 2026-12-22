@@ -112,6 +112,19 @@ fn test_water_step_tiny_cells() -> bool {
     return abs(cell.height) < 1e-3 && abs(cell.velocity + 512.0) < 1e-3;
 }
 
+// The step may not overflow or underflow on the way to an ordinary result. First, waves far
+// above the speed limit: a = 4 * 0.7^2 * 1 = 1.96 takes a height of 1 to -0.96. Then slow
+// waves in a very short step: a neighbour at 2^60 adds dt * (speed / spacing)^2 * 2^60, or
+// 2^(-60 - 30 + 60) = 2^-30.
+@expects(vec2(true))
+fn test_water_step_extreme_units() -> vec2<bool> {
+    let huge = 1.15292150e18;
+    let tiny = 8.67361738e-19;
+    let fast = water_step(WaterCell(1.0, 0.0, 0.0), vec2f(0.0), vec2f(0.0), 0.0, tiny, WaterMaterial(huge, 0.0), huge);
+    let slow = water_step(WaterCell(0.0, 0.0, 0.0), vec2f(huge, 0.0), vec2f(0.0), 0.0, 1.0, WaterMaterial(3.05175781e-5, 0.0), tiny);
+    return vec2(abs(fast.height + 0.96) < 1e-5, abs(slow.velocity / 9.31322575e-10 - 1.0) < 1e-5);
+}
+
 // Flat water under flat neighbours only reacts to the change in filled length: up by 0.3
 // when an object enters, nothing while it stays and down by 0.3 when it leaves.
 @expects(vec4(true))
