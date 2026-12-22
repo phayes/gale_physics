@@ -7,7 +7,7 @@
 //!
 //! Marks never push back on the object. The y axis points up.
 //!
-//! Store a `GroundCell` (16 bytes) for each cell, in two buffers. Every pass reads all cells
+//! Store a `GroundCell` (20 bytes) for each cell, in two buffers. Every pass reads all cells
 //! from one buffer and writes all of them to the other, then the buffers swap roles. Start
 //! with zeros for untouched ground.
 //!
@@ -35,14 +35,15 @@
 //! const size = vec2u(128u, 128u);
 //! const spacing = 0.025;
 //! const dt = 1.0 / 120.0;
-//! const sand = GroundMaterial(0.2, 0.7, 0.5, 10.0);
+//! const sand = GroundMaterial(0.2, 0.3, 0.65, 10.0);
 //!
 //! // Centre and radius of a ball that rolls over the sand.
 //! @group(0) @binding(0) var<uniform> ball: vec4f;
 //! @group(0) @binding(1) var<storage> old_cells: array<GroundCell>;
 //! @group(0) @binding(2) var<storage, read_write> new_cells: array<GroundCell>;
 //!
-//! // At the edge of the grid, the cell itself takes the place of a missing neighbour.
+//! // At the edge of the grid, the cell itself takes the place of a missing neighbour. The
+//! // edge then acts like a wall that no material passes.
 //! fn neighbour(cell: vec2i, offset: vec2i) -> GroundCell {
 //!     let other = cell + offset;
 //!     let inside = all(other >= vec2i(0)) && all(other < vec2i(size));
@@ -104,10 +105,10 @@
 //! import gale_physics::effects::soft_ground::ground_open;
 //! import nibe_gpu::sdf::primitives::sdf_capsule_3d;
 //!
-//! // Look for a capsule between 0.2 below and 0.5 above the untouched surface. `column` is any
-//! // point on the vertical line through the centre of the cell.
-//! fn capsule_underside(column: vec3f, a: vec3f, b: vec3f, radius: f32) -> f32 {
-//!     var y = -0.2;
+//! // Look for a capsule between the lowest depth of the ground and 0.5 above its untouched
+//! // surface. `column` is any point on the vertical line through the centre of the cell.
+//! fn capsule_underside(column: vec3f, a: vec3f, b: vec3f, radius: f32, depth: f32) -> f32 {
+//!     var y = -depth;
 //!     for (var i = 0u; i < 32u && y < 0.5; i++) {
 //!         let distance = sdf_capsule_3d(vec3f(column.x, y, column.z), a, b, radius);
 //!         if distance < 0.001 {
@@ -131,7 +132,7 @@
 //!
 //! | | `depth` | `packing` | `slope` | `slump_rate` |
 //! |---|---|---|---|---|
-//! | Dry sand | 0.2 | 0.7 | 0.5 | 10 |
+//! | Dry sand | 0.2 | 0.3 | 0.65 | 10 |
 //! | Mud | 0.1 | 0.4 | 2 | 2 |
 //! | Fresh snow | 0.3 | 0.9 | 4 | 1 |
 //!
@@ -175,6 +176,9 @@ public struct GroundCell {
     ceiling: f32,
     /// Estimated distance, in cells, to the nearest place with room for loose material.
     exit_distance: f32,
+    /// Lowest height that objects have pressed the ground to, in length units. Material only
+    /// packs together below it. Zero or negative.
+    pressed: f32,
 }
 
 /// How the ground gives way.
@@ -201,14 +205,20 @@ const nearest_exit = 0.70710678;
 /// Call this in every step, also where nothing touches the ground, so that the cell notices
 /// when an object has left.
 ///
+/// Ground packs together the first time an object presses it to a new depth. Rims, and
+/// material that has fallen back into a mark, are only pushed aside.
+///
 /// `underside` may be above the surface. It then stops material from piling up into the
 /// object.
 @must_use
 public fn ground_press(cell: GroundCell, underside: f32, material: GroundMaterial) -> GroundCell {
     let ceiling = max(underside, -material.depth);
     let height = min(cell.height, ceiling);
-    let displaced = (cell.height - height) * (1.0 - material.packing);
-    return GroundCell(height, cell.loose + displaced, ceiling, cell.exit_distance);
+
+    // Only the part below every earlier press packs.
+    let packed = material.packing * max(min(cell.height, cell.pressed) - height, 0.0);
+    let displaced = cell.height - height - packed;
+    return GroundCell(height, cell.loose + displaced, ceiling, cell.exit_distance, min(cell.pressed, height));
 }
 
 // Returns the cell after as much loose material as possible has settled on it. Full cells
@@ -217,7 +227,8 @@ fn settle(cell: GroundCell) -> GroundCell {
     let height = min(cell.height + cell.loose, max(cell.ceiling, cell.height));
     let loose = max(cell.loose - (height - cell.height), 0.0);
     let is_full = height >= cell.ceiling;
-    return GroundCell(height, loose, cell.ceiling, select(0.0, max(cell.exit_distance, nearest_exit), is_full));
+    let exit_distance = select(0.0, max(cell.exit_distance, nearest_exit), is_full);
+    return GroundCell(height, loose, cell.ceiling, exit_distance, cell.pressed);
 }
 
 /// Returns the cell after loose material has moved up to one cell towards the edge of the
@@ -260,7 +271,7 @@ public fn ground_spread(
         let estimate = select(slanted, min(nearest.x, nearest.y) + 1.0, abs(gap) >= 1.0);
         exit_distance = min(0.5 * (here.exit_distance + estimate), max_exit);
     }
-    return GroundCell(here.height, here.loose * kept + received, cell.ceiling, exit_distance);
+    return GroundCell(here.height, here.loose * kept + received, cell.ceiling, exit_distance, cell.pressed);
 }
 
 // The estimate would grow for ever while an object covers the whole grid.
@@ -280,7 +291,7 @@ const max_exit = 65536.0;
 ///
 /// Pass the same `spacing`, `material` and `dt` for every cell. Then material only moves
 /// between cells: the sum of `height` over the grid stays the same, apart from rounding. The
-/// ground never rises into an object or sinks below `material.depth`.
+/// ground never rises into an object or sinks below `-material.depth`.
 @must_use
 public fn ground_slump(
     cell: GroundCell,
@@ -301,7 +312,7 @@ public fn ground_slump(
 
     // The flows already stop at the object. The limit only removes rounding errors.
     let height = min(cell.height + change, max(cell.ceiling, cell.height));
-    return GroundCell(height, cell.loose, cell.ceiling, cell.exit_distance);
+    return GroundCell(height, cell.loose, cell.ceiling, cell.exit_distance, cell.pressed);
 }
 
 // Returns the height gained from four neighbours at the same distance. `steepest` is the
@@ -324,6 +335,8 @@ fn slide(cell: GroundCell, heights: vec4f, ceilings: vec4f, steepest: f32, share
 /// The ground never rises into an object that still rests on it.
 @must_use
 public fn ground_refill(cell: GroundCell, rate: f32, dt: f32) -> GroundCell {
-    let height = min(cell.height * exp(-rate * dt), max(cell.ceiling, cell.height));
-    return GroundCell(height, cell.loose, cell.ceiling, cell.exit_distance);
+    // The fresh material can pack again, so the pressed height recovers in the same way.
+    let before = vec2f(cell.height, cell.pressed);
+    let after = min(before * exp(-rate * dt), max(vec2f(cell.ceiling), before));
+    return GroundCell(after.x, cell.loose, cell.ceiling, cell.exit_distance, after.y);
 }

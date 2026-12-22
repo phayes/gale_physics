@@ -17,7 +17,7 @@ import nibe_gpu::sdf::primitives::sdf_capsule_3d;
 const size = vec2u(128u, 128u);
 const spacing = 0.025;
 const dt = 1.0 / 120.0;
-const sand = GroundMaterial(0.2, 0.7, 0.5, 10.0);
+const sand = GroundMaterial(0.2, 0.3, 0.65, 10.0);
 
 // Centre and radius.
 @group(0) @binding(0) var<uniform> ball: vec4f;
@@ -38,9 +38,10 @@ fn underside(cell: vec2i) -> f32 {
     return select(ground_open, bottom.y + hit.x, hit.x <= hit.y);
 }
 
-// Walk up the column to a capsule between 0.2 below and 0.5 above the untouched surface.
-fn capsule_underside(column: vec3f, a: vec3f, b: vec3f, radius: f32) -> f32 {
-    var y = -0.2;
+// Walk up the column to a capsule between the lowest depth of the ground and 0.5 above its
+// untouched surface.
+fn capsule_underside(column: vec3f, a: vec3f, b: vec3f, radius: f32, depth: f32) -> f32 {
+    var y = -depth;
     for (var i = 0u; i < 32u && y < 0.5; i++) {
         let distance = sdf_capsule_3d(vec3f(column.x, y, column.z), a, b, radius);
         if distance < 0.001 {
@@ -79,7 +80,7 @@ fn press_objects(@builtin(global_invocation_id) id: vec3u) {
 
     // Press whichever object is lower: the ball or a log that lies across the sand.
     let column = vec3f(f32(id.x) + 0.5, 0.0, f32(id.y) + 0.5) * spacing;
-    let log = capsule_underside(column, vec3f(0.5, 0.05, 0.5), vec3f(2.5, 0.05, 0.5), 0.1);
+    let log = capsule_underside(column, vec3f(0.5, 0.05, 0.5), vec3f(2.5, 0.05, 0.5), 0.1, sand.depth);
     new_cells[flatten_2d(id.xy, size)] = ground_press(cell, min(underside(p), log), sand);
 }
 
