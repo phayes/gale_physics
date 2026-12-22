@@ -2,13 +2,13 @@
 // without checking anything. The larger workgroup sizes cover them.
 
 import gale_physics::effects::rope::{
-    Rope,
     RopeMaterial,
     rope_begin,
     rope_end,
     rope_load,
     rope_ok,
     rope_relax_xpbd,
+    rope_share_masses,
     rope_store
 };
 import nibe_gpu::math::float::comparison::approx_eq_abs_vec3f;
@@ -54,8 +54,9 @@ fn zigzag_reference(point: u32) -> vec3f {
 @expects(true)
 fn test_rope_relax_matches_sequential_solve(ctx: WorkgroupContext) -> bool {
     let rope = rope_begin(min(5u, WORKGROUP_SIZE), ctx);
-    rope_store(rope, ctx.index, zigzag(ctx.index), zigzag_inverse_mass(ctx.index));
-    rope_relax_xpbd(rope, zigzag_material, zigzag_dt, ctx);
+    let masses = rope_share_masses(rope, zigzag_inverse_mass(ctx.index), ctx);
+    rope_store(rope, ctx.index, zigzag(ctx.index));
+    rope_relax_xpbd(rope, masses, zigzag_material, zigzag_dt, ctx);
     let solved = rope_load(rope, ctx.index);
     let created = rope_ok(rope);
     rope_end(rope, ctx);
@@ -70,11 +71,38 @@ fn test_rope_relax_matches_sequential_solve(ctx: WorkgroupContext) -> bool {
     return created && approx_eq_abs_vec3f(solved, zigzag_reference(ctx.index), 1e-6) && moved == (ctx.index > 0u);
 }
 
-// A rope with a point for every invocation starts after three words that belong to
-// someone else, and two words follow it. A store past the end must not touch them. Two
-// solves in a row must both act, and a rope of any length keeps its pinned end.
+// In a rope of up to 5 points with inverse masses 10, 11, 12 and so on, each invocation
+// must learn its own and the next two. Points past the end count as 0, and so does every
+// point for invocations without one. The words after the rope belong to someone else. They
+// hold nonzero values, which must not be read as masses or change.
 @expects(vec3(true))
-@pipeline_override(SCRATCH_SIZE, 1029u)
+fn test_rope_share_masses(ctx: WorkgroupContext) -> vec3<bool> {
+    let count = min(5u, WORKGROUP_SIZE);
+    let rope = rope_begin(count, ctx);
+    let after = scratch_acquire(WORKGROUP_SIZE, ctx);
+    let created = rope_ok(rope) && allocation_ok(after);
+    if created {
+        scratch[after.first + ctx.index] = bitcast<u32>(1.0) + ctx.index;
+    }
+    let masses = rope_share_masses(rope, f32(10u + ctx.index), ctx);
+    var untouched = false;
+    if created {
+        untouched = scratch[after.first + ctx.index] == bitcast<u32>(1.0) + ctx.index;
+    }
+    _ = scratch_release(after, ctx);
+    rope_end(rope, ctx);
+
+    let points = vec3u(ctx.index, ctx.index + 1u, ctx.index + 2u);
+    let expected = select(vec3f(0.0), vec3f(points + 10u), points < vec3u(count));
+    return vec3(created, untouched, all(masses.inverse == expected));
+}
+
+// A rope with a point for every invocation starts after three words that belong to
+// someone else, and two words follow it. Scratch has no room to spare at 256 invocations.
+// A store past the end must not touch the other words. Two solves in a row must both act,
+// and a rope of any length keeps its pinned end.
+@expects(vec3(true))
+@pipeline_override(SCRATCH_SIZE, 773u)
 fn test_rope_stays_in_its_memory(ctx: WorkgroupContext) -> vec3<bool> {
     let before = scratch_acquire(3u, ctx);
     let rope = rope_begin(WORKGROUP_SIZE, ctx);
@@ -90,11 +118,12 @@ fn test_rope_stays_in_its_memory(ctx: WorkgroupContext) -> vec3<bool> {
 
     // Points start 0.2 apart in a straight line and should be 0.1 apart.
     let start = vec3f(0.2 * f32(ctx.index), 1.0, 0.0);
-    rope_store(rope, ctx.index, start, select(1.0, 0.0, ctx.index == 0u));
-    rope_store(rope, WORKGROUP_SIZE + ctx.index, vec3f(9.0), 9.0);
-    rope_relax_xpbd(rope, RopeMaterial(0.1, 0.0, 1.0), 0.5, ctx);
+    let masses = rope_share_masses(rope, select(1.0, 0.0, ctx.index == 0u), ctx);
+    rope_store(rope, ctx.index, start);
+    rope_store(rope, WORKGROUP_SIZE + ctx.index, vec3f(9.0));
+    rope_relax_xpbd(rope, masses, RopeMaterial(0.1, 0.0, 1.0), 0.5, ctx);
     let first = rope_load(rope, WORKGROUP_SIZE - 1u);
-    rope_relax_xpbd(rope, RopeMaterial(0.1, 0.0, 1.0), 0.5, ctx);
+    rope_relax_xpbd(rope, masses, RopeMaterial(0.1, 0.0, 1.0), 0.5, ctx);
     let second = rope_load(rope, WORKGROUP_SIZE - 1u);
     let pinned = rope_load(rope, 0u);
 
@@ -118,16 +147,18 @@ fn test_rope_stays_in_its_memory(ctx: WorkgroupContext) -> vec3<bool> {
 fn test_rope_rejects_bad_lengths(ctx: WorkgroupContext) -> vec3<bool> {
     let empty = rope_begin(0u, ctx);
     let empty_ok = rope_ok(empty);
-    rope_store(empty, ctx.index, vec3f(1.0), 1.0);
-    rope_relax_xpbd(empty, zigzag_material, zigzag_dt, ctx);
+    let masses = rope_share_masses(empty, 1.0, ctx);
+    rope_store(empty, ctx.index, vec3f(1.0));
+    rope_relax_xpbd(empty, masses, zigzag_material, zigzag_dt, ctx);
     let loaded = rope_load(empty, 0u);
     rope_end(empty, ctx);
 
-    // The second length wraps around to 4 words when multiplied by 4.
+    // Three times the second length wraps around to 5 words. That would fit, except with
+    // one invocation, where it would count as missing memory.
     let long = rope_begin(WORKGROUP_SIZE + 1u, ctx);
     let long_ok = rope_ok(long);
     rope_end(long, ctx);
-    let wrapped = rope_begin(1073741825u, ctx);
+    let wrapped = rope_begin(1431655767u, ctx);
     let wrapped_ok = rope_ok(wrapped);
     rope_end(wrapped, ctx);
 
@@ -138,11 +169,11 @@ fn test_rope_rejects_bad_lengths(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// With 6 words, one of them taken, a rope of one point needs 4 and fits. While it is
-// held, a second one finds 1 word and reports 3 missing. After both end, a rope fits
+// With 5 words, one of them taken, a rope of one point needs 3 and fits. While it is
+// held, a second one finds 1 word and reports 2 missing. After both end, a rope fits
 // again.
 @expects(vec4(true))
-@pipeline_override(SCRATCH_SIZE, 6u)
+@pipeline_override(SCRATCH_SIZE, 5u)
 fn test_rope_reports_missing_memory_and_recovers(ctx: WorkgroupContext) -> vec4<bool> {
     let taken = scratch_acquire(1u, ctx);
     let first = rope_begin(1u, ctx);
@@ -156,7 +187,7 @@ fn test_rope_reports_missing_memory_and_recovers(ctx: WorkgroupContext) -> vec4<
     let again_ok = rope_ok(again);
     rope_end(again, ctx);
     _ = scratch_release(taken, ctx);
-    return vec4(first_ok, !second_ok, missing == 3u, again_ok);
+    return vec4(first_ok, !second_ok, missing == 2u, again_ok);
 }
 
 const chain_points = 7u;
@@ -178,12 +209,13 @@ fn hang_chain(start: vec3f, drag: f32, bend_compliance: f32, steps: u32, dt: f32
     let pinned = ctx.index == 0u;
     var state = ChainState(start, vec3f(0.0), start.x);
     let rope = rope_begin(min(chain_points, WORKGROUP_SIZE), ctx);
+    let masses = rope_share_masses(rope, select(chain_inverse_mass, 0.0, pinned), ctx);
     for (var i = 0u; i < steps; i++) {
         // Predict with the end velocity, solve, then work out the new velocity.
         let velocity = (state.velocity + vec3f(0.0, -9.8, 0.0) * dt) * exp(-drag * dt);
         let predicted = select(state.position + velocity * dt, state.position, pinned);
-        rope_store(rope, ctx.index, predicted, select(chain_inverse_mass, 0.0, pinned));
-        rope_relax_xpbd(rope, material, dt, ctx);
+        rope_store(rope, ctx.index, predicted);
+        rope_relax_xpbd(rope, masses, material, dt, ctx);
         let solved = rope_load(rope, ctx.index);
         state.velocity = (solved - state.position) / dt;
         state.position = solved;

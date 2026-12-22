@@ -99,8 +99,10 @@ fn rope_uses_the_documented_workgroup_memory() {
     let (module, info) = validate("rope", &wgsl);
 
     for lanes in [7, 64, 256] {
-        // Fix the workgroup size as an application does when it creates a pipeline.
+        // Fix the sizes as an application does when it creates a pipeline. The rope needs
+        // three words per point.
         let constants = workgroup::config::WorkgroupConfig::linear(lanes)
+            .with_scratch_words(3 * lanes)
             .pipeline_constants(&wesl::mangler::EscapeMangler)
             .unwrap()
             .into_iter()
@@ -113,7 +115,8 @@ fn rope_uses_the_documented_workgroup_memory() {
         )
         .unwrap();
 
-        // Four words per point plus the allocator's 32 bytes, each rounded up to 16.
+        // Nothing may use workgroup memory besides the scratch words and the allocator's 32
+        // bytes, each rounded up to 16. The shader tests check that a rope fits.
         let mut layouts = naga::proc::Layouter::default();
         layouts.update(pipeline.to_ctx()).unwrap();
         let bytes: u32 = pipeline
@@ -122,7 +125,11 @@ fn rope_uses_the_documented_workgroup_memory() {
             .filter(|(_, variable)| variable.space == naga::AddressSpace::WorkGroup)
             .map(|(_, variable)| layouts[variable.ty].size.next_multiple_of(16))
             .sum();
-        assert_eq!(bytes, lanes * 16 + 32, "{lanes} lanes");
+        assert_eq!(
+            bytes,
+            (lanes * 12).next_multiple_of(16) + 32,
+            "{lanes} lanes"
+        );
     }
 }
 

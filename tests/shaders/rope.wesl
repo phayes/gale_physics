@@ -1,4 +1,4 @@
-// Advance one rope per workgroup by one frame of several steps.
+// Advance one rope per workgroup by one frame of 10 steps.
 
 import gale_physics::effects::rope::{
     RopeMaterial,
@@ -7,6 +7,7 @@ import gale_physics::effects::rope::{
     rope_load,
     rope_ok,
     rope_relax_xpbd,
+    rope_share_masses,
     rope_store
 };
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
@@ -18,8 +19,6 @@ struct RopePoint {
     velocity: vec3f,
 }
 
-const rope_dt = 1.0 / 600.0;
-
 @group(0) @binding(0) var<storage, read_write> points: array<RopePoint>;
 @group(0) @binding(1) var<storage, read_write> missing: atomic<u32>;
 
@@ -28,15 +27,17 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let slot = group.x * WORKGROUP_SIZE + ctx.index;
     var point = points[slot];
     let material = RopeMaterial(0.1, 1e-6, 1e-3);
+    let dt = 1.0 / 600.0;
 
     let rope = rope_begin(WORKGROUP_SIZE, ctx);
+    let masses = rope_share_masses(rope, point.inverse_mass, ctx);
     for (var step = 0u; step < 10u; step++) {
-        let velocity = point.velocity + vec3f(0.0, -9.8, 0.0) * rope_dt;
-        let predicted = select(point.position, point.position + velocity * rope_dt, point.inverse_mass > 0.0);
-        rope_store(rope, ctx.index, predicted, point.inverse_mass);
-        rope_relax_xpbd(rope, material, rope_dt, ctx);
+        let velocity = point.velocity + vec3f(0.0, -9.8, 0.0) * dt;
+        let predicted = select(point.position, point.position + velocity * dt, point.inverse_mass > 0.0);
+        rope_store(rope, ctx.index, predicted);
+        rope_relax_xpbd(rope, masses, material, dt, ctx);
         let solved = rope_load(rope, ctx.index);
-        point.velocity = (solved - point.position) / rope_dt;
+        point.velocity = (solved - point.position) / dt;
         point.position = solved;
     }
     if rope_ok(rope) {

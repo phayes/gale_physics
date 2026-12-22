@@ -6,7 +6,7 @@
 //!
 //! ```wesl
 //! import gale_physics::effects::rope::{
-//!     RopeMaterial, rope_begin, rope_end, rope_load, rope_ok, rope_relax_xpbd, rope_store
+//!     RopeMaterial, rope_begin, rope_end, rope_load, rope_ok, rope_relax_xpbd, rope_share_masses, rope_store
 //! };
 //! import workgroup::context::WorkgroupContext;
 //!
@@ -18,17 +18,20 @@
 //!     let predicted = select(position + end_velocity * dt, position, ctx.index == 0u);
 //!
 //!     let rope = rope_begin(count, ctx);
-//!     rope_store(rope, ctx.index, predicted, inverse_mass);
-//!     rope_relax_xpbd(rope, material, dt, ctx);
+//!     let masses = rope_share_masses(rope, inverse_mass, ctx);
+//!     rope_store(rope, ctx.index, predicted);
+//!     rope_relax_xpbd(rope, masses, material, dt, ctx);
 //!     let solved = select(position, rope_load(rope, ctx.index), rope_ok(rope) && ctx.index < count);
 //!     rope_end(rope, ctx);
 //!     return solved;
 //! }
 //! ```
 //!
-//! To take several steps in one dispatch, call `rope_begin` and `rope_end` once and repeat
-//! the part between them. See `gale_physics::solvers::xpbd` for working out the new
-//! velocity and for compliance.
+//! To take several steps in one dispatch, call `rope_begin`, `rope_share_masses` and
+//! `rope_end` once and repeat only the storing, solving and loading. Read your buffers
+//! before the first step, keep each point's position and velocity in variables, and write
+//! them after the last. See `gale_physics::solvers::xpbd` for working out the new velocity
+//! and for compliance.
 //!
 //! ### Keep positions near the origin
 //!
@@ -54,20 +57,22 @@
 //!
 //! ### Rules for calling
 //!
-//! `rope_begin`, `rope_relax_xpbd` and `rope_end` are collective. Every invocation in the
-//! workgroup must call them, in the same order and with the same arguments apart from its
-//! own `ctx`. This includes invocations without a point. Calls must not depend on a
-//! condition that differs between invocations.
+//! `rope_begin`, `rope_share_masses`, `rope_relax_xpbd` and `rope_end` are collective. Every
+//! invocation in the workgroup must call them in the same order, including invocations
+//! without a point. All arguments must be the same, apart from the masses and each
+//! invocation's own `ctx`. Calls must not depend on a condition that differs between
+//! invocations.
 //!
 //! `rope_load` and `rope_store` are ordinary calls. They ignore points past the end of the
 //! rope.
 //!
 //! ### Memory
 //!
-//! A rope needs 4 words of `workgroup::scratch` per point. The default scratch size is
-//! exactly enough for one rope with a point for every invocation. If the rope does not
-//! fit, `rope_ok` is false and `workgroup::scratch::scratch_report_exhaustion` reports how
-//! many words are missing.
+//! A rope needs 3 words of `workgroup::scratch` per point, for its position. The default
+//! scratch size of 4 words per invocation is enough for a point for every invocation. If
+//! your shader uses scratch for nothing else, lower the size to 3 words per invocation. If
+//! the rope does not fit, `rope_ok` is false and
+//! `workgroup::scratch::scratch_report_exhaustion` reports how many words are missing.
 //!
 //! These functions need the WGSL language feature `unrestricted_pointer_parameters`.
 
@@ -77,13 +82,21 @@ import workgroup::arena::Allocation;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::{scratch, scratch_acquire, scratch_release};
 
-const words_per_point = 4u;
+const words_per_point = 3u;
 
 /// A rope held in scratch memory. Create it with `rope_begin`.
 public struct Rope {
     /// The scratch memory that holds the points. Its length is zero if the rope could not
     /// be created.
     allocation: Allocation,
+}
+
+/// The masses that one invocation needs for its share of the solve. Create it with
+/// `rope_share_masses`. It differs between invocations.
+public struct RopeMasses {
+    /// Inverse masses of this invocation's point and of the next two. Zero for points past
+    /// the end of the rope.
+    inverse: vec3f,
 }
 
 /// How a rope resists stretching and bending.
@@ -118,9 +131,36 @@ public fn rope_ok(rope: Rope) -> bool {
     return point_count(rope) > 0u;
 }
 
+/// Tells each invocation the masses of the points after its own, and returns what
+/// `rope_relax_xpbd` needs. Collective. Call it once after `rope_begin`, and again only when
+/// a mass changes. It overwrites the positions, so store every point afterwards.
+///
+/// `inverse_mass` is one divided by the mass of this invocation's point. With zero, the
+/// point is pinned: solving leaves it exactly where it was stored. It is ignored in
+/// invocations without a point.
+@must_use
+public fn rope_share_masses(rope: Rope, inverse_mass: f32, ctx: WorkgroupContext) -> RopeMasses {
+    // Borrow the first word of each point's position for its inverse mass.
+    let count = point_count(rope);
+    workgroupBarrier();
+    if ctx.index < count {
+        scratch[rope.allocation.first + ctx.index * words_per_point] = bitcast<u32>(inverse_mass);
+    }
+    workgroupBarrier();
+
+    var inverse = vec3f(0.0);
+    for (var i = 0u; i < 3u; i++) {
+        if ctx.index + i < count {
+            inverse[i] = bitcast<f32>(scratch[rope.allocation.first + (ctx.index + i) * words_per_point]);
+        }
+    }
+    workgroupBarrier();
+    return RopeMasses(inverse);
+}
+
 /// Returns the position of a point, or zero for a point past the end of the rope.
 ///
-/// An invocation may read any point after `rope_relax_xpbd`. Reading a point that belongs
+/// An invocation may read any point after a solve. Reading a point that belongs
 /// to another invocation needs a `workgroupBarrier()` in two places: after the last store
 /// if no solve came between, and before any invocation stores again.
 @must_use
@@ -128,39 +168,43 @@ public fn rope_load(rope: Rope, point: u32) -> vec3f {
     if point >= point_count(rope) {
         return vec3f(0.0);
     }
-    return load_point(rope, point).xyz;
+    return load_position(rope, point);
 }
 
-/// Sets the position and inverse mass of a point. Points past the end of the rope are
-/// ignored. Only one invocation may store a given point between two solves.
+/// Sets the position of a point. Points past the end of the rope are ignored. Only one
+/// invocation may store a given point between two solves.
 ///
-/// `inverse_mass` is one divided by the point's mass. With zero, the point stays exactly
-/// at `position`. To drag the rope along, store a pinned point at its new position.
-public fn rope_store(rope: Rope, point: u32, position: vec3f, inverse_mass: f32) {
+/// To drag the rope along, store a pinned point at its new position.
+public fn rope_store(rope: Rope, point: u32, position: vec3f) {
     if point < point_count(rope) {
         store_position(rope, point, position);
-        scratch[rope.allocation.first + point * words_per_point + 3u] = bitcast<u32>(inverse_mass);
     }
 }
 
 /// Moves the points to restore the rope's length and straightness. Collective. Call it
 /// once per step, after every point's predicted position is stored.
 ///
-/// `material` and `dt` must be the same in every invocation. `dt` is the length of the
-/// step in seconds and must be positive. The limits in `gale_physics::solvers::xpbd`
-/// apply. Neighbouring points closer than about 4.4e-16 have no direction to be pushed
-/// apart in, so their link does nothing.
+/// `masses` is this invocation's result of `rope_share_masses`. `material` and `dt` must be
+/// the same in every invocation. `dt` is the length of the step in seconds and must be
+/// positive. The limits in `gale_physics::solvers::xpbd` apply. Neighbouring points closer
+/// than about 4.4e-16 have no direction to be pushed apart in, so their link does nothing.
 ///
 /// Waits for all invocations before and after solving, so points stored before the call
 /// are seen and every point can be read afterwards.
-public fn rope_relax_xpbd(rope: Rope, material: RopeMaterial, dt: f32, ctx: WorkgroupContext) {
+public fn rope_relax_xpbd(
+    rope: Rope,
+    masses: RopeMasses,
+    material: RopeMaterial,
+    dt: f32,
+    ctx: WorkgroupContext,
+) {
     let count = point_count(rope);
     workgroupBarrier();
 
     // Links two apart share no points, so each half can be solved at the same time.
     for (var color = 0u; color < 2u; color++) {
         if ctx.index % 2u == color && ctx.index + 1u < count {
-            relax_link(rope, material, dt, ctx.index);
+            relax_link(rope, masses, material, dt, ctx.index);
         }
         workgroupBarrier();
     }
@@ -168,7 +212,7 @@ public fn rope_relax_xpbd(rope: Rope, material: RopeMaterial, dt: f32, ctx: Work
     // A bend covers three points, so bends three apart share none.
     for (var color = 0u; color < 3u; color++) {
         if ctx.index % 3u == color && ctx.index + 2u < count {
-            relax_bend(rope, material, dt, ctx.index);
+            relax_bend(rope, masses, material, dt, ctx.index);
         }
         workgroupBarrier();
     }
@@ -190,13 +234,11 @@ fn point_count(rope: Rope) -> u32 {
     return rope.allocation.length / words_per_point;
 }
 
-// Solves the link from `first` to the next point.
-fn relax_link(rope: Rope, material: RopeMaterial, dt: f32, first: u32) {
-    let a = load_point(rope, first);
-    let b = load_point(rope, first + 1u);
+// Solves the link from `first`, this invocation's point, to the next one.
+fn relax_link(rope: Rope, masses: RopeMasses, material: RopeMaterial, dt: f32, first: u32) {
     let solved = distance_xpbd_3d(
-        PointPair_3d(a.xyz, b.xyz),
-        vec2f(a.w, b.w),
+        PointPair_3d(load_position(rope, first), load_position(rope, first + 1u)),
+        masses.inverse.xy,
         material.spacing,
         material.stretch_compliance,
         dt,
@@ -205,29 +247,26 @@ fn relax_link(rope: Rope, material: RopeMaterial, dt: f32, first: u32) {
     store_position(rope, first + 1u, solved.b);
 }
 
-// Solves the bend of the three points starting at `first`.
-fn relax_bend(rope: Rope, material: RopeMaterial, dt: f32, first: u32) {
-    let a = load_point(rope, first);
-    let b = load_point(rope, first + 1u);
-    let c = load_point(rope, first + 2u);
-    let solved = bend_xpbd_3d(
-        PointTriple_3d(a.xyz, b.xyz, c.xyz),
-        vec3f(a.w, b.w, c.w),
-        material.bend_compliance,
-        dt,
+// Solves the bend of the three points starting at `first`, this invocation's point.
+fn relax_bend(rope: Rope, masses: RopeMasses, material: RopeMaterial, dt: f32, first: u32) {
+    let points = PointTriple_3d(
+        load_position(rope, first),
+        load_position(rope, first + 1u),
+        load_position(rope, first + 2u),
     );
+    let solved = bend_xpbd_3d(points, masses.inverse, material.bend_compliance, dt);
     store_position(rope, first, solved.a);
     store_position(rope, first + 1u, solved.b);
     store_position(rope, first + 2u, solved.c);
 }
 
-// Returns the position and inverse mass of an existing point.
-fn load_point(rope: Rope, point: u32) -> vec4f {
+// Returns the position of an existing point.
+fn load_position(rope: Rope, point: u32) -> vec3f {
     let first = rope.allocation.first + point * words_per_point;
-    return bitcast<vec4f>(vec4u(scratch[first], scratch[first + 1u], scratch[first + 2u], scratch[first + 3u]));
+    return bitcast<vec3f>(vec3u(scratch[first], scratch[first + 1u], scratch[first + 2u]));
 }
 
-// Replaces the position of an existing point and keeps its inverse mass.
+// Replaces the position of an existing point.
 fn store_position(rope: Rope, point: u32, position: vec3f) {
     let first = rope.allocation.first + point * words_per_point;
     let words = bitcast<vec3u>(position);
