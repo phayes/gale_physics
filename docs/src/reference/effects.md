@@ -3,6 +3,7 @@
 # `gale_physics::effects`
 
 - [`cloth`](effects/cloth.md)
+- [`ember`](effects/ember.md)
 - [`grass`](effects/grass.md)
 - [`plant`](effects/plant.md)
 - [`rigged_tree`](effects/rigged_tree.md)

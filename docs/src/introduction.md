@@ -47,6 +47,7 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Fast objects slowed by the air | [`dynamics::drag`](reference/dynamics/drag.md) |
 | Wind with gusts | [`fields::wind`](reference/fields/wind.md) |
 | Explosions, magnets, whirlwinds | [`fields::force`](reference/fields/force.md) |
+| Hot air above a fire | [`fields::plume`](reference/fields/plume.md) |
 | Collisions with shapes | [`collision::surface`](reference/collision/surface.md), then [`collision::contact`](reference/collision/contact.md) |
 | Grass | [`effects::grass`](reference/effects/grass.md) |
 | Ferns, flowers and bushes | [`effects::plant`](reference/effects/plant.md) |
@@ -56,6 +57,7 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Ripples and wakes on water | [`effects::ripples`](reference/effects/ripples.md) |
 | Tracks in snow, sand and mud | [`effects::soft_ground`](reference/effects/soft_ground.md) |
 | Large fields of distant plants | [`effects::vegetation`](reference/effects/vegetation.md) |
+| Embers and glowing hot objects | [`effects::ember`](reference/effects/ember.md) |
 | Your own connected objects | [`solvers::xpbd`](reference/solvers/xpbd.md) and [`constraints`](reference/constraints.md) |
 
 [Building a frame](building_a_frame.md) explains units, the order of the steps in

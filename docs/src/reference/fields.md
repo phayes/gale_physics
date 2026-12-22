@@ -3,4 +3,5 @@
 # `gale_physics::fields`
 
 - [`force`](fields/force.md)
+- [`plume`](fields/plume.md)
 - [`wind`](fields/wind.md)
