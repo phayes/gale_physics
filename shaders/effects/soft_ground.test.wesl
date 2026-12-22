@@ -168,6 +168,21 @@ fn test_ground_refill() -> vec3<bool> {
     );
 }
 
+// A cell slid to -0.1 while nothing touched it, or while an object hung just above. Neither
+// counts as a press. When it has filled up to -0.04 again, the first press back to -0.1
+// packs a quarter of the 0.06.
+@expects(vec2(true))
+fn test_ground_press_ignores_sliding() -> vec2<bool> {
+    let slid = unpressed(-0.1, 0.0, ground_open, 0.0);
+    let open = ground_press(slid, ground_open, material);
+    let hovering = ground_press(slid, -0.09, material);
+    let filled = GroundCell(-0.04, 0.0, ground_open, 0.0, open.pressed);
+    return vec2(
+        open.pressed == 0.0 && hovering.pressed == 0.0,
+        abs(ground_press(filled, -0.1, material).loose - 0.045) < 1e-6,
+    );
+}
+
 // The pressed height recovers with the mark, so the fresh half of it packs again. Under an
 // object it stays.
 @expects(vec2(true))

@@ -134,7 +134,10 @@
 //! |---|---|---|---|---|
 //! | Dry sand | 0.2 | 0.3 | 0.65 | 10 |
 //! | Mud | 0.1 | 0.4 | 2 | 2 |
-//! | Fresh snow | 0.3 | 0.9 | 4 | 1 |
+//! | Fresh snow | 0.3 | 0.8 | 1 | 4 |
+//!
+//! Neighbouring cells can differ in height by up to the slope times the cell size. If a rim
+//! looks jagged, lower the slope, raise the slump rate or use smaller cells.
 //!
 //! Use one material, spacing and time step for the whole grid. Where two materials meet,
 //! material would appear or vanish. Give each kind of ground its own grid instead.
@@ -215,10 +218,12 @@ public fn ground_press(cell: GroundCell, underside: f32, material: GroundMateria
     let ceiling = max(underside, -material.depth);
     let height = min(cell.height, ceiling);
 
-    // Only the part below every earlier press packs.
+    // Only the part below every earlier press packs. Ground that slid down without contact
+    // doesn't count as pressed.
     let packed = material.packing * max(min(cell.height, cell.pressed) - height, 0.0);
     let displaced = cell.height - height - packed;
-    return GroundCell(height, cell.loose + displaced, ceiling, cell.exit_distance, min(cell.pressed, height));
+    let pressed = select(cell.pressed, min(cell.pressed, height), ceiling < cell.height);
+    return GroundCell(height, cell.loose + displaced, ceiling, cell.exit_distance, pressed);
 }
 
 // Returns the cell after as much loose material as possible has settled on it. Full cells
