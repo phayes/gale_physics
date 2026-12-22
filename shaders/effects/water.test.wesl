@@ -246,8 +246,9 @@ fn test_water_wake() -> vec4<bool> {
 
 // The disc's edge fades linearly over one cell, from radius 1.5 to 2.5. Integrating
 // 2 pi r over the disc gives pi * (2^2 + 1/12) cells, so it lifts the total height by 0.1
-// times that, 1.2828, when it enters. The grid samples this to within 1%. The walls keep the water in while the waves spread. When it leaves, the total
-// returns to 0, although the surface still moves.
+// times that, 1.2828, when it enters. The grid samples this to within 1%. The walls keep the
+// water in while the waves spread. When it leaves, the total returns to 0, although the
+// surface still moves.
 @buffer(cells, 3456u, 0u)
 @expects(vec3(true))
 fn test_water_enter_and_leave() -> vec3<bool> {
@@ -291,8 +292,9 @@ const normal_packet = Packet(speed, 0.25955, 0.4870);
 const limited_packet = Packet(40.0, 0.36437, 0.6875);
 
 // Sends a wave packet from cell 40 towards the end of a channel. Returns its highest point
-// between cells 80 and 104 when it has moved about 55 cells, then the highest point left
-// there or behind after 300 steps. By then it has met the end and could be on its way back.
+// between cells 80 and 104 when it has moved about 55 cells, then the highest point there or
+// behind when it has moved about 146. A wave that comes back from the end at cell 128 is then
+// centred near cell 70, well before it meets the wall at the start.
 fn send_packet(packet: Packet, band: f32) -> vec2f {
     for (var x = 0; x < 128; x++) {
         let now = packet_height(packet, f32(x) + 0.5, 0.0);
@@ -300,8 +302,9 @@ fn send_packet(packet: Packet, band: f32) -> vec2f {
         cells[x] = WaterCell(now, (now - before) / dt, 0.0);
     }
     let halfway = 2u * u32(27.5 / packet.advance);
+    let returning = 2u * u32(73.0 / packet.advance);
     var passing = 0.0;
-    for (var i = 0u; i < 300u; i++) {
+    for (var i = 0u; i < returning; i++) {
         if i == halfway {
             passing = highest(80u, 104u);
         }
@@ -339,7 +342,7 @@ fn test_water_wall_reflects() -> vec2<bool> {
 }
 
 // The same packet passes cell 90 but disappears in a band of two wavelengths. One
-// wavelength leaves less than 2%.
+// wavelength leaves less than 2.5%.
 @buffer(cells, 768u, 0u)
 @expects(vec2(true))
 fn test_water_edge_absorbs() -> vec2<bool> {
