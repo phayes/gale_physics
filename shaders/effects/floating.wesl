@@ -1,0 +1,210 @@
+//! Make boats, barrels and driftwood float, bob and tilt on moving water.
+//!
+//! Describe the object as a few boxes. Each step, find the height and velocity of the water at
+//! every box, add up the loads and move the object:
+//!
+//! ```wesl
+//! import gale_physics::effects::floating::{
+//!     FloatingBody,
+//!     FloatingLoad,
+//!     FloatingPart,
+//!     FloatingState,
+//!     FloatingWater,
+//!     floating_load_add,
+//!     floating_part_load,
+//!     floating_part_position,
+//!     floating_step
+//! };
+//!
+//! // A raft of 2 by 0.5 by 3 m that weighs 1200 kg, made of a left and a right half.
+//! const raft = FloatingBody(1200.0, vec3f(925.0, 1300.0, 425.0));
+//! const halves = array<FloatingPart, 2>(
+//!     FloatingPart(vec3f(-0.5, 0.0, 0.0), vec3f(1.0, 0.5, 3.0), vec3f(1.0), 1.0),
+//!     FloatingPart(vec3f(0.5, 0.0, 0.0), vec3f(1.0, 0.5, 3.0), vec3f(1.0), 1.0),
+//! );
+//!
+//! // Replace this with the height and velocity of your own waves at `place`.
+//! fn water_at(place: vec2f) -> FloatingWater {
+//!     return FloatingWater(0.0, vec3f(0.0));
+//! }
+//!
+//! // Water has 1000 kg per cubic metre.
+//! fn move_raft(state: FloatingState, dt: f32) -> FloatingState {
+//!     var load = FloatingLoad();
+//!     for (var i = 0u; i < 2u; i++) {
+//!         let water = water_at(floating_part_position(state, halves[i]).xz);
+//!         load = floating_load_add(load, floating_part_load(state, halves[i], water, 1000.0, 9.81));
+//!     }
+//!     return floating_step(state, raft, load, 9.81, dt);
+//! }
+//! ```
+//!
+//! Start at rest with `FloatingState(position, vec4f(0.0, 0.0, 0.0, 1.0), vec3f(0.0), vec3f(0.0))`.
+//! To drive a boat, add a `FloatingLoad` for its engine and rudder, which
+//! `floating_force_at` returns.
+//!
+//! Use metres, kilograms, seconds and radians. The y axis points up. The water isn't affected by
+//! the object, and objects don't collide with each other.
+//!
+//! ### Choose the boxes
+//!
+//! An object only tilts with the waves if its boxes lie in different places. Use at least two
+//! along and two across, and more along a long hull. Together, the boxes should have the volume
+//! of the hull. The object floats if it weighs less than that much water.
+//!
+//! A boat rights itself when its centre of mass is low or its hull is wide. If it rolls over,
+//! move the boxes up, which lowers the centre of mass, or spread them out.
+//!
+//! ### Choose the step
+//!
+//! Use a fixed step, such as 1/120 of a second. An object that bobs at `w` radians per
+//! second needs a step well below `2 / w`. Beyond that it shoots out of the water. For an
+//! upright object of mass `m` whose boxes cover an area `A` seen from above,
+//! `w = sqrt(density * gravity * A / m)`. The raft above bobs at 7 radians per second, so
+//! 1/120 s is safe. Rocking is usually up to twice as fast as bobbing. Light, flat objects
+//! need the shortest steps. Strong drag and damping shorten the limit further.
+
+import gale_physics::collision::surface::rigid_point_velocity_3d;
+import nibe_gpu::transforms::quaternion::{quat_apply_rotation_vector, quat_conjugate, quat_rotate, quat_to_mat3};
+
+/// Where a floating object is and how it moves.
+public struct FloatingState {
+    /// Position of the centre of mass in metres.
+    position: vec3f,
+    /// Unit quaternion that turns the object's own axes into the scene's. Start with
+    /// `vec4f(0.0, 0.0, 0.0, 1.0)` for an upright object.
+    orientation: vec4f,
+    /// Velocity of the centre of mass in m/s.
+    velocity: vec3f,
+    /// Rotation in radians per second. The vector points along the axis of rotation in the scene.
+    spin: vec3f,
+}
+
+/// How hard an object is to move and turn.
+public struct FloatingBody {
+    /// Mass in kg. Must be positive.
+    mass: f32,
+    /// Moment of inertia around the object's own x, y and z axes in kg m². Each must be positive.
+    /// For a solid box of size `s`, use `mass / 12 * vec3f(s.y * s.y + s.z * s.z, s.x * s.x + s.z *
+    /// s.z, s.x * s.x + s.y * s.y)`. A larger value makes the object tilt more slowly.
+    inertia: vec3f,
+}
+
+/// One box of an object's hull.
+public struct FloatingPart {
+    /// Centre of the box in metres from the object's centre of mass, along the object's own axes.
+    centre: vec3f,
+    /// Lengths of the sides in metres along the object's own axes. Each must be positive.
+    size: vec3f,
+    /// Resistance of the water to movement along each of the object's own axes. About 1 suits a
+    /// blunt side, and 0.05 a sleek bow. Must be nonnegative.
+    drag: vec3f,
+    /// Share of the box's movement through the water that the waves it makes would stop
+    /// per second, if it had the weight of water. This calms bobbing and rocking. Must be
+    /// nonnegative. Try 1.
+    damping: f32,
+}
+
+/// The water at one place.
+public struct FloatingWater {
+    /// Height of the surface in metres.
+    height: f32,
+    /// Velocity of the water in m/s.
+    velocity: vec3f,
+}
+
+/// A push and a twist on an object.
+public struct FloatingLoad {
+    /// Force in newtons.
+    force: vec3f,
+    /// Turning force around the centre of mass in N m, along the axes of the scene.
+    torque: vec3f,
+}
+
+/// Returns the position of the centre of a box in the scene. Look up the water there.
+@must_use
+public fn floating_part_position(state: FloatingState, part: FloatingPart) -> vec3f {
+    return state.position + quat_rotate(state.orientation, part.centre);
+}
+
+/// Returns the load of a `force` in newtons that acts at `offset`. Pass the offset in metres from
+/// the centre of mass and the force along the scene's axes.
+@must_use
+public fn floating_force_at(offset: vec3f, force: vec3f) -> FloatingLoad {
+    return FloatingLoad(force, cross(offset, force));
+}
+
+/// Returns the sum of two loads.
+@must_use
+public fn floating_load_add(a: FloatingLoad, b: FloatingLoad) -> FloatingLoad {
+    return FloatingLoad(a.force + b.force, a.torque + b.torque);
+}
+
+/// Returns the load of the water on one box: buoyancy, drag and damping.
+///
+/// Pass the water at `floating_part_position`, its `density` in kg per cubic metre (about 1000)
+/// and the acceleration of `gravity` in m/s². A box above the water has no load.
+///
+/// The surface counts as level across the box. Buoyancy is exact for a box with its sides
+/// upright. For a tilted, partly submerged box it is an estimate, so build wide objects from
+/// several boxes.
+@must_use
+public fn floating_part_load(
+    state: FloatingState,
+    part: FloatingPart,
+    water: FloatingWater,
+    density: f32,
+    gravity: f32,
+) -> FloatingLoad {
+    // Find the share of the box below the surface from the heights of its lowest and highest corner.
+    let axes = quat_to_mat3(state.orientation);
+    let rising = vec3f(axes[0].y, axes[1].y, axes[2].y);
+    let half_height = 0.5 * dot(abs(rising), part.size);
+    let offset = axes * part.centre;
+    let lowest = state.position.y + offset.y - half_height;
+    let submerged = saturate((water.height - lowest) / (2.0 * half_height));
+    if submerged == 0.0 {
+        return FloatingLoad();
+    }
+    let displaced = density * part.size.x * part.size.y * part.size.z * submerged;
+
+    // Buoyancy acts at the middle of the submerged share, below the centre of the box.
+    let deeper = axes * (rising * part.size * part.size) * (0.25 * (submerged - 1.0) / half_height);
+    let lift = floating_force_at(offset + deeper, vec3f(0.0, displaced * gravity, 0.0));
+
+    // Resist movement through the water along each of the object's axes. Drag grows with the square
+    // of the speed and the area of the side, and damping with the speed.
+    let through = rigid_point_velocity_3d(state.velocity, state.spin, offset) - water.velocity;
+    let own = through * axes;
+    let rate = 0.5 * part.drag * abs(own) / part.size + part.damping;
+    return floating_load_add(lift, floating_force_at(offset, axes * (-displaced * rate * own)));
+}
+
+/// Returns the object after `dt` seconds under `load`, the sum of all loads except its weight.
+/// `gravity` is the acceleration of gravity in m/s².
+///
+/// Use short, fixed steps. The module introduction explains how to choose them. The object must
+/// turn by less than a full turn per step.
+@must_use
+public fn floating_step(
+    state: FloatingState,
+    body: FloatingBody,
+    load: FloatingLoad,
+    gravity: f32,
+    dt: f32,
+) -> FloatingState {
+    // Change the velocity first and move with the new one. This keeps bobbing from growing.
+    var next = state;
+    next.velocity += dt * (load.force / body.mass - vec3f(0.0, gravity, 0.0));
+    next.position += dt * next.velocity;
+
+    // Turn through the angular momentum. It stays the same without a load, even while the spin of
+    // a tumbling object changes.
+    let axes = quat_to_mat3(state.orientation);
+    let momentum = axes * (body.inertia * (state.spin * axes)) + dt * load.torque;
+    let spin = axes * ((momentum * axes) / body.inertia);
+    next.orientation = quat_apply_rotation_vector(state.orientation, dt * spin);
+    let turned = quat_to_mat3(next.orientation);
+    next.spin = turned * ((momentum * turned) / body.inertia);
+    return next;
+}
