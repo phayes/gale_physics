@@ -5,7 +5,7 @@
 import gale_physics::collision::contact::{ContactMaterial, contact_resolve_3d};
 import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_height_3d, surface_nearest_3d};
 import gale_physics::dynamics::particle::{ParticleState_3d, plate_step};
-import gale_physics::effects::water::WaterCell;
+import gale_physics::effects::ripples::RippleCell;
 import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::math::interpolation::bilinear_f32;
 import nibe_gpu::memory::index::flatten_2d;
@@ -30,7 +30,7 @@ public struct Leaf {
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read_write> leaves: array<Leaf>;
-@group(0) @binding(2) var<storage> pond_cells: array<WaterCell>;
+@group(0) @binding(2) var<storage> pond_cells: array<RippleCell>;
 
 // Approximate the leaf as a sphere of this radius in metres for contact.
 const leaf_radius = 0.02;

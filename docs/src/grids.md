@@ -8,7 +8,7 @@ cells. This page explains what the grids have in common, and how to set one up.
 
 | To make | Use | Reads neighbours | Bytes per cell |
 |---|---|---|---|
-| Ripples and wakes on still water | [`effects::water`](reference/effects/water.md) | Yes | 12 |
+| Ripples and wakes on still water | [`effects::ripples`](reference/effects/ripples.md) | Yes | 12 |
 | Tracks and footprints in snow, sand or mud | [`effects::soft_ground`](reference/effects/soft_ground.md) | Yes | 20 |
 | Large areas of distant grass and crops | [`effects::vegetation`](reference/effects/vegetation.md) | No | 24 |
 
@@ -61,7 +61,7 @@ it also doubles the number of steps, because a wave can only cross part of a cel
 Cells at the edge of the grid lack a neighbour. Pass the cell itself in its place, or for
 water its own height. The edge then acts as a wall: waves bounce back and
 snow stays inside. Where water should seem to continue, add
-[`water_edge_damping`](reference/effects/water.md#water_edge_damping) in a band along the
+[`ripple_edge_damping`](reference/effects/ripples.md#ripple_edge_damping) in a band along the
 edge.
 
 An object that pushes snow against such a wall piles it up high. Where the snow should fall

@@ -53,7 +53,7 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Trees with branches that curve | [`effects::rigged_tree`](reference/effects/rigged_tree.md) |
 | Ropes, cables and vines | [`effects::rope`](reference/effects/rope.md) |
 | Flags and curtains | [`effects::cloth`](reference/effects/cloth.md) |
-| Ripples and wakes on water | [`effects::water`](reference/effects/water.md) |
+| Ripples and wakes on water | [`effects::ripples`](reference/effects/ripples.md) |
 | Tracks in snow, sand and mud | [`effects::soft_ground`](reference/effects/soft_ground.md) |
 | Large fields of distant plants | [`effects::vegetation`](reference/effects/vegetation.md) |
 | Your own connected objects | [`solvers::xpbd`](reference/solvers/xpbd.md) and [`constraints`](reference/constraints.md) |

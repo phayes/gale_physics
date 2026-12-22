@@ -4,7 +4,7 @@
 import gale_physics::dynamics::particle::ParticleState_3d;
 import gale_physics::effects::grass::{GrassShape, grass_curve};
 import gale_physics::effects::vegetation::{VegetationCell, vegetation_bend};
-import gale_physics::effects::water::WaterCell;
+import gale_physics::effects::ripples::RippleCell;
 import nibe_gpu::animation::spring::{SpringState_vec2f, SpringState_vec3f};
 import nibe_gpu::curve::bezier::{quadratic_bezier_point_vec3f, quadratic_bezier_tangent_vec3f};
 import nibe_gpu::diff::stencil::central_gradient_2d;
@@ -47,7 +47,7 @@ import package::tree::{TreePoint, first_leafy_point, tree_parent, tree_radius};
 @group(0) @binding(7) var<storage> frond_bends: array<SpringState_vec3f>;
 @group(0) @binding(8) var<storage> tree_points: array<TreePoint>;
 @group(0) @binding(9) var<storage> flag_points: array<ParticleState_3d>;
-@group(0) @binding(10) var<storage> pond_cells: array<WaterCell>;
+@group(0) @binding(10) var<storage> pond_cells: array<RippleCell>;
 @group(0) @binding(12) var<storage> meadow_cells: array<VegetationCell>;
 
 // Keep the world position for haze and the projected position for rasterization.

@@ -1,26 +1,27 @@
-//! Simulate ripples and wakes on ponds, pools and puddles.
+//! Water ripples and wakes on ponds and puddles, using the damped 2D wave equation.
 //!
 //! Divide the surface into square cells. A disturbance in one cell spreads to its neighbours as
 //! a ring of waves. A moving object can leave a wake as the water rises ahead of it and dips
 //! behind it.
 //!
-//! Only the surface height changes. Water can't flow sideways, spill or splash. Short ripples
+//! Only the surface height changes. Water can't flow sideways, spill or splash. All waves are
+//! meant to travel at one speed, unlike ocean waves, where long waves are faster. Short ripples
 //! lag behind longer waves if too few cells cover each ripple. Aim for at least eight cells per
 //! wavelength, measured from one crest to the next, for the shortest waves you want to see.
 //!
-//! Allocate two buffers, each with one `WaterCell` (12 bytes) per grid cell. Start with zeros
+//! Allocate two buffers, each with one `RippleCell` (12 bytes) per grid cell. Start with zeros
 //! for still water. Read from one buffer and write to the other, then swap them after every
 //! step.
 //!
 //! ```wesl
-//! import gale_physics::effects::water::{WaterCell, WaterMaterial, water_step};
+//! import gale_physics::effects::ripples::{RippleCell, RippleMaterial, ripple_step};
 //! import nibe_gpu::memory::index::flatten_2d;
 //!
 //! const size = vec2u(128u, 128u);
 //! const spacing = 0.05;
 //!
-//! @group(0) @binding(0) var<storage> old_cells: array<WaterCell>;
-//! @group(0) @binding(1) var<storage, read_write> new_cells: array<WaterCell>;
+//! @group(0) @binding(0) var<storage> old_cells: array<RippleCell>;
+//! @group(0) @binding(1) var<storage, read_write> new_cells: array<RippleCell>;
 //!
 //! // Clamping the coordinate makes the edge of the grid a wall that reflects waves.
 //! fn height(cell: vec2i) -> f32 {
@@ -33,8 +34,8 @@
 //!     let p = vec2i(id.xy);
 //!     let x = vec2f(height(p - vec2i(1, 0)), height(p + vec2i(1, 0)));
 //!     let z = vec2f(height(p - vec2i(0, 1)), height(p + vec2i(0, 1)));
-//!     let material = WaterMaterial(1.5, 0.3);
-//!     new_cells[i] = water_step(old_cells[i], x, z, 0.0, spacing, material, 1.0 / 60.0);
+//!     let material = RippleMaterial(1.5, 0.3);
+//!     new_cells[i] = ripple_step(old_cells[i], x, z, 0.0, spacing, material, 1.0 / 60.0);
 //! }
 //! ```
 //!
@@ -57,11 +58,11 @@
 //!
 //! For each cell, measure the length of a vertical column that objects occupy below the resting
 //! surface. Sample the signed distance to the objects at evenly spaced depths and add up the
-//! lengths returned by `water_filled`. Combine overlapping objects into one signed distance
+//! lengths returned by `ripple_filled`. Combine overlapping objects into one signed distance
 //! first so you count each part only once.
 //!
 //! ```wesl
-//! import gale_physics::effects::water::water_filled;
+//! import gale_physics::effects::ripples::ripple_filled;
 //! import nibe_gpu::sdf::primitives::sdf_sphere;
 //!
 //! // Measure how much of a column 0.4 deep a ball of radius 0.2 fills, with 8 samples.
@@ -71,7 +72,7 @@
 //!     var filled = 0.0;
 //!     for (var i = 0u; i < 8u; i++) {
 //!         let point = top - vec3f(0.0, (f32(i) + 0.5) * part, 0.0);
-//!         filled += water_filled(sdf_sphere(point - ball, 0.2), part, spacing);
+//!         filled += ripple_filled(sdf_sphere(point - ball, 0.2), part, spacing);
 //!     }
 //!     return filled;
 //! }
@@ -89,7 +90,7 @@
 //!
 //! ### Drops, slopes and edges
 //!
-//! To make a raindrop, lower `height` slightly in the cell returned by `water_step`. Lowering
+//! To make a raindrop, lower `height` slightly in the cell returned by `ripple_step`. Lowering
 //! only the input to that call leaves neighbours reading the old height and can make the water
 //! level drift upwards. Each drop on the output lowers the average level a little. Use damping
 //! during prolonged rain to draw the level back towards rest.
@@ -98,12 +99,12 @@
 //! `nibe_gpu::diff::stencil::central_gradient_2d`. To let leaves land on the water, pass the
 //! height and slope to `gale_physics::collision::surface::surface_from_height_3d`.
 //!
-//! Use `water_edge_damping` where the grid ends but the water should seem to continue.
+//! Use `ripple_edge_damping` where the grid ends but the water should seem to continue.
 
 import nibe_gpu::diff::stencil::central_laplacian_2d;
 
 /// The state of one column of water.
-public struct WaterCell {
+public struct RippleCell {
     /// Height of the surface above its resting level, in length units. Negative in a dip.
     height: f32,
     /// Vertical wave velocity in length units per second, positive upwards. Damping scales this
@@ -115,7 +116,7 @@ public struct WaterCell {
 }
 
 /// How fast waves travel across the surface and how quickly they fade.
-public struct WaterMaterial {
+public struct RippleMaterial {
     /// How fast waves travel, in length units per second. Must be nonnegative. In shallow
     /// water this is `sqrt(gravity * depth)`, so about 1.4 m/s where it is 20 cm deep.
     speed: f32,
@@ -128,13 +129,13 @@ public struct WaterMaterial {
 // Keep travel below the stability limit of 1 / sqrt(2) cells per step (about 0.707).
 const max_travel = 0.7;
 
-/// Returns the wave speed used by `water_step`, in length units per second. It caps the
+/// Returns the wave speed used by `ripple_step`, in length units per second. It caps the
 /// requested nonnegative `speed` at 0.7 cells per step.
 ///
 /// Use the same positive cell width `spacing` and step length `dt` in seconds as in
-/// `water_step`.
+/// `ripple_step`.
 @must_use
-public fn water_wave_speed(speed: f32, spacing: f32, dt: f32) -> f32 {
+public fn ripple_wave_speed(speed: f32, spacing: f32, dt: f32) -> f32 {
     return min(speed, max_travel * spacing / dt);
 }
 
@@ -155,15 +156,15 @@ public fn water_wave_speed(speed: f32, spacing: f32, dt: f32) -> f32 {
 /// damping. On a closed grid with uniform wave speed and no damping, choose velocities that sum
 /// to zero to avoid this drift.
 @must_use
-public fn water_step(
-    cell: WaterCell,
+public fn ripple_step(
+    cell: RippleCell,
     neighbours_x: vec2f,
     neighbours_z: vec2f,
     filled: f32,
     spacing: f32,
-    material: WaterMaterial,
+    material: RippleMaterial,
     dt: f32,
-) -> WaterCell {
+) -> RippleCell {
     // Measure horizontal distances in cells. Each cell accelerates towards the average height
     // of its four neighbours.
     let cells_per_second = min(material.speed / spacing, max_travel / dt);
@@ -181,29 +182,29 @@ public fn water_step(
     let height = cell.height + dt * velocity + (filled - cell.filled);
 
     let kept = exp(-material.damping * dt);
-    return WaterCell(height * kept, velocity * kept, filled);
+    return RippleCell(height * kept, velocity * kept, filled);
 }
 
 /// Returns how much of one part of a water column is inside an object, from 0 to `part`.
 ///
 /// Divide the column into equal lengths `part`. At each midpoint, pass the signed `distance` to
 /// the object, negative inside. A midpoint on the surface counts for half the part. Add the
-/// results and pass the sum to `water_step` as `filled`.
+/// results and pass the sum to `ripple_step` as `filled`.
 ///
 /// `softness` is the positive width over which the result fades from full to empty at the
 /// object's surface. Use the grid spacing or `part`, whichever is larger. Smaller values make
 /// moving objects shake the water as they cross from cell to cell or from part to part.
 @must_use
-public fn water_filled(distance: f32, part: f32, softness: f32) -> f32 {
+public fn ripple_filled(distance: f32, part: f32, softness: f32) -> f32 {
     return part * clamp(0.5 - distance / softness, 0.0, 1.0);
 }
 
 /// Returns extra damping, per second, that absorbs waves near the edge of the grid. Add it
-/// to `WaterMaterial.damping`, so the water seems to continue past the edge.
+/// to `RippleMaterial.damping`, so the water seems to continue past the edge.
 ///
 /// Measure `edge_distance` from the cell to the nearest open edge. Use the same length units
 /// for the positive band width `width`. Damping is strongest at the edge and drops to 0 at and
-/// beyond `width`. Pass the speed from `water_wave_speed` in length units per second.
+/// beyond `width`. Pass the speed from `ripple_wave_speed` in length units per second.
 ///
 /// Make the band at least as wide as the longest wavelength you want to absorb. For a band one
 /// wavelength wide, a wave arriving head-on reflects with about 1% of its original height.
@@ -211,9 +212,9 @@ public fn water_filled(distance: f32, part: f32, softness: f32) -> f32 {
 /// removes most of the reflection at those angles. Longer waves and waves travelling nearly
 /// parallel to the edge reflect more.
 ///
-/// Even with damping, pass the edge cell's own height to `water_step` for a missing neighbour.
+/// Even with damping, pass the edge cell's own height to `ripple_step` for a missing neighbour.
 @must_use
-public fn water_edge_damping(edge_distance: f32, width: f32, speed: f32) -> f32 {
+public fn ripple_edge_damping(edge_distance: f32, width: f32, speed: f32) -> f32 {
     // Increase damping gradually to avoid a sharp reflection where the band starts. The factor
     // 7 targets about 1% of the original height after a head-on round trip.
     let depth = clamp(1.0 - edge_distance / width, 0.0, 1.0);

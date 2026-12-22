@@ -3,14 +3,14 @@
 //! Start with two zeroed buffers for still water. Read cells from one buffer, write the updated
 //! cells to the other and swap them after each step.
 
-import gale_physics::effects::water::{WaterCell, WaterMaterial, water_filled, water_step};
+import gale_physics::effects::ripples::{RippleCell, RippleMaterial, ripple_filled, ripple_step};
 import nibe_gpu::memory::index::flatten_2d;
 import package::scene::{GridStep, Scene, past_capsule_surface, random};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<uniform> step: GridStep;
-@group(0) @binding(2) var<storage> old_cells: array<WaterCell>;
-@group(0) @binding(3) var<storage, read_write> new_cells: array<WaterCell>;
+@group(0) @binding(2) var<storage> old_cells: array<RippleCell>;
+@group(0) @binding(3) var<storage, read_write> new_cells: array<RippleCell>;
 
 /// Number of cells along x and z.
 public const pond_size = vec2u(128u, 128u);
@@ -70,7 +70,7 @@ public fn pond_grid_place(place: vec2f) -> vec2f {
 }
 
 // Estimate the shallow-water wave speed as sqrt(9.8 * 0.25), about 1.6 m/s.
-const water = WaterMaterial(1.6, 0.5);
+const water = RippleMaterial(1.6, 0.5);
 
 // Sample the middle of each half of the water column to estimate how much the rounded capsule
 // displaces. Use a quarter of that length to keep the wake shallow as the capsule walks along
@@ -80,7 +80,7 @@ fn filled(centre: vec2f, seconds_ago: f32) -> f32 {
     var total = 0.0;
     for (var i = 0u; i < 2u; i++) {
         let point = vec3f(centre.x, (f32(i) + 0.5) * part, centre.y);
-        total += water_filled(past_capsule_surface(scene, point, seconds_ago).distance, part, part);
+        total += ripple_filled(past_capsule_surface(scene, point, seconds_ago).distance, part, part);
     }
     return 0.25 * total;
 }
@@ -102,7 +102,7 @@ fn step_pond(@builtin(global_invocation_id) id: vec3u) {
     if step.is_new_pond != 0u {
         old.filled = filled_now;
     }
-    var cell = water_step(
+    var cell = ripple_step(
         old,
         vec2f(old_cells[flatten_2d(vec2u(low.x, id.y), pond_size)].height, old_cells[flatten_2d(vec2u(high.x, id.y), pond_size)].height),
         vec2f(old_cells[flatten_2d(vec2u(id.x, low.y), pond_size)].height, old_cells[flatten_2d(vec2u(id.x, high.y), pond_size)].height),
