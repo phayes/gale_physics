@@ -93,44 +93,56 @@ fn application_shaders_validate_without_extra_capabilities() {
     }
 }
 
+/// Returns the bytes of workgroup memory that the consumer shader `name` uses, counted as
+/// WebGPU does, with `lanes` invocations and `words` words of scratch memory.
+fn workgroup_bytes(name: &str, lanes: u32, words: u32) -> u32 {
+    let wgsl = compile(&root().join("tests/shaders"), name);
+    let (module, info) = validate(name, &wgsl);
+
+    // Fix the sizes as an application does when it creates a pipeline.
+    let constants = workgroup::config::WorkgroupConfig::linear(lanes)
+        .with_scratch_words(words)
+        .pipeline_constants(&wesl::mangler::EscapeMangler)
+        .unwrap()
+        .into_iter()
+        .collect();
+    let (pipeline, _) = naga::back::pipeline_constants::process_overrides(
+        &module,
+        &info,
+        Some((naga::ShaderStage::Compute, "main")),
+        &constants,
+    )
+    .unwrap();
+
+    // Each variable's size is rounded up to 16 bytes.
+    let mut layouts = naga::proc::Layouter::default();
+    layouts.update(pipeline.to_ctx()).unwrap();
+    pipeline
+        .global_variables
+        .iter()
+        .filter(|(_, variable)| variable.space == naga::AddressSpace::WorkGroup)
+        .map(|(_, variable)| layouts[variable.ty].size.next_multiple_of(16))
+        .sum()
+}
+
 #[test]
-fn rope_uses_the_documented_workgroup_memory() {
-    let wgsl = compile(&root().join("tests/shaders"), "rope");
-    let (module, info) = validate("rope", &wgsl);
-
+fn effects_use_the_documented_workgroup_memory() {
+    // Nothing may use workgroup memory besides the scratch words and the allocator's 32
+    // bytes. The shader tests check that a rope fits in 3 words per point.
     for lanes in [7, 64, 256] {
-        // Fix the sizes as an application does when it creates a pipeline. The rope needs
-        // three words per point.
-        let constants = workgroup::config::WorkgroupConfig::linear(lanes)
-            .with_scratch_words(3 * lanes)
-            .pipeline_constants(&wesl::mangler::EscapeMangler)
-            .unwrap()
-            .into_iter()
-            .collect();
-        let (pipeline, _) = naga::back::pipeline_constants::process_overrides(
-            &module,
-            &info,
-            Some((naga::ShaderStage::Compute, "main")),
-            &constants,
-        )
-        .unwrap();
-
-        // Nothing may use workgroup memory besides the scratch words and the allocator's 32
-        // bytes, each rounded up to 16. The shader tests check that a rope fits.
-        let mut layouts = naga::proc::Layouter::default();
-        layouts.update(pipeline.to_ctx()).unwrap();
-        let bytes: u32 = pipeline
-            .global_variables
-            .iter()
-            .filter(|(_, variable)| variable.space == naga::AddressSpace::WorkGroup)
-            .map(|(_, variable)| layouts[variable.ty].size.next_multiple_of(16))
-            .sum();
         assert_eq!(
-            bytes,
+            workgroup_bytes("rope", lanes, 3 * lanes),
             (lanes * 12).next_multiple_of(16) + 32,
             "{lanes} lanes"
         );
     }
+
+    // The largest sheet of cloth has 677 points, with 6 words each and 22 words of pins. It
+    // leaves 16 of the 16384 bytes that WebGPU guarantees, and another point needs 24.
+    assert_eq!(
+        workgroup_bytes("cloth", 256, 6 * 677 + 22),
+        (6 * 677 + 22) * 4 + 32
+    );
 }
 
 #[test]
