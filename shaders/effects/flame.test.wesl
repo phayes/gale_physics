@@ -65,18 +65,59 @@ fn test_flame_step_limits_lean() -> bool {
     return all(abs(state.lean.position - vec2f(-1.2, 1.6)) < vec2f(1e-3));
 }
 
-// A fire 0.6 m across flickers 1.5 / sqrt(0.6) = 1.936 times a second, so 19 whole times in 10
-// seconds. In that time the gas crosses the flame 27.7778 times.
-@expects(vec2(true))
-fn test_flame_step_flickers() -> vec2<bool> {
+// Counts the flickers of a flame in 10.2 seconds. Returns the count and the time at the end.
+fn flickers(flame: Flame) -> vec2f {
     var state = FlameState(SpringState_vec2f(vec2f(0.0), vec2f(0.0)), 0.0, 0.0);
-    var flickers = 0u;
-    for (var i = 0u; i < 600u; i++) {
-        let next = flame_step(state, campfire, vec3f(0.0), 1.0 / 60.0);
-        flickers += u32(next.phase < state.phase);
+    var count = 0.0;
+    for (var i = 0u; i < 612u; i++) {
+        let next = flame_step(state, flame, vec3f(0.0), 1.0 / 60.0);
+        count += f32(next.phase < state.phase);
         state = next;
     }
-    return vec2(flickers == 19u, abs(state.time - 27.7778) < 1e-3);
+    return vec2f(count, state.time);
+}
+
+// In 10.2 seconds, a fire 0.6 m across flickers 10.2 * 1.5 / sqrt(0.6) = 19.75 times, one 1 m across
+// 15.3 times and a candle 1 cm across 153 times. Gas crosses the campfire 28.3333 times.
+@expects(vec4(true))
+fn test_flame_step_flickers() -> vec4<bool> {
+    let fire = flickers(campfire);
+    return vec4(
+        fire.x == 19.0,
+        abs(fire.y - 28.3333) < 1e-3,
+        flickers(Flame(0.5, 0.9, 2.5, 2000.0, 7u)).x == 15.0,
+        abs(flickers(Flame(0.005, 0.04, 0.52, 1900.0, 7u)).x - 153.0) <= 1.0,
+    );
+}
+
+// Neither the pattern nor the flicker may jump when it starts over. Each of these short steps
+// carries one of them past its end while the other is halfway.
+@expects(vec4(true))
+fn test_flame_step_wraps_smoothly() -> vec4<bool> {
+    let upright = SpringState_vec2f(vec2f(0.0), vec2f(0.0));
+    let starts = array(FlameState(upright, 99.9995, 0.5), FlameState(upright, 50.0, 0.9998));
+    var ends = starts;
+    var jump = 0.0;
+    var light = 0.0;
+    for (var i = 0u; i < 2u; i++) {
+        ends[i] = flame_step(starts[i], campfire, vec3f(0.0), 0.00036);
+        light = max(light, abs(flame_light(campfire, ends[i]).strength - flame_light(campfire, starts[i]).strength));
+        for (var j = 0u; j < 256u; j++) {
+            let point = vec3f(0.08 * f32(j % 8u) - 0.28, 0.1 + 0.1 * f32(j / 64u), 0.08 * f32(j / 8u % 8u) - 0.28);
+            let change = flame_sample(point, campfire, ends[i]).density - flame_sample(point, campfire, starts[i]).density;
+            jump = max(jump, abs(change));
+        }
+    }
+    return vec4((ends[0].time < 0.01), (ends[1].phase < 0.01), (jump < 0.05), (light < 0.01));
+}
+
+// Points a hair above the box must hold no gas, whatever the rounding.
+@expects(true)
+fn test_flame_bounds_at_top() -> bool {
+    let flame = Flame(0.3, 1.29, 3.0, 2000.0, 284u);
+    let state = FlameState(SpringState_vec2f(vec2f(1.95, 0.0), vec2f(0.0)), 0.0, 0.33);
+    let point = vec3f(2.11207056, 0.9418374896, 0.0);
+    return point.y <= flame_bounds(flame, state).high.y || flame_sample(point, flame, state).density == 0.0;
 }
 
 // Just before the pattern repeats it must look the same as at the start. Halfway through it must
@@ -226,7 +267,8 @@ fn test_flame_push() -> vec3<bool> {
 }
 
 // The light flickers around a brightness of 1. With a lean of (1, 0), its centre lies at a height of
-// 0.4 * 0.9 / sqrt(2) = 0.2546 and at 0.85 times that sideways. It sways by up to half the radius.
+// 0.4 * 0.9 / sqrt(2) = 0.2546 and at 0.85 times that sideways. It sways by up to two thirds of the
+// radius.
 @expects(vec4(true))
 fn test_flame_light() -> vec4<bool> {
     var mean = 0.0;
@@ -246,6 +288,33 @@ fn test_flame_light() -> vec4<bool> {
         abs(mean - 1.0) < 0.05,
         abs(darkest - 0.625) < 0.225 && abs(brightest - 1.375) < 0.225,
         distance(centre, vec3f(0.2164, 0.2546, 0.0)) < 0.01,
-        abs(sway - 0.09) < 0.06,
+        abs(sway - 0.13) < 0.07,
     );
+}
+
+// The light must follow the gas as it swings. Compare the sideways position of the light with the
+// centre of the gas at the same height, 0.36 m, over 64 moments. If they moved independently, the
+// mean square of their distance would be the sum of both mean squares from the axis.
+@expects(vec2(true))
+fn test_flame_light_follows_gas() -> vec2<bool> {
+    var apart = 0.0;
+    var swung = 0.0;
+    var independent = 0.0;
+    for (var i = 0u; i < 64u; i++) {
+        let state = moment(vec2f(0.0), i);
+        var centre = vec2f(0.0);
+        var total = 0.0;
+        for (var j = 0u; j < 256u; j++) {
+            let place = (vec2f(f32(j % 16u), f32(j / 16u)) - 7.5) * 0.08;
+            let density = flame_sample(vec3f(place.x, 0.36, place.y), campfire, state).density;
+            centre += density * place;
+            total += density;
+        }
+        centre /= max(total, 1e-3);
+        let light = flame_light(campfire, state).centre.xz;
+        apart += dot(light - centre, light - centre);
+        swung += dot(centre, centre);
+        independent += dot(centre, centre) + dot(light, light);
+    }
+    return vec2((sqrt(swung / 64.0) > 0.03), (apart < 0.65 * independent));
 }

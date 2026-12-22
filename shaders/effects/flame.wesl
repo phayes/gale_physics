@@ -62,9 +62,12 @@
 //!
 //! ### Limits
 //!
-//! The motion is made from noise and not simulated, so it repeats after 100 times
-//! `height / rise_speed` seconds. For flames 1 m high, that is about 40 seconds. Flames taller than
-//! about 2 m billow and roll in ways this doesn't show.
+//! The motion is made from noise and not simulated. The noise repeats after 100 times
+//! `height / rise_speed` seconds, about 40 seconds for flames 1 m high. The flicker has its own
+//! rhythm, so the picture as a whole hardly ever repeats. Flames taller than about 2 m billow and
+//! roll in ways this doesn't show.
+//!
+//! Keep all lengths and speeds between 0.001 and 10,000.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import nibe_gpu::animation::spring::{SpringState_vec2f, damped_spring_vec2f};
@@ -143,7 +146,7 @@ const widest = 3.0;
 const highest = 1.6;
 
 /// Returns the state after `dt` seconds in air that moves at `air_velocity` metres per second. `dt`
-/// must be nonnegative.
+/// must be from 0 to 10,000 times `height / rise_speed`.
 ///
 /// Sample the wind about halfway up the flame, without the hot air of the fire itself. In steady
 /// wind the flame settles where it leans sideways by the wind speed divided by
@@ -179,20 +182,14 @@ public fn flame_sample(offset: vec3f, flame: Flame, state: FlameState) -> FlameG
         return FlameGas(0.0, 0.0);
     }
 
-    // Write patterns in the time the gas took to rise this far, in crossings of the flame's
-    // height. The gas speeds up, so patterns stretch as they rise.
-    let age = (sqrt(along + 0.05) - sqrt(0.05)) / (sqrt(1.05) - sqrt(0.05));
+    // Write patterns in the time the gas took to rise this far.
+    let age = rise_time(along);
     let rising = age - state.time;
     let grow = min(along, 1.0);
     let ragged = min(length(lean) / steepest_wind_lean, 1.0);
 
     // Swing the flame from side to side, further towards the tip.
-    let swing = (1.07 + 0.54 * ragged) * grow;
-    let swing_at = vec3f(place * 0.7, rising).xzy;
-    place += swing * vec2f(
-        layer(swing_at, vec3f(0.0), 1.0, flame.seed),
-        layer(swing_at, vec3f(17.3, 0.5, 9.1), 1.0, flame.seed + 1u),
-    );
+    place += swing(place, rising, flame.seed) * (1.07 + 0.54 * ragged) * grow;
 
     // Split the flame into tongues, each with its own slowly changing height. A bulge travels up
     // with every flicker.
@@ -227,10 +224,12 @@ public fn flame_sample(offset: vec3f, flame: Flame, state: FlameState) -> FlameG
 /// If you use `flame_part`, grow the box by its `reach` on every side.
 @must_use
 public fn flame_bounds(flame: Flame, state: FlameState) -> Box_3d_f32 {
+    // Add a hair of room for rounding.
+    const room = 1.00001;
     let lean = limited_lean(state);
-    let top = highest * flame.height / sqrt(1.0 + dot(lean, lean));
+    let top = room * highest * flame.height / sqrt(1.0 + dot(lean, lean));
     let tip = lean * (top * axis_bend(highest));
-    let side = vec2f(widest * flame.radius);
+    let side = vec2f(room * widest * flame.radius);
     let low = min(tip, vec2f(0.0)) - side;
     let high = max(tip, vec2f(0.0)) + side;
     return Box_3d_f32(vec3f(low.x, 0.0, low.y), vec3f(high.x, top, high.y));
@@ -267,16 +266,17 @@ public fn flame_light(flame: Flame, state: FlameState) -> FlameLight {
     // Place the light in the bright lower half of the flame, on its axis.
     let lean = limited_lean(state);
     let height = 0.4 * flame.height / sqrt(1.0 + dot(lean, lean));
-    let place = lean * (height * axis_bend(0.4));
+    let ragged = min(length(lean) / steepest_wind_lean, 1.0);
 
-    // Sway and brighten unevenly on top of the regular flicker.
-    let sway = vec2f(
-        layer(vec3f(0.5, state.time, 0.5), vec3f(0.0), 1.0, flame.seed + 5u),
-        layer(vec3f(0.5, state.time, 0.5), vec3f(0.0), 1.0, flame.seed + 6u),
-    );
-    let uneven = layer(vec3f(0.5, state.time, 0.5), vec3f(0.0), 0.7, flame.seed + 7u);
+    // Swing with the gas at this height. `flame_sample` moves the sample, which moves the gas the
+    // other way.
+    let sway = swing(vec2f(0.0), rise_time(0.4) - state.time, flame.seed) * (1.07 + 0.54 * ragged) * 0.4;
+    let place = lean * (height * axis_bend(0.4)) - flame.radius * sway;
+
+    // Brighten unevenly on top of the regular flicker.
+    let uneven = layer(vec3f(0.5, state.time, 0.5), vec3f(0.0), 0.7, flame.seed + 5u);
     return FlameLight(
-        vec3f(place.x, height, place.y) + 0.35 * flame.radius * vec3f(sway.x, 0.0, sway.y),
+        vec3f(place.x, height, place.y),
         0.6 * flame.radius,
         1.0 + 0.12 * sin(6.2831853 * state.phase) + 0.35 * uneven,
     );
@@ -292,6 +292,22 @@ fn limited_lean(state: FlameState) -> vec2f {
 // ends.
 fn axis_bend(along: f32) -> f32 {
     return 0.75 + 0.25 * along;
+}
+
+// Returns the time gas takes to rise a share `along` of the flame's height, as a share of the time
+// for the whole height. The gas speeds up as it rises.
+fn rise_time(along: f32) -> f32 {
+    return (sqrt(along + 0.05) - sqrt(0.05)) / (sqrt(1.05) - sqrt(0.05));
+}
+
+// Returns how the flame swings sideways, as two values around zero. `place` counts radii from the
+// axis and `rising` crossings of the flame's height.
+fn swing(place: vec2f, rising: f32, seed: u32) -> vec2f {
+    let at = vec3f(0.7 * place.x, rising, 0.7 * place.y);
+    return vec2f(
+        layer(at, vec3f(0.0), 1.0, seed),
+        layer(at, vec3f(17.3, 0.5, 9.1), 1.0, seed + 1u),
+    );
 }
 
 // Returns the number of flickers per second. Measurements of fires from candles to large pools of
