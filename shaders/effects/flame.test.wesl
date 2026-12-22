@@ -1,0 +1,251 @@
+// The noise has no closed form, so these tests check what a flame must do whatever its pattern.
+// Averages run over many moments. Lean, flicker and parting are checked against separately derived
+// values.
+
+import gale_physics::collision::surface::SurfaceSample_3d;
+import gale_physics::effects::flame::{
+    Flame,
+    FlameState,
+    flame_bounds,
+    flame_light,
+    flame_part,
+    flame_push,
+    flame_sample,
+    flame_step
+};
+import nibe_gpu::animation::spring::SpringState_vec2f;
+
+// Gas crosses this flame in 0.36 seconds.
+const campfire = Flame(0.3, 0.9, 2.5, 2000.0, 7u);
+
+// Returns a flame that holds a steady lean, at one of many moments spread over its pattern.
+fn moment(lean: vec2f, i: u32) -> FlameState {
+    return FlameState(SpringState_vec2f(lean, vec2f(0.0)), fract(f32(i) * 0.61803399) * 100.0, fract(f32(i) * 0.41421356));
+}
+
+// Runs a steady wind for a whole number of steps of 1/40 second.
+fn blown(start: FlameState, wind: vec3f, steps: u32) -> FlameState {
+    var state = start;
+    for (var i = 0u; i < steps; i++) {
+        state = flame_step(state, campfire, wind, 0.025);
+    }
+    return state;
+}
+
+// Wind of (1.5, -2) m/s holds a lean of (1.5, -2) / 2.5 = (0.6, -0.8). The closed form of a spring
+// with frequency 2.6 * 2.5 / 0.9 and damping ratio 0.45 reaches (0.47702982, -0.63603976) after a
+// quarter of a second. The vertical speed must not matter.
+@expects(vec2(true))
+fn test_flame_step_leans_with_wind() -> vec2<bool> {
+    const wind = vec3f(1.5, 9.0, -2.0);
+    let calm = moment(vec2f(0.0), 3u);
+    return vec2(
+        all(abs(blown(calm, wind, 10u).lean.position - vec2f(0.47702982, -0.63603976)) < vec2f(1e-4)),
+        all(abs(blown(calm, wind, 200u).lean.position - vec2f(0.6, -0.8)) < vec2f(1e-4)),
+    );
+}
+
+// After a gust, the flame swings back past upright, then settles there.
+@expects(vec3(true))
+fn test_flame_step_recovers_from_gust() -> vec3<bool> {
+    let gust = blown(moment(vec2f(0.0), 0u), vec3f(3.0, 0.0, 0.0), 12u);
+    var state = gust;
+    var lowest = 0.0;
+    for (var i = 0u; i < 200u; i++) {
+        state = flame_step(state, campfire, vec3f(0.0), 0.025);
+        lowest = min(lowest, state.lean.position.x);
+    }
+    return vec3(gust.lean.position.x > 1.0, lowest < -0.05, length(state.lean.position) < 1e-4);
+}
+
+// A storm from (-3, 4) can't lean the flame by more than 2, in the direction it blows.
+@expects(true)
+fn test_flame_step_limits_lean() -> bool {
+    let state = blown(moment(vec2f(0.0), 0u), vec3f(-300.0, 0.0, 400.0), 200u);
+    return all(abs(state.lean.position - vec2f(-1.2, 1.6)) < vec2f(1e-3));
+}
+
+// A fire 0.6 m across flickers 1.5 / sqrt(0.6) = 1.936 times a second, so 19 whole times in 10
+// seconds. In that time the gas crosses the flame 27.7778 times.
+@expects(vec2(true))
+fn test_flame_step_flickers() -> vec2<bool> {
+    var state = FlameState(SpringState_vec2f(vec2f(0.0), vec2f(0.0)), 0.0, 0.0);
+    var flickers = 0u;
+    for (var i = 0u; i < 600u; i++) {
+        let next = flame_step(state, campfire, vec3f(0.0), 1.0 / 60.0);
+        flickers += u32(next.phase < state.phase);
+        state = next;
+    }
+    return vec2(flickers == 19u, abs(state.time - 27.7778) < 1e-3);
+}
+
+// Just before the pattern repeats it must look the same as at the start. Halfway through it must
+// look different.
+@expects(vec2(true))
+fn test_flame_pattern_repeats() -> vec2<bool> {
+    let upright = SpringState_vec2f(vec2f(0.0), vec2f(0.0));
+    var jump = 0.0;
+    var change = 0.0;
+    for (var i = 0u; i < 256u; i++) {
+        let point = vec3f(0.08 * f32(i % 8u) - 0.28, 0.1 + 0.1 * f32(i / 64u), 0.08 * f32(i / 8u % 8u) - 0.28);
+        let start = flame_sample(point, campfire, FlameState(upright, 0.0, 0.0)).density;
+        jump = max(jump, abs(flame_sample(point, campfire, FlameState(upright, 99.99999, 0.999999)).density - start));
+        change = max(change, abs(flame_sample(point, campfire, FlameState(upright, 50.3, 0.0)).density - start));
+    }
+    return vec2((jump < 0.01), (change > 0.5));
+}
+
+// The gas is thick low down in the middle. There is none below the base, high above the flame or
+// far to the side.
+@expects(vec4(true))
+fn test_flame_sample_shape() -> vec4<bool> {
+    var core = 0.0;
+    var hottest = 0.0;
+    var elsewhere = 0.0;
+    var tips = 0.0;
+    for (var i = 0u; i < 64u; i++) {
+        let state = moment(vec2f(0.0), i);
+        let gas = flame_sample(vec3f(0.0, 0.15, 0.0), campfire, state);
+        core += gas.density / 64.0;
+        hottest = max(hottest, gas.temperature);
+        elsewhere += flame_sample(vec3f(0.0, -0.01, 0.0), campfire, state).density;
+        elsewhere += flame_sample(vec3f(0.0, 1.45, 0.0), campfire, state).density;
+        elsewhere += flame_sample(vec3f(0.95, 0.2, 0.0), campfire, state).density;
+        tips += flame_sample(vec3f(0.0, 0.72, 0.0), campfire, state).density / 64.0;
+    }
+    return vec4(core > 0.9, hottest > 1700.0 && hottest <= 2000.0, elsewhere == 0.0, tips > 0.02 && tips < 0.6);
+}
+
+// What a flame looks like on average over 32 moments.
+struct Outline {
+    // Mean position of its gas.
+    centre: vec3f,
+    // Total density over all samples.
+    total: f32,
+    // Largest density outside the bounds.
+    outside: f32,
+}
+
+// Samples a grid of 10 by 10 by 10 points that reaches 0.3 m past the bounds on every side. The grid
+// shifts by part of a cell for each moment, so its spacing doesn't move the centre.
+fn outline(lean: vec2f) -> Outline {
+    var result = Outline(vec3f(0.0), 0.0, 0.0);
+    for (var i = 0u; i < 32u; i++) {
+        let state = moment(lean, i);
+        let box = flame_bounds(campfire, state);
+        let low = box.low - 0.3;
+        let size = box.high + 0.3 - low;
+        let shift = fract((f32(i) + 0.5) * vec3f(0.81917251, 0.67104361, 0.54970048));
+        for (var j = 0u; j < 1000u; j++) {
+            let share = (vec3f(f32(j % 10u), f32(j / 10u % 10u), f32(j / 100u)) + shift) / 10.0;
+            let point = low + share * size;
+            let density = flame_sample(point, campfire, state).density;
+            result.centre += density * point;
+            result.total += density;
+            if any(point < box.low) || any(point > box.high) {
+                result.outside = max(result.outside, density);
+            }
+        }
+    }
+    result.centre /= result.total;
+    return result;
+}
+
+// In calm air the gas stays over its base and inside the bounds.
+@expects(vec3(true))
+fn test_flame_upright() -> vec3<bool> {
+    let flame = outline(vec2f(0.0));
+    return vec3(
+        (length(flame.centre.xz) < 0.04),
+        abs(flame.centre.y - 0.3) < 0.15,
+        (flame.total > 100.0) && flame.outside == 0.0,
+    );
+}
+
+// A flame that leans by (-1.2, 1.6), a slope of 2, keeps its length. Its gas is then sqrt(1 + 4) =
+// 2.236 times lower than upright. The axis lies sideways by 0.75 to 1 times the slope.
+@expects(vec4(true))
+fn test_flame_gets_lower_in_wind() -> vec4<bool> {
+    let calm = outline(vec2f(0.0));
+    let windy = outline(vec2f(-1.2, 1.6));
+    let slope = windy.centre.xz / windy.centre.y;
+    return vec4(
+        abs(calm.centre.y / windy.centre.y - 2.236) < 0.4,
+        abs(length(slope) - 1.8) < 0.3,
+        abs(dot(normalize(slope), vec2f(-0.6, 0.8)) - 1.0) < 0.01,
+        windy.outside == 0.0,
+    );
+}
+
+// At 10 cm from a wall facing +x, with a reach of 30 cm, sample 0.8 * 0.3 * (1 - 1/3) = 0.16 m
+// closer. 1.5 cm away only half the density is left, inside none, and beyond the reach nothing
+// changes.
+@expects(vec4(true))
+fn test_flame_part_reference() -> vec4<bool> {
+    let point = vec3f(1.0, 2.0, 3.0);
+    let near = flame_part(point, SurfaceSample_3d(0.1, vec3f(1.0, 0.0, 0.0), vec3f(0.0)), 0.3);
+    let nearer = flame_part(point, SurfaceSample_3d(0.015, vec3f(1.0, 0.0, 0.0), vec3f(0.0)), 0.3);
+    let inside = flame_part(point, SurfaceSample_3d(-0.2, vec3f(0.0), vec3f(0.0)), 0.3);
+    let far = flame_part(point, SurfaceSample_3d(0.31, vec3f(1.0, 0.0, 0.0), vec3f(0.0)), 0.3);
+    return vec4(
+        all(abs(near.point - vec3f(0.84, 2.0, 3.0)) < vec3f(1e-6)) && near.share == 1.0,
+        abs(nearer.share - 0.5) < 1e-6,
+        all(inside.point == point) && inside.share == 0.0,
+        all(far.point == point) && far.share == 1.0,
+    );
+}
+
+// A post 35 cm in radius covers the whole flame. Without parting, almost nothing shows 4 cm outside
+// it. With parting, the flame wraps around it.
+@expects(vec2(true))
+fn test_flame_wraps_around_object() -> vec2<bool> {
+    var straight = 0.0;
+    var parted = 0.0;
+    for (var i = 0u; i < 256u; i++) {
+        let angle = 0.7853982 * f32(i % 8u);
+        let normal = vec3f(cos(angle), 0.0, sin(angle));
+        let point = 0.39 * normal + vec3f(0.0, 0.2, 0.0);
+        let place = flame_part(point, SurfaceSample_3d(0.04, normal, vec3f(0.0)), 0.3);
+        let state = moment(vec2f(0.0), i);
+        straight += flame_sample(point, campfire, state).density / 256.0;
+        parted += place.share * flame_sample(place.point, campfire, state).density / 256.0;
+    }
+    return vec2((straight < 0.05), (parted > 0.4));
+}
+
+// A quarter of the way out to the reach, three quarters of the object's speed are left.
+@expects(vec3(true))
+fn test_flame_push() -> vec3<bool> {
+    let velocity = vec3f(2.0, 0.0, 1.0);
+    let normal = vec3f(0.0, 0.0, 1.0);
+    return vec3(
+        all(flame_push(SurfaceSample_3d(0.1, normal, velocity), 0.4) == vec3f(1.5, 0.0, 0.75)),
+        all(flame_push(SurfaceSample_3d(-0.1, normal, velocity), 0.4) == velocity),
+        all(flame_push(SurfaceSample_3d(0.5, normal, velocity), 0.4) == vec3f(0.0)),
+    );
+}
+
+// The light flickers around a brightness of 1. With a lean of (1, 0), its centre lies at a height of
+// 0.4 * 0.9 / sqrt(2) = 0.2546 and at 0.85 times that sideways. It sways by up to half the radius.
+@expects(vec4(true))
+fn test_flame_light() -> vec4<bool> {
+    var mean = 0.0;
+    var darkest = 9.0;
+    var brightest = 0.0;
+    var centre = vec3f(0.0);
+    var sway = 0.0;
+    for (var i = 0u; i < 512u; i++) {
+        let light = flame_light(campfire, moment(vec2f(1.0, 0.0), i));
+        mean += light.strength / 512.0;
+        darkest = min(darkest, light.strength);
+        brightest = max(brightest, light.strength);
+        centre += light.centre / 512.0;
+        sway = max(sway, distance(light.centre, vec3f(0.2164, 0.2546, 0.0)));
+    }
+    return vec4(
+        abs(mean - 1.0) < 0.05,
+        abs(darkest - 0.625) < 0.225 && abs(brightest - 1.375) < 0.225,
+        distance(centre, vec3f(0.2164, 0.2546, 0.0)) < 0.01,
+        abs(sway - 0.09) < 0.06,
+    );
+}
