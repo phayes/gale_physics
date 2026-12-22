@@ -114,7 +114,42 @@ fn test_floating_step_keeps_energy() -> vec2<bool> {
     return vec2(approx_eq_rel_f32(0.5 * dot(body.inertia, own_spin * own_spin), 20.5, 1e-3), most_z > 1.9);
 }
 
-// A turned, moving and spinning box deep in a current, against the separate calculation.
+// The same box turned by the rotation vector (0.2, 0, 0.3), 0.4 m above the water. Counting which of
+// four million points of the box are submerged gives a lift of 8527 N, and torques of -4904 N m around
+// x and -2631 N m around z. The lift may be off by 5% of that of the whole box, 58860 N.
+@expects(vec2(true))
+fn test_floating_box_tilted_both_ways() -> vec2<bool> {
+    let state = at_rest(vec3f(0.0, 0.4, 0.0), vec4f(0.09945921, 0.0, 0.14918882, 0.98379396));
+    let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
+    let load = floating_part_load(state, part, still, 1000.0, 9.81);
+    return vec2(
+        abs(load.force.y - 8527.0) < 2943.0,
+        approx_eq_abs_vec3f(load.torque, vec3f(-4904.0, 0.0, -2631.0), 400.0),
+    );
+}
+
+// The raft from the module's introduction has both boxes on its x axis. Its damping still stops it
+// from pitching around that axis. After 20 s, the bow has gone down and it has come to rest.
+@expects(vec2(true))
+fn test_floating_raft_stops_pitching() -> vec2<bool> {
+    let body = FloatingBody(1200.0, vec3f(925.0, 1300.0, 425.0));
+    var state = at_rest(vec3f(0.0, 0.05, 0.0), vec4f(sin(0.1), 0.0, 0.0, cos(0.1)));
+    var lowest = 1.0;
+    for (var i = 0u; i < 2400u; i++) {
+        var load = FloatingLoad();
+        for (var side = -1.0; side < 2.0; side += 2.0) {
+            let part = FloatingPart(vec3f(0.5 * side, 0.0, 0.0), vec3f(1.0, 0.5, 3.0), vec3f(1.0), vec3f(1.0));
+            load = floating_load_add(load, floating_part_load(state, part, still, 1000.0, 9.81));
+        }
+        state = floating_step(state, body, load, 9.81, 1.0 / 120.0);
+        lowest = min(lowest, quat_rotate(state.orientation, vec3f(0.0, 0.0, -1.0)).y);
+    }
+    let bow = quat_rotate(state.orientation, vec3f(0.0, 0.0, -1.0)).y;
+    return vec2(lowest < -0.02, abs(bow) < 2e-3 && length(state.spin) < 5e-3);
+}
+
+// A turned, moving and spinning box deep in a current. The lift, drag and damping of small pieces of
+// the box were added up separately.
 @expects(vec2(true))
 fn test_floating_drag_in_a_current() -> vec2<bool> {
     let state = FloatingState(
@@ -127,7 +162,7 @@ fn test_floating_drag_in_a_current() -> vec2<bool> {
     let load = floating_part_load(state, part, FloatingWater(0.1, vec3f(0.3, 0.1, 0.0)), 1000.0, 9.81);
     return vec2(
         approx_eq_abs_vec3f(load.force, vec3f(6.7814, 60938.119, -1179.1999), 0.5),
-        approx_eq_abs_vec3f(load.torque, vec3f(-10707.272, 694.0593, 35805.684), 0.5),
+        approx_eq_abs_vec3f(load.torque, vec3f(-11042.007, 586.1010, 36215.973), 0.5),
     );
 }
 

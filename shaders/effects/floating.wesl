@@ -52,6 +52,10 @@
 //! along and two across, and more along a long hull. Together, the boxes should have the volume
 //! of the hull. The object floats if it weighs less than that much water.
 //!
+//! Drag acts at the centre of each box, so it doesn't slow an object that turns around a line
+//! through all the centres. Damping does. Give every box some damping, or rocking may last
+//! forever and even grow in waves.
+//!
 //! A boat rights itself when its centre of mass is low or its hull is wide. If it rolls over,
 //! move the boxes up, which lowers the centre of mass, or spread them out.
 //!
@@ -66,8 +70,9 @@
 //!
 //! Drag and damping slow an object at a rate of about `drag * speed / (2 * length) + damping` per
 //! second, where `length` is the side of the box along the movement. Keep `dt` times this rate
-//! below 0.3, or drag can throw the object back. A thin plate that slams into the water flat needs
-//! special care: at 6 m/s, a side of 1 cm has a rate of 300 per second.
+//! below 0.3, or drag can throw the object back. If the boxes could displace several times the
+//! object's mass, the rate is that many times higher. Take care with thin plates that slam into the
+//! water flat: at 6 m/s, a side of 1 cm has a rate of 300 per second.
 
 import gale_physics::collision::surface::rigid_point_velocity_3d;
 import nibe_gpu::transforms::quaternion::{quat_apply_rotation_vector, quat_rotate, quat_to_mat3};
@@ -148,7 +153,7 @@ public fn floating_load_add(a: FloatingLoad, b: FloatingLoad) -> FloatingLoad {
 /// Returns the load of the water on one box: buoyancy, drag and damping.
 ///
 /// Pass the water at `floating_part_position`, its `density` in kg per cubic metre (about 1000)
-/// and the acceleration of `gravity` in m/s². A box above the water has no load.
+/// and the acceleration of `gravity` in m/s², 9.81 on Earth. A box above the water has no load.
 ///
 /// The surface counts as level across the box. Buoyancy is exact for a box with its sides
 /// upright. For a tilted, partly submerged box it is an estimate, off by up to 5% of the lift of the
@@ -185,13 +190,19 @@ public fn floating_part_load(
     let through = rigid_point_velocity_3d(state.velocity, state.spin, offset) - water.velocity;
     let own = through * axes;
     let rate = 0.5 * part.drag * abs(own) / part.size + part.damping;
-    return floating_load_add(lift, floating_force_at(offset, axes * (-displaced * rate * own)));
+    var load = floating_load_add(lift, floating_force_at(offset, axes * (-displaced * rate * own)));
+
+    // The ends of a box move even when it turns around its centre. Add up their damping.
+    let spread = part.size * part.size / 12.0;
+    let turning = part.damping.zxy * spread.yzx + part.damping.yzx * spread.zxy;
+    load.torque -= axes * (displaced * turning * (state.spin * axes));
+    return load;
 }
 
 /// Returns the object after `dt` seconds under `load`, the sum of all loads except its weight.
-/// `gravity` is the acceleration of gravity in m/s².
+/// `gravity` is the acceleration of gravity in m/s², positive for a downward pull.
 ///
-/// Use short, fixed steps. The module introduction explains how to choose them. The object must
+/// Use short, fixed steps, and never negative ones. A step of 0 changes nothing. The module introduction explains how to choose them. The object must
 /// turn by less than a full turn per step.
 @must_use
 public fn floating_step(
