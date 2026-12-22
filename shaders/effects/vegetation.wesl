@@ -133,8 +133,8 @@ public fn vegetation_step(
 ///
 /// Sample `surface` on the resting plant, at the point `t` of `grass_curve(shape,
 /// cell.lean)`. `t` and `radius` work as in `gale_physics::effects::grass::grass_contact`. If
-/// the object doesn't touch the resting plant, the lean stays the same. The velocity of
-/// `surface` has no effect.
+/// the object doesn't touch the resting plant, the cell stays exactly the same, even if its
+/// lean is past the bend limit. The velocity of `surface` has no effect.
 ///
 /// The plant moves out as `grass_contact` would move it, so the same limits apply. It stops
 /// at its bend limit, even inside a deep object. An object that presses straight down on an

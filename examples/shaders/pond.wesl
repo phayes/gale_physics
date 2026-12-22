@@ -92,7 +92,7 @@ fn step_pond(@builtin(global_invocation_id) id: vec3u) {
     }
 
     // Water piles up without limit around a capsule that moves as fast as the waves. Keep
-    // crests below the rim, and troughs just as shallow so the average level stays the same.
+    // crests below the rim, and troughs just as shallow so the average level hardly changes.
     let limited = clamp(cell.height, -pond_highest_wave, pond_highest_wave);
     if limited != cell.height {
         cell.height = limited;

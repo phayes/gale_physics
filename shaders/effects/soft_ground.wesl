@@ -340,9 +340,9 @@ fn slide(cell: GroundCell, heights: vec4f, ceilings: vec4f, steepest: f32, share
 /// below about 1e-6 is unreliable, so run slow recovery in fewer, longer steps.
 ///
 /// The part of a mark that has recovered can pack together again when something presses it.
+/// `pressed` keeps track of this. It doesn't recover while an object touches the ground.
 ///
-/// The ground never rises into an object that still rests on it. Nothing recovers below such
-/// an object.
+/// The ground never rises into an object that still rests on it.
 @must_use
 public fn ground_refill(cell: GroundCell, rate: f32, dt: f32) -> GroundCell {
     // The fresh material can pack again, so the pressed height recovers in the same way.
