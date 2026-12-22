@@ -247,7 +247,7 @@ fn settle(cell: GroundCell) -> GroundCell {
 /// fall off instead, pass `GroundCell(0.0, 0.0, ground_open, 0.0, 0.0)`.
 ///
 /// Material only moves between cells. The sum of `height` and `loose` over the grid stays the
-/// same, apart from rounding.
+/// same, apart from rounding and what falls off the edge.
 @must_use
 public fn ground_spread(
     cell: GroundCell,

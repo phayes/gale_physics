@@ -65,8 +65,9 @@ snow stays inside. Where water should seem to continue, add
 edge.
 
 An object that pushes snow against such a wall piles it up high. Where the snow should fall
-off the edge, pass an untouched cell to
+off the edge, pass `GroundCell(0.0, 0.0, ground_open, 0.0, 0.0)` to
 [`ground_spread`](reference/effects/soft_ground.md#ground_spread) as the missing neighbour.
+A cell of zeros doesn't work here, because it counts as covered by an object.
 
 ## Follow the player
 
