@@ -1,4 +1,4 @@
-//! Share one campfire between the embers, the leaves and the light in the scene.
+//! Share one campfire between its flames, embers and smoke, the leaves and the light in the scene.
 
 import gale_physics::effects::ember::PopState;
 import gale_physics::effects::flame::{Flame, FlameState};

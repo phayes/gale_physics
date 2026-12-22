@@ -34,12 +34,13 @@ const EFFECTS = {
   flag: { entry: 'step_flag', stride: 32, binding: 9, count: () => 32 * 16, perGroup: 512, vertices: 6, scratch: true },
 };
 
-// Run pond and snow at a fixed step length. For each step, dispatch the entry points in
+// Run pond, snow and mist at a fixed step length. The mist has no mesh, because `volume.wesl` draws it. For each step, dispatch the entry points in
 // `passes` in order, including repeated passes. Each pass reads one buffer and writes the
 // other, then swaps their roles. Match `size` to the stored grid dimensions in the shader.
 const GRIDS = {
   pond: { passes: ['step_pond'], stride: 12, binding: 10, size: [128, 128], vertices: 127 * 127 * 6 },
   snow: { passes: ['press_snow', 'spread_snow', 'spread_snow'], stride: 20, binding: 11, size: [160, 160], vertices: 201 * 161 * 6 },
+  mist: { passes: ['step_mist'], stride: 16, size: [160, 160] },
 };
 const GRID_DT = 1 / 120;
 const GRID_STEP_BYTES = 32;
@@ -70,7 +71,11 @@ const ROCK = {
 const CAMPFIRE = { bytes: 64, binding: 14, vertices: 8 * 5 * 6, parts: 9 + 34 + 10,steps: ['leaves', 'smoke_trail', 'embers'] };
 
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
-const SCENE_BYTES = 240;
+const SCENE_BYTES = 256;
+
+// Match `mist_speed` in `mist.wesl`, and the binding of the mist cells in `volume.wesl`.
+const MIST_SPEED = 0.35;
+const MIST_BINDING = 19;
 
 // Match `day_sky` and `night_sky` in `lighting.wesl`.
 const DAY_SKY = [0.60, 0.72, 0.82];
@@ -208,7 +213,8 @@ async function main() {
 
   const context = canvas.getContext('webgpu');
   const format = navigator.gpu.getPreferredCanvasFormat();
-  context.configure({ device, format, alphaMode: 'opaque' });
+  const linearFormat = `${format}-srgb`;
+  context.configure({ device, format, viewFormats: [linearFormat], alphaMode: 'opaque' });
   const sceneBuffer = device.createBuffer({ size: SCENE_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
   // Build one compute pipeline per effect. The drawing pipelines share a fragment
@@ -234,8 +240,9 @@ async function main() {
     multisample: { count: SAMPLES },
   });
 
-  // Draw flames in two passes over the finished scene. The first stores their light and the
-  // distance to solid objects at half resolution. The second blends the light over the picture.
+  // Draw flames and mist in two passes over the finished scene. The first stores their light and the
+  // distance to solid objects at half resolution. The second blends the light over the picture. It
+  // draws to an sRGB view, so that light adds up in linear colour.
   const volumeModule = await loadShader(device, 'volume');
   const volumePipeline = (entryPoint, targets) => device.createRenderPipelineAsync({
     label: entryPoint,
@@ -246,7 +253,7 @@ async function main() {
   const [march, blend] = await Promise.all([
     volumePipeline('march', [{ format: 'rgba16float' }, { format: 'r32float' }]),
     volumePipeline('blend', [{
-      format,
+      format: linearFormat,
       blend: {
         color: { srcFactor: 'one', dstFactor: 'src-alpha' },
         alpha: { srcFactor: 'zero', dstFactor: 'one' },
@@ -386,7 +393,7 @@ async function main() {
         { binding: 3, resource: { buffer: copies[1 - from] } },
       ],
     }));
-    const draw = copies.map((buffer) => device.createBindGroup({
+    const draw = drawings[name] && copies.map((buffer) => device.createBindGroup({
       layout: drawings[name].getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: sceneBuffer } },
@@ -501,6 +508,7 @@ async function main() {
   const signed = new Int32Array(scene);
   let snowWindow = [0, 0];
   const drift = [0, 0, 0];
+  const mistDrift = [0, 0, 0];
   const period = 64;
   function writeScene(dt, frame) {
     const projection = perspective(fov, canvas.width / canvas.height, 0.1, 100);
@@ -529,6 +537,9 @@ async function main() {
     integers[56] = Number(controls.rock.checked);
     floats[57] = Number(controls.night.checked);
     integers[58] = Number(controls.campfire.checked);
+    integers[59] = Number(controls.mist.checked);
+    velocity.forEach((v, i) => { mistDrift[i] = (((mistDrift[i] + MIST_SPEED * v * dt) % period) + period) % period; });
+    floats.set(mistDrift, 60);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -568,7 +579,7 @@ async function main() {
   let depth;
   let gasLight;
   let gasDistance;
-  let marchGroup;
+  let sharedEntries;
   let blendGroup;
   function fitCanvas() {
     const largest = Math.max(canvas.clientWidth, canvas.clientHeight, 1);
@@ -588,15 +599,11 @@ async function main() {
     const half = { size: [Math.ceil(width / 2), Math.ceil(height / 2)], usage: readable };
     gasLight = device.createTexture({ ...half, format: 'rgba16float' });
     gasDistance = device.createTexture({ ...half, format: 'r32float' });
-    const sharedEntries = [
+    sharedEntries = [
       { binding: 0, resource: { buffer: sceneBuffer } },
       { binding: 15, resource: depth.createView() },
       campfireEntry,
     ];
-    marchGroup = device.createBindGroup({
-      layout: march.getBindGroupLayout(0),
-      entries: sharedEntries,
-    });
     blendGroup = device.createBindGroup({
       layout: blend.getBindGroupLayout(0),
       entries: [
@@ -665,14 +672,14 @@ async function main() {
 
     // Time all drawing from the start of the scene to the end of the last pass.
     const [r, g, b] = controls.night.checked ? NIGHT_SKY : DAY_SKY;
-    const picture = context.getCurrentTexture().createView();
-    const hasGas = controls.campfire.checked;
+    const picture = context.getCurrentTexture();
+    const hasGas = controls.campfire.checked || controls.mist.checked;
     const drawingTimes = timer?.writes(2);
     const { querySet, beginningOfPassWriteIndex, endOfPassWriteIndex } = drawingTimes ?? {};
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
         view: colour.createView(),
-        resolveTarget: picture,
+        resolveTarget: picture.createView(),
         clearValue: { r, g, b, a: 1 },
         loadOp: 'clear',
         storeOp: 'discard',
@@ -690,7 +697,9 @@ async function main() {
     if (controls.rock.checked) draw(rock, rockGroup, ROCK.vertices);
     if (activeGrids.includes('pond')) draw(pondWall, pondWallGroup, 36, 4);
     if (controls.campfire.checked) draw(campfire, campfireGroup, CAMPFIRE.vertices, CAMPFIRE.parts);
-    for (const name of activeGrids) draw(drawings[name], grids[name].draw[grids[name].newest], GRIDS[name].vertices);
+    for (const name of activeGrids.filter((name) => drawings[name])) {
+      draw(drawings[name], grids[name].draw[grids[name].newest], GRIDS[name].vertices);
+    }
 
     if (active.includes('flag')) draw(flagpole, flagpoleGroup, 6);
 
@@ -701,18 +710,22 @@ async function main() {
     for (const name of order) draw(drawings[name], states[name].draw, EFFECTS[name].vertices, states[name].items);
     pass.end();
 
-    // Draw the flames over the scene.
+    // Draw the flames and mist over the scene.
     if (hasGas) {
       const clear = { loadOp: 'clear', storeOp: 'store' };
       const marching = encoder.beginRenderPass({
         colorAttachments: [gasLight, gasDistance].map((texture) => ({ ...clear, view: texture.createView() })),
       });
       marching.setPipeline(march);
-      marching.setBindGroup(0, marchGroup);
+      const mistCells = grids.mist.copies[grids.mist.newest];
+      marching.setBindGroup(0, device.createBindGroup({
+        layout: march.getBindGroupLayout(0),
+        entries: [...sharedEntries, { binding: MIST_BINDING, resource: { buffer: mistCells } }],
+      }));
       marching.draw(3);
       marching.end();
       const blending = encoder.beginRenderPass({
-        colorAttachments: [{ view: picture, loadOp: 'load', storeOp: 'store' }],
+        colorAttachments: [{ view: picture.createView({ format: linearFormat }), loadOp: 'load', storeOp: 'store' }],
         timestampWrites: timer ? { querySet, endOfPassWriteIndex } : undefined,
       });
       blending.setPipeline(blend);

@@ -39,12 +39,12 @@ public fn firelight(scene: Scene, point: vec3f, normal: vec3f) -> vec3f {
     let direction = to_fire / sqrt(max(distance_squared, 1e-6));
     let facing = select(max(dot(normal, direction), 0.0), 0.6, all(normal == vec3f(0.0)));
 
-    // Use the colour of a warmer flame than a real one. Eyes and cameras adapt to firelight, so it
-    // looks less red than it is.
-    let fade = windowed_inverse_square_attenuation(distance_squared, firelight_range, 0.4);
-
     // By day, the exposure for sunlight leaves little of it to see.
+    let fade = windowed_inverse_square_attenuation(distance_squared, firelight_range, 0.4);
     let exposure = mix(0.05, 1.0, scene.night);
+
+    // Use the colour of a hotter flame than a real one. Eyes and cameras adapt to firelight, so it
+    // looks less red than it is.
     return blackbody_colour(2300.0) * (campfire.light_strength * exposure * facing * fade);
 }
 
