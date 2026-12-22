@@ -34,6 +34,19 @@ import gale_physics::dynamics::spring::spring_from_stiffness;
 Every function takes and returns plain values, so Gale works with released
 versions of wgpu and with browsers that support WebGPU.
 
+## See it move
+
+[`examples/shaders/`](examples/shaders) holds complete compute shaders for grass,
+leaves, sparks and rain that react to one moving shape. The demo page runs them in
+a browser that supports WebGPU:
+
+```sh
+cargo run --example link_demo
+python3 -m http.server 4180 --bind 127.0.0.1 --directory demo
+```
+
+Then open <http://localhost:4180>.
+
 ## Develop
 
 See the [contributor guide](docs/contributing/index.md). The

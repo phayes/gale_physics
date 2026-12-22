@@ -3,3 +3,5 @@
 .claude/worktrees/
 # Local overrides, such as a patch that points Nibe at a sibling checkout.
 /.cargo/config.toml
+# Written by `cargo run --example link_demo`.
+/demo/generated/

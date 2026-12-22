@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gale demo</title>
+<style>
+  :root { color-scheme: dark; font: 14px/1.5 system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; background: #99b8d1; overflow: hidden; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  form {
+    position: absolute; top: 16px; left: 16px; width: 232px; box-sizing: border-box;
+    padding: 14px 16px; border-radius: 10px; color: #f1f4ec; background: rgb(24 32 22 / 0.86);
+  }
+  h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+  p { margin: 8px 0 0; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; }
+  input[type=range] { width: 88px; accent-color: #b8d46a; }
+  output { min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: #b8d46a; }
+  select { font: inherit; }
+  dl { display: grid; grid-template-columns: 1fr auto; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / 0.18); }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  #message:empty { display: none; }
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" role="application" aria-label="A field of grass in the wind. Drag, or use the arrow keys, to move the capsule."></canvas>
+<form id="controls">
+  <h1>Gale</h1>
+  <label>Grass blades
+    <select name="blades">
+      <option value="25000">25,000</option>
+      <option value="100000" selected>100,000</option>
+      <option value="1000000">1,000,000</option>
+    </select>
+  </label>
+  <label>Leaves <input type="checkbox" name="leaves" checked></label>
+  <label>Sparks <input type="checkbox" name="sparks" checked></label>
+  <label>Rain <input type="checkbox" name="rain"></label>
+  <label>Wind <input type="range" name="wind" min="0" max="12" step="0.5" value="5"><output name="speed">5 m/s</output></label>
+  <dl>
+    <dt>Frames per second</dt><dd id="fps">–</dd>
+    <dt>Physics on the GPU</dt><dd id="physics">–</dd>
+    <dt>Drawing on the GPU</dt><dd id="drawing">–</dd>
+  </dl>
+  <p>Drag or use the arrow keys to move the capsule. Escape lets it wander again.</p>
+  <p id="message" role="alert"></p>
+</form>
+<script type="module" src="main.js"></script>
+</body>
+</html>
