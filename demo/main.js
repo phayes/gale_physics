@@ -66,7 +66,7 @@ const ROCK = {
 // Set `bytes` to the size of `Campfire` in `campfire.wesl` and match its binding. Match
 // `vertices` and `parts` to `campfire_vertex` in `draw.wesl`. List the effects that read the fire
 // during simulation in `steps`. All drawings read it for the firelight.
-const CAMPFIRE = { bytes: 24, binding: 14, vertices: 8 * 5 * 6, parts: 15, steps: ['leaves', 'embers'] };
+const CAMPFIRE = { bytes: 40,binding: 14, vertices: 8 * 5 * 6, parts: 15, steps: ['leaves', 'embers'] };
 
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
 const SCENE_BYTES = 240;
@@ -232,6 +232,27 @@ async function main() {
     depthStencil: { format: 'depth24plus', depthCompare: 'less', depthWriteEnabled: !transparent },
     multisample: { count: SAMPLES },
   });
+
+  // Draw flames in two passes over the finished scene. The first stores their light and the
+  // distance to solid objects at half resolution. The second blends the light over the picture.
+  const volumeModule = await loadShader(device, 'volume');
+  const volumePipeline = (entryPoint, targets) => device.createRenderPipelineAsync({
+    label: entryPoint,
+    layout: 'auto',
+    vertex: { module: volumeModule, entryPoint: 'screen_vertex' },
+    fragment: { module: volumeModule, entryPoint, targets },
+  });
+  const [march, blend] = await Promise.all([
+    volumePipeline('march', [{ format: 'rgba16float' }, { format: 'r32float' }]),
+    volumePipeline('blend', [{
+      format,
+      blend: {
+        color: { srcFactor: 'one', dstFactor: 'src-alpha' },
+        alpha: { srcFactor: 'zero', dstFactor: 'one' },
+      },
+    }]),
+  ]);
+
   const constants = await loadConstants();
   const stepPipeline = async (name) => device.createComputePipelineAsync({
     label: name,
@@ -542,6 +563,10 @@ async function main() {
 
   let colour;
   let depth;
+  let gasLight;
+  let gasDistance;
+  let marchGroup;
+  let blendGroup;
   function fitCanvas() {
     const largest = Math.max(canvas.clientWidth, canvas.clientHeight, 1);
     const scale = Math.min(devicePixelRatio, 2, device.limits.maxTextureDimension2D / largest);
@@ -550,11 +575,32 @@ async function main() {
     if (colour && canvas.width === width && canvas.height === height) return;
     canvas.width = width;
     canvas.height = height;
-    colour?.destroy();
-    depth?.destroy();
-    const target = { size: [width, height], sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT };
-    colour = device.createTexture({ ...target, format });
-    depth = device.createTexture({ ...target, format: 'depth24plus' });
+    for (const texture of [colour, depth, gasLight, gasDistance]) texture?.destroy();
+    const readable = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+    const target = { size: [width, height], sampleCount: SAMPLES };
+    colour = device.createTexture({ ...target, format, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    depth = device.createTexture({ ...target, format: 'depth24plus', usage: readable });
+
+    // Match the bindings in `volume.wesl`.
+    const half = { size: [Math.ceil(width / 2), Math.ceil(height / 2)], usage: readable };
+    gasLight = device.createTexture({ ...half, format: 'rgba16float' });
+    gasDistance = device.createTexture({ ...half, format: 'r32float' });
+    const sharedEntries = [
+      { binding: 0, resource: { buffer: sceneBuffer } },
+      { binding: 15, resource: depth.createView() },
+    ];
+    marchGroup = device.createBindGroup({
+      layout: march.getBindGroupLayout(0),
+      entries: [...sharedEntries, campfireEntry],
+    });
+    blendGroup = device.createBindGroup({
+      layout: blend.getBindGroupLayout(0),
+      entries: [
+        ...sharedEntries,
+        { binding: 16, resource: gasLight.createView() },
+        { binding: 17, resource: gasDistance.createView() },
+      ],
+    });
   }
 
   let frame = 0;
@@ -613,17 +659,22 @@ async function main() {
     }
     physics.end();
 
+    // Time all drawing from the start of the scene to the end of the last pass.
     const [r, g, b] = controls.night.checked ? NIGHT_SKY : DAY_SKY;
+    const picture = context.getCurrentTexture().createView();
+    const hasGas = controls.campfire.checked;
+    const drawingTimes = timer?.writes(2);
+    const { querySet, beginningOfPassWriteIndex, endOfPassWriteIndex } = drawingTimes ?? {};
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
         view: colour.createView(),
-        resolveTarget: context.getCurrentTexture().createView(),
+        resolveTarget: picture,
         clearValue: { r, g, b, a: 1 },
         loadOp: 'clear',
         storeOp: 'discard',
       }],
-      depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
-      timestampWrites: timer?.writes(2),
+      depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: hasGas ? 'store' : 'discard' },
+      timestampWrites: timer && hasGas ? { querySet, beginningOfPassWriteIndex } : drawingTimes,
     });
     const draw = (pipeline, group, vertices, instances = 1) => {
       pass.setPipeline(pipeline);
@@ -645,6 +696,26 @@ async function main() {
     const order = [...drawn.filter((name) => !isTransparent(name)), ...drawn.filter(isTransparent)];
     for (const name of order) draw(drawings[name], states[name].draw, EFFECTS[name].vertices, states[name].items);
     pass.end();
+
+    // Draw the flames over the scene.
+    if (hasGas) {
+      const clear = { loadOp: 'clear', storeOp: 'store' };
+      const marching = encoder.beginRenderPass({
+        colorAttachments: [gasLight, gasDistance].map((texture) => ({ ...clear, view: texture.createView() })),
+      });
+      marching.setPipeline(march);
+      marching.setBindGroup(0, marchGroup);
+      marching.draw(3);
+      marching.end();
+      const blending = encoder.beginRenderPass({
+        colorAttachments: [{ view: picture, loadOp: 'load', storeOp: 'store' }],
+        timestampWrites: timer ? { querySet, endOfPassWriteIndex } : undefined,
+      });
+      blending.setPipeline(blend);
+      blending.setBindGroup(0, blendGroup);
+      blending.draw(3);
+      blending.end();
+    }
     timer?.resolve(encoder);
     device.queue.submit([encoder.finish()]);
     timer?.collect();

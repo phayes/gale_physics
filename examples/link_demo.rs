@@ -8,8 +8,9 @@ use std::{error::Error, fs, path::Path};
 use workgroup::config::WorkgroupConfig;
 
 // Each effect has a simulation shader. The demo uses `bake_rock` once at startup and
-// `draw` to render the scene. Only the benchmark uses `benchmark_water` and `benchmark_ground`.
-const SHADERS: [&str; 17] = [
+// `draw` and `volume` to render the scene. Only the benchmark uses `benchmark_water` and
+// `benchmark_ground`.
+const SHADERS: [&str; 18] = [
     "meadow",
     "grass",
     "step_campfire",
@@ -25,6 +26,7 @@ const SHADERS: [&str; 17] = [
     "snow",
     "bake_rock",
     "draw",
+    "volume",
     "benchmark_water",
     "benchmark_ground",
 ];
