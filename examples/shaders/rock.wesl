@@ -25,7 +25,7 @@ public const rock_centre = vec3f(0.0, 0.1, 4.4);
 public const rock_low = rock_centre - 0.5 * rock_spacing * vec3f(rock_grid_size - 1u);
 
 /// Returns the signed distance and outward direction from the rock at `point`, in metres. The
-/// rock is stationary. Outside the grid, the distance can be up to about 30% too short.
+/// rock is stationary. Away from the surface the distance is an estimate, usually too short.
 @must_use
 public fn rock_surface(point: vec3f) -> SurfaceSample_3d {
     // Find the nearest place inside the grid, counted in grid points from the first.
