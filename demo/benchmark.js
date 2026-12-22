@@ -115,20 +115,23 @@ class Benchmark {
     return Number(end - start) / 1e6;
   }
 
-  // Warm up in short passes, find how many repeats fill the target time, then take the samples.
+  // Warm up in short passes. Then double the repeats until the median pass fills the target time.
   async measure(update) {
     for (let i = 0; i < WARM_UP_UPDATES; i += 4) await this.time(update, 4);
-    let repeats = 1;
-    let longest = await this.time(update, repeats);
-    while (longest < TARGET_MS && repeats < MOST_REPEATS) {
-      repeats *= 2;
-      longest = await this.time(update, repeats);
+    for (let repeats = 1; ; repeats *= 2) {
+      // Skip the full set of samples while a single pass is already too short.
+      const isLast = repeats >= MOST_REPEATS;
+      if (!isLast && await this.time(update, repeats) < TARGET_MS) continue;
+
+      const passes = [];
+      for (let i = 0; i < SAMPLES; i++) passes.push(await this.time(update, repeats));
+      passes.sort((a, b) => a - b);
+      const isRough = passes[SAMPLES >> 1] < TARGET_MS;
+      if (isRough && !isLast) continue;
+
+      const [median, fastest, slowest] = [SAMPLES >> 1, 0, SAMPLES - 1].map((i) => (1000 * passes[i]) / repeats);
+      return { median, fastest, slowest, repeats, isRough };
     }
-    const samples = [];
-    for (let i = 0; i < SAMPLES; i++) samples.push((1000 * await this.time(update, repeats)) / repeats);
-    samples.sort((a, b) => a - b);
-    const isRough = longest < TARGET_MS;
-    return { median: samples[SAMPLES >> 1], fastest: samples[0], slowest: samples[SAMPLES - 1], repeats, isRough };
   }
 
   async effect({ shader, entry, count, stride, perGroup, rock, meadow }, rockBuffer) {

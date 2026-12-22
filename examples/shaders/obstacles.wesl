@@ -8,6 +8,7 @@ import gale_physics::collision::surface::{
 };
 import gale_physics::effects::soft_ground::{GroundCell, ground_open};
 import nibe_gpu::math::interpolation::bilinear_f32;
+import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import nibe_gpu::sdf::gradient::{sdf_rounded_box_grad_2d, sdf_rounded_box_grad_3d};
 import package::pond::{pond_covers, pond_wall, pond_wall_thickness};
 import package::rock::rock_surface;
@@ -79,8 +80,15 @@ fn snow_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
     let half_size = 0.5 * snow_spacing * vec2f(snow_size);
     let from_centre = point.xz - snow_spacing * vec2f(snow_first) - half_size;
     let side = sdf_rounded_box_grad_2d(from_centre, half_size, 0.0);
+    let side_normal = vec3f(side.y, 0.0, side.z);
+
+    // Above the snow and beside it, the nearest point is on the edge between them.
+    if side.x > 0.0 && top.distance > 0.0 {
+        let from_edge = side.x * side_normal + top.distance * top.normal;
+        return SurfaceSample_3d(length(from_edge), normalize_or_zero_vec3f(from_edge), vec3f(0.0));
+    }
     if side.x > top.distance {
-        return SurfaceSample_3d(side.x, vec3f(side.y, 0.0, side.z), vec3f(0.0));
+        return SurfaceSample_3d(side.x, side_normal, vec3f(0.0));
     }
     return top;
 }
