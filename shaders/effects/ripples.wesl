@@ -4,10 +4,11 @@
 //! a ring of waves. A moving object can leave a wake as the water rises ahead of it and dips
 //! behind it.
 //!
-//! Only the surface height changes. Water can't flow sideways, spill or splash. All waves are
-//! meant to travel at one speed, unlike ocean waves, where long waves are faster. Short ripples
-//! lag behind longer waves if too few cells cover each ripple. Aim for at least eight cells per
-//! wavelength, measured from one crest to the next, for the shortest waves you want to see.
+//! Only the surface height changes. Water can't flow sideways, spill or splash. Short and long
+//! waves are meant to travel at the same speed, unlike in deep water, where long waves are
+//! faster. Short ripples lag behind if too few cells cover each ripple. Aim for at least eight
+//! cells per wavelength, measured from one crest to the next, for the shortest waves you want
+//! to see.
 //!
 //! Allocate two buffers, each with one `RippleCell` (12 bytes) per grid cell. Start with zeros
 //! for still water. Read from one buffer and write to the other, then swap them after every
