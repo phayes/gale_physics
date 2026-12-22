@@ -208,9 +208,15 @@ struct ChainState {
 // Hang a chain by its first point and let it move for `steps` steps with drag. Return the
 // state of this invocation's point.
 fn hang_chain(start: vec3f, drag: f32, bend_compliance: f32, steps: u32, dt: f32, ctx: WorkgroupContext) -> ChainState {
+    return move_chain(ChainState(start, vec3f(0.0), start.x), drag, bend_compliance, steps, dt, ctx);
+}
+
+// Let a chain that may already be moving continue for `steps` steps. `furthest_left` covers
+// only these steps.
+fn move_chain(before: ChainState, drag: f32, bend_compliance: f32, steps: u32, dt: f32, ctx: WorkgroupContext) -> ChainState {
     let material = RopeMaterial(chain_spacing, chain_compliance, bend_compliance);
     let pinned = ctx.index == 0u;
-    var state = ChainState(start, vec3f(0.0), start.x);
+    var state = ChainState(before.position, before.velocity, before.position.x);
     let rope = rope_begin(min(chain_points, WORKGROUP_SIZE), ctx);
     let masses = rope_share_masses(rope, select(chain_inverse_mass, 0.0, pinned), ctx);
     for (var i = 0u; i < steps; i++) {
@@ -278,4 +284,28 @@ fn test_rope_swings_and_settles(ctx: WorkgroupContext) -> vec3<bool> {
         abs(state.position.x) <= 2e-3 && length(state.velocity) <= 5e-3,
         abs(-state.position.y - chain_depth(ctx.index)) <= 5e-3,
     );
+}
+
+// Return how far left the last point swings between 4 and 5.4 seconds, divided by how far
+// it swings in the first 1.4 seconds. Each span holds one full swing. The chain starts
+// straight, 0.15 radians from vertical.
+fn swing_left_after_4_seconds(drag: f32, ctx: WorkgroupContext) -> f32 {
+    let along = chain_spacing * f32(ctx.index);
+    let first = hang_chain(along * vec3f(sin(0.15), -cos(0.15), 0.0), drag, 1e3, 336u, 1.0 / 240.0, ctx);
+    let between = move_chain(first, drag, 1e3, 624u, 1.0 / 240.0, ctx);
+    let last = move_chain(between, drag, 1e3, 336u, 1.0 / 240.0, ctx);
+    return last.furthest_left / first.furthest_left;
+}
+
+// A drag rate of 0.5 should leave exp(-0.5 * 4 / 2) = 0.37 of the swing and no drag all of
+// it. The solver takes a little more at 240 Hz, where a double-precision CPU model gives
+// 0.297 and 0.818. At 960 Hz the same model gives 0.349 and 0.955.
+@expects(vec2(true))
+fn test_rope_swing_fades_with_drag(ctx: WorkgroupContext) -> vec2<bool> {
+    let dragged = swing_left_after_4_seconds(0.5, ctx);
+    let free = swing_left_after_4_seconds(0.0, ctx);
+    if WORKGROUP_SIZE < chain_points || ctx.index != chain_points - 1u {
+        return vec2(true);
+    }
+    return vec2(abs(dragged - 0.297) <= 0.02, abs(free - 0.818) <= 0.03);
 }

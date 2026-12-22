@@ -38,7 +38,9 @@ public const points_per_swing = 32u;
 public const swing_origin = vec3f(4.0, 2.6, -2.5);
 
 const spacing = 0.07;
-const drag_rate = 0.1;
+// Air drag per second. In still air, a swing shrinks to about a third every 4 seconds.
+// Raise it to stop the rope sooner. Wind then pushes the rope harder too.
+const drag_rate = 0.5;
 const steps_per_frame = 16u;
 
 /// Returns whether `point` is one of the two knots, halfway down the rope or at the end.
