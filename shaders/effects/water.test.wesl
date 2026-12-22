@@ -1,0 +1,312 @@
+// A standing wave multiplies each neighbour's height by the same factor as its own cell:
+// cos(k * spacing) along each axis. One cell then stands for a whole grid.
+//
+// With s^2 = sin^2(kx * spacing / 2) + sin^2(kz * spacing / 2) and
+// a = 4 * (speed * dt / spacing)^2 * s^2, the two update equations give
+// height(n + 1) - (2 - a) * height(n) + height(n - 1) = 0. From a height of 1 at rest, the
+// solution is cos((n + 1/2) * p) / cos(p / 2), with cos(p) = 1 - a / 2.
+
+import gale_physics::effects::water::{
+    WaterCell,
+    WaterMaterial,
+    water_edge_damping,
+    water_filled,
+    water_step
+};
+
+// Two copies of a grid, 24 x 24 or 128 x 1 cells. Each step reads one and writes the other.
+@group(1) @binding(0) var<storage, read_write> cells: array<WaterCell>;
+
+// Moves half a cell per step in every test that uses it.
+const spacing = 0.25;
+const dt = 0.0625;
+const speed = 2.0;
+
+// Steps one cell of a standing wave. `factors` are the neighbours' heights relative to the
+// cell's own height.
+fn standing(factors: vec2f, material: WaterMaterial, steps: u32) -> WaterCell {
+    var cell = WaterCell(1.0, 0.0, 0.0);
+    for (var i = 0u; i < steps; i++) {
+        cell = water_step(cell, vec2f(factors.x * cell.height), vec2f(factors.y * cell.height), 0.0, spacing, material, dt);
+    }
+    return cell;
+}
+
+// Neighbours at 90 degrees along both axes have height 0. Then s^2 = 1, a = 1 and p = 60
+// degrees, so the wave repeats every 6 steps: 1, 0, -1, -1, 0, 1, 1.
+@expects(vec4(true))
+fn test_water_step_repeats_every_six_steps() -> vec4<bool> {
+    let still = WaterMaterial(speed, 0.0);
+    return vec4(
+        abs(standing(vec2f(0.0), still, 1u).height) < 1e-5,
+        abs(standing(vec2f(0.0), still, 2u).height + 1.0) < 1e-5,
+        abs(standing(vec2f(0.0), still, 4u).height) < 1e-5,
+        abs(standing(vec2f(0.0), still, 600u).height - 1.0) < 1e-3,
+    );
+}
+
+// A wave along one axis with 6 cells per wavelength has a factor of 1/2, s^2 = 1/4 and
+// a = 1/4. A slanted wave with factors 1/2 and 0 has a = 3/4. Swapping the axes must not
+// change the result.
+@expects(vec3(true))
+fn test_water_step_wavelength_and_direction() -> vec3<bool> {
+    let still = WaterMaterial(speed, 0.0);
+    return vec3(
+        abs(standing(vec2f(0.5, 1.0), still, 8u).height + 0.41813660) < 1e-5,
+        abs(standing(vec2f(1.0, 0.5), still, 8u).height + 0.41813660) < 1e-5,
+        abs(standing(vec2f(0.5, 0.0), still, 7u).height - 1.00640869) < 1e-5,
+    );
+}
+
+// The surface velocity is the change in height over the last step: from 1 to 0 in 1/16 s.
+@expects(true)
+fn test_water_step_velocity() -> bool {
+    return abs(standing(vec2f(0.0), WaterMaterial(speed, 0.0), 1u).velocity + 16.0) < 1e-4;
+}
+
+// Damping of 16 * ln(2) per second halves height and velocity in each step of 1/16 s and
+// leaves the timing alone. After 6 steps the wave is back at 1, times 1/64.
+@expects(vec2(true))
+fn test_water_step_damping() -> vec2<bool> {
+    let material = WaterMaterial(speed, 11.0903549);
+    return vec2(
+        abs(standing(vec2f(0.0), material, 6u).height - 0.015625) < 1e-6,
+        abs(standing(vec2f(0.0), material, 1u).velocity + 8.0) < 1e-4,
+    );
+}
+
+// The shortest wave has factors of -1, so s^2 = 2. Limited to 0.7 of a cell per step,
+// a = 8 * 0.49 = 3.92. The first step gives 1 - 3.92 = -2.92. The largest possible height
+// is 1 / cos(p / 2) = 7.0711. Without the limit, this speed would multiply the height by
+// about 200000 in each step.
+@expects(vec3(true))
+fn test_water_step_too_fast_stays_bounded() -> vec3<bool> {
+    let fast = WaterMaterial(1000.0, 0.0);
+    var cell = WaterCell(1.0, 0.0, 0.0);
+    var highest = 0.0;
+    for (var i = 0u; i < 1000u; i++) {
+        cell = water_step(cell, vec2f(-cell.height), vec2f(-cell.height), 0.0, spacing, fast, dt);
+        highest = max(highest, abs(cell.height));
+    }
+    return vec3(
+        abs(standing(vec2f(-1.0), fast, 1u).height + 2.92) < 1e-4,
+        highest > 6.0,
+        highest < 7.2,
+    );
+}
+
+// Flat water under flat neighbours only reacts to the change in filled length: up by 0.3
+// when an object enters, nothing while it stays and down by 0.3 when it leaves.
+@expects(vec4(true))
+fn test_water_step_filled_change() -> vec4<bool> {
+    let still = WaterMaterial(speed, 0.0);
+    let entered = water_step(WaterCell(0.0, 0.0, 0.1), vec2f(0.0), vec2f(0.0), 0.4, spacing, still, dt);
+    let stayed = water_step(entered, vec2f(entered.height), vec2f(entered.height), 0.4, spacing, still, dt);
+    let left = water_step(stayed, vec2f(stayed.height), vec2f(stayed.height), 0.1, spacing, still, dt);
+    return vec4(
+        abs(entered.height - 0.3) < 1e-6,
+        entered.filled == 0.4,
+        abs(stayed.height - 0.3) < 1e-6 && abs(stayed.velocity) < 1e-6,
+        abs(left.height) < 1e-6,
+    );
+}
+
+// With a softness of 0.5, the filled share runs from 1 at 0.25 inside to 0 at 0.25
+// outside. At 0.125 inside it is 3/4.
+@expects(vec4f(0.0, 0.1, 0.15, 0.2))
+fn test_water_filled() -> vec4f {
+    return vec4f(
+        water_filled(0.3, 0.2, 0.5),
+        water_filled(0.0, 0.2, 0.5),
+        water_filled(-0.125, 0.2, 0.5),
+        water_filled(-9.0, 0.2, 0.5),
+    );
+}
+
+// A slab 3 units thick crosses cells of width 1. Wherever it is, the cells must add up to
+// its thickness times the 0.2 long part, or a moving object would shake the water.
+@expects(true)
+fn test_water_filled_total_is_steady() -> bool {
+    var steady = true;
+    for (var i = 0u; i < 16u; i++) {
+        let centre = 5.0 + f32(i) / 16.0;
+        var total = 0.0;
+        for (var x = 0u; x < 12u; x++) {
+            total += water_filled(abs(f32(x) - centre) - 1.5, 0.2, 1.0);
+        }
+        steady = steady && abs(total - 0.6) < 1e-6;
+    }
+    return steady;
+}
+
+// At the edge the damping is 7 * 2 / 4 = 3.5. Halfway into the band a quarter is left.
+@expects(vec4f(3.5, 0.875, 0.0, 0.0))
+fn test_water_edge_damping() -> vec4f {
+    return vec4f(
+        water_edge_damping(0.0, 4.0, 2.0),
+        water_edge_damping(2.0, 4.0, 2.0),
+        water_edge_damping(4.0, 4.0, 2.0),
+        water_edge_damping(50.0, 4.0, 2.0),
+    );
+}
+
+// Index of a cell in copy 0 or 1. Coordinates past the edge give the edge cell, which makes
+// the edge a wall.
+fn at(copy: u32, p: vec2i, size: vec2i) -> u32 {
+    let inside = clamp(p, vec2i(0), size - 1);
+    return u32(i32(copy) * size.x * size.y + inside.y * size.x + inside.x);
+}
+
+fn step_at(copy: u32, p: vec2i, size: vec2i, filled: f32, damping: f32) {
+    cells[at(1u - copy, p, size)] = water_step(
+        cells[at(copy, p, size)],
+        vec2f(cells[at(copy, p - vec2i(1, 0), size)].height, cells[at(copy, p + vec2i(1, 0), size)].height),
+        vec2f(cells[at(copy, p - vec2i(0, 1), size)].height, cells[at(copy, p + vec2i(0, 1), size)].height),
+        filled,
+        spacing,
+        WaterMaterial(speed, damping),
+        dt,
+    );
+}
+
+const pond = vec2i(24, 24);
+
+// Filled length for a disc 0.1 thick with a radius of 2 cells, centred on row 11.5.
+fn disc(p: vec2i, x: f32) -> f32 {
+    let distance = length(vec2f(p) - vec2f(x, 11.5)) - 2.0;
+    return water_filled(distance, 0.1, 1.0);
+}
+
+fn total_height(copy: u32) -> f32 {
+    var total = 0.0;
+    for (var i = 0u; i < 576u; i++) {
+        total += cells[copy * 576u + i].height;
+    }
+    return total;
+}
+
+// The disc starts in place without a splash, then moves a quarter cell per step from
+// x = 8 to x = 11. Water must rise ahead of it (cell 14) and dip behind it (cell 11). A
+// separate model in Python gives 0.031 and -0.026. Waves move half a cell per step, so none
+// has reached cell 20. The disc's volume stays the same, so the total height stays 0.
+@buffer(cells, 3456u, 0u)
+@expects(vec4(true))
+fn test_water_wake() -> vec4<bool> {
+    for (var y = 0; y < 24; y++) {
+        for (var x = 0; x < 24; x++) {
+            let p = vec2i(x, y);
+            cells[at(0u, p, pond)].filled = disc(p, 8.0);
+        }
+    }
+    for (var i = 0u; i < 12u; i++) {
+        for (var y = 0; y < 24; y++) {
+            for (var x = 0; x < 24; x++) {
+                let p = vec2i(x, y);
+                step_at(i % 2u, p, pond, disc(p, 8.25 + 0.25 * f32(i)), 0.0);
+            }
+        }
+    }
+    return vec4(
+        abs(cells[at(0u, vec2i(14, 11), pond)].height - 0.031) < 1e-3,
+        abs(cells[at(0u, vec2i(11, 11), pond)].height + 0.026) < 1e-3,
+        abs(cells[at(0u, vec2i(20, 11), pond)].height) < 1e-3,
+        abs(total_height(0u)) < 5e-3,
+    );
+}
+
+// The disc's edge fades linearly over one cell, from radius 1.5 to 2.5. Integrating
+// 2 pi r over the disc gives pi * (2^2 + 1/12) cells, so it lifts the total height by 0.1
+// times that, 1.2828, when it enters. The grid samples this to within 1%. The walls keep the water in while the waves spread. When it leaves, the total
+// returns to 0, although the surface still moves.
+@buffer(cells, 3456u, 0u)
+@expects(vec3(true))
+fn test_water_enter_and_leave() -> vec3<bool> {
+    var entered = 0.0;
+    for (var i = 0u; i < 30u; i++) {
+        for (var y = 0; y < 24; y++) {
+            for (var x = 0; x < 24; x++) {
+                let p = vec2i(x, y);
+                step_at(i % 2u, p, pond, select(0.0, disc(p, 11.5), i < 20u), 0.0);
+            }
+        }
+        if i == 19u {
+            entered = total_height(0u);
+        }
+    }
+    var highest = 0.0;
+    for (var i = 0u; i < 576u; i++) {
+        highest = max(highest, abs(cells[i].height));
+    }
+    return vec3(
+        abs(entered - 1.2828) < 0.013,
+        abs(total_height(0u)) < 1e-4,
+        highest > 0.01,
+    );
+}
+
+const channel = vec2i(128, 1);
+
+// Sends a wave packet with 12 cells per wavelength from cell 40 towards the end of a
+// channel. Returns its highest point near cell 90 after 120 steps, then the highest point
+// left before the last `band` cells after 300 steps. Waves travel just under half a cell per
+// step, so the packet has met the end and could be on its way back by then.
+fn send_packet(band: f32) -> vec2f {
+    // 30 degrees per cell. From sin(p / 2) = 0.5 * sin(15 degrees), p = 0.25955 radians per
+    // step. Crests move 0.4957 and the envelope 0.4870 cells per step.
+    for (var x = 0; x < 128; x++) {
+        let now = packet(f32(x) + 0.5, 0.0);
+        let before = packet(f32(x) + 0.5, 1.0);
+        cells[x] = WaterCell(now, (now - before) / dt, 0.0);
+    }
+    var passing = 0.0;
+    for (var i = 0u; i < 300u; i++) {
+        for (var x = 0; x < 128; x++) {
+            var damping = 0.0;
+            if band > 0.0 {
+                damping = water_edge_damping((128.0 - f32(x) - 0.5) * spacing, band * spacing, speed);
+            }
+            step_at(i % 2u, vec2i(x, 0), channel, 0.0, damping);
+        }
+        if i == 119u {
+            passing = highest(80u, 104u);
+        }
+    }
+    return vec2f(passing, highest(0u, 104u));
+}
+
+fn packet(x: f32, steps_ago: f32) -> f32 {
+    let offset = (x + 0.4870 * steps_ago - 40.0) / 14.0;
+    return exp(-offset * offset) * cos(0.52359878 * (x - 40.0) + 0.25955 * steps_ago);
+}
+
+fn highest(first: u32, end: u32) -> f32 {
+    var height = 0.0;
+    for (var i = first; i < end; i++) {
+        height = max(height, abs(cells[i].height));
+    }
+    return height;
+}
+
+// A wall sends the packet back almost unchanged.
+@buffer(cells, 768u, 0u)
+@expects(vec2(true))
+fn test_water_wall_reflects() -> vec2<bool> {
+    let packet = send_packet(0.0);
+    return vec2(packet.x > 0.95, packet.y > 0.9);
+}
+
+// The same packet passes cell 90 but disappears in a band of two wavelengths. One
+// wavelength leaves less than 2%.
+@buffer(cells, 768u, 0u)
+@expects(vec2(true))
+fn test_water_edge_absorbs() -> vec2<bool> {
+    let packet = send_packet(24.0);
+    return vec2(packet.x > 0.95, packet.y < 0.012);
+}
+
+@buffer(cells, 768u, 0u)
+@expects(vec2(true))
+fn test_water_narrow_edge_absorbs() -> vec2<bool> {
+    let packet = send_packet(12.0);
+    return vec2(packet.x > 0.95, packet.y < 0.025);
+}
