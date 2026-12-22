@@ -9,8 +9,8 @@ use workgroup::config::WorkgroupConfig;
 
 // Each effect has a simulation shader. The demo uses `bake_rock` once at startup and
 // renders the scene with `draw`, then adds flames with `volume`. Only the benchmark uses
-// `benchmark_water` and `benchmark_ground`.
-const SHADERS: [&str; 19] = [
+// `benchmark_water` and `benchmark_ground`. The `ocean_` shaders belong to the ocean page.
+const SHADERS: [&str; 24] = [
     "meadow",
     "grass",
     "step_campfire",
@@ -30,16 +30,23 @@ const SHADERS: [&str; 19] = [
     "volume",
     "benchmark_water",
     "benchmark_ground",
+    "ocean_waves",
+    "ocean_shrink",
+    "ocean_camera",
+    "ocean_foam",
+    "ocean_draw",
 ];
 
-// Each workgroup updates one object. Each entry lists the shader name, the number of
-// invocations and the shared memory size in 32-bit words. Reserve 7 words per tree point,
-// 3 per rope point or 6 per flag point. Flags need one extra word per 32 points to record
-// which points are pinned to the pole.
-const WORKGROUPS: [(&str, u32, u32); 3] = [
+// Each workgroup updates one object, or adds up the waves along one line of the ocean. Each
+// entry lists the shader name, the number of invocations and the shared memory size in 32-bit
+// words. Reserve 7 words per tree point, 3 per rope point or 6 per flag point. Flags need one
+// extra word per 32 points to record which points are pinned to the pole. Nibe's Fourier
+// transform needs 4 words per invocation.
+const WORKGROUPS: [(&str, u32, u32); 4] = [
     ("tree", 64, 7 * 64),
     ("swing", 32, 3 * 32),
     ("flag", 128, 6 * 512 + 16),
+    ("ocean_waves", 64, 4 * 64),
 ];
 
 // Resolve imports from the example directory and Gale's packages. Write one WGSL

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gale ocean demo</title>
+<link rel="stylesheet" href="page.css">
+<script>
+  if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embed');
+</script>
+</head>
+<body>
+<canvas id="view" tabindex="0" role="application" aria-label="Open sea with waves driven by the wind. Drag to look around and scroll to move closer or further away."></canvas>
+<div id="loading" role="status"><span>Loading</span></div>
+<form id="controls">
+  <h1>Gale ocean</h1>
+  <p id="message" role="alert"></p>
+  <p id="notice"></p>
+  <label>Wind <input type="range" name="wind" min="0" max="30" step="1" value="10"><output name="speed">10 m/s</output></label>
+  <label>Foam <input type="checkbox" name="foam" checked></label>
+  <dl>
+    <dt>Frames per second</dt><dd id="fps">–</dd>
+    <dt>Physics on the GPU</dt><dd id="physics">–</dd>
+    <dt>Drawing on the GPU</dt><dd id="drawing">–</dd>
+  </dl>
+  <p>Drag to look around. Scroll to move closer or further away.</p>
+</form>
+<script type="module" src="ocean.js"></script>
+</body>
+</html>

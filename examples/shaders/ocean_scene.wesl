@@ -1,0 +1,69 @@
+//! Settings shared by the shaders of the ocean demo.
+
+import gale_physics::effects::ocean::{OceanSea, OceanTile};
+
+/// Written by `demo/ocean.js` every frame. Match the field order there.
+public struct OceanScene {
+    /// Wind velocity along x and z in m/s.
+    wind: vec2f,
+    /// Seconds from 0 to `repeat_time`.
+    time: f32,
+    /// Seconds since the previous frame.
+    dt: f32,
+    /// Direction of the camera around the boat in radians, and its height as an angle.
+    view_angles: vec2f,
+    /// Distance of the camera from the boat in metres.
+    view_distance: f32,
+    /// Width of the picture divided by its height.
+    aspect: f32,
+    /// How far the crests are sharpened, as in `ocean_fields`.
+    sharpness: f32,
+    /// From 0 in fair weather to 1 in a storm.
+    storm: f32,
+    /// 1 to draw foam, otherwise 0.
+    has_foam: u32,
+    /// Frames since the page loaded or the demo was reset.
+    frame: u32,
+}
+
+/// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.
+public struct View {
+    /// From world space to clip space.
+    clip: mat4x4f,
+    /// Unit vectors to the right, up and backwards in world space.
+    axes: mat3x3f,
+    /// Position of the camera in metres.
+    eye: vec3f,
+    /// How far the camera is raised to stay above the waves, in metres.
+    lift: f32,
+    /// First cell of the foam grid this frame.
+    foam_first: vec2i,
+    /// First cell of the foam grid in the previous frame.
+    old_foam_first: vec2i,
+}
+
+/// Vertical field of view in radians.
+public const view_angle = 0.85;
+
+/// Grid points along each side of a tile.
+public const points = 256u;
+
+/// The three tiles that make up the sea. The largest comes first.
+public const tiles = array<OceanTile, 3>(
+    OceanTile(800.0, points, 16.0, 1e6, 1u),
+    OceanTile(120.0, points, 2.4, 16.0, 2u),
+    OceanTile(18.0, points, 0.25, 2.4, 3u),
+);
+
+/// Seconds after which the sea repeats.
+public const repeat_time = 1200.0;
+
+/// Cells along each side of the foam grid, and their size in metres.
+public const foam_cells = 512;
+public const foam_spacing = 0.4;
+
+/// Returns the wind and water for the waves.
+@must_use
+public fn open_sea(scene: OceanScene) -> OceanSea {
+    return OceanSea(scene.wind, 300000.0, 9.81);
+}
