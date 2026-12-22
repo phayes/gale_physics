@@ -8,6 +8,7 @@ import gale_physics::collision::surface::{
     rigid_point_velocity_3d,
     surface_from_grad_2d,
     surface_from_grad_3d,
+    surface_from_height_2d,
     surface_from_height_3d,
     surface_nearest_2d,
     surface_nearest_3d
@@ -60,6 +61,20 @@ fn test_surface_from_short_grad() -> vec4f {
         surface_from_grad_3d(vec4f(1.0, 0.0, 0.0, short), vec3f(0.0)).normal.z,
         surface_from_grad_3d(vec4f(1.0, 0.0, 0.0, enough), vec3f(0.0)).normal.z,
     ));
+}
+
+// A slope of 0.75 has the normal (-3, 4) / 5, which turns a height of 2.5 into a distance of
+// 2. Below the surface only the distance changes sign.
+@expects(vec4(true))
+fn test_surface_from_height_2d() -> vec4<bool> {
+    let above = surface_from_height_2d(2.5, 0.75, vec2f(7.0, 8.0));
+    let below = surface_from_height_2d(-2.5, 0.75, vec2f(0.0));
+    return vec4(
+        abs(above.distance - 2.0) < tolerance,
+        approx_eq_abs_vec2f(above.normal, vec2f(-0.6, 0.8), tolerance),
+        all(above.velocity == vec2f(7.0, 8.0)),
+        abs(below.distance + 2.0) < tolerance && approx_eq_abs_vec2f(below.normal, vec2f(-0.6, 0.8), tolerance),
+    );
 }
 
 // The plane rises by 2 along x and falls by 2 along z. (-2, 1, 2) is perpendicular to it

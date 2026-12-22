@@ -6,7 +6,8 @@ import gale_physics::effects::water::{
     WaterMaterial,
     water_edge_damping,
     water_filled,
-    water_step
+    water_step,
+    water_wave_speed
 };
 import nibe_gpu::memory::index::flatten_2d;
 import nibe_gpu::sdf::primitives::sdf_sphere;
@@ -52,7 +53,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Absorb waves at the far end of the x axis.
     var material = pool.material;
     let edge_distance = f32(pool.size.x) * pool.spacing - top.x;
-    material.damping += water_edge_damping(edge_distance, 16.0 * pool.spacing, material.speed);
+    let wave_speed = water_wave_speed(material.speed, pool.spacing, pool.dt);
+    material.damping += water_edge_damping(edge_distance, 16.0 * pool.spacing, wave_speed);
 
     let i = flatten_2d(id.xy, pool.size);
     new_cells[i] = water_step(

@@ -11,16 +11,18 @@ import gale_physics::effects::water::{
     WaterMaterial,
     water_edge_damping,
     water_filled,
-    water_step
+    water_step,
+    water_wave_speed
 };
 
 // Two copies of a grid, 24 x 24 or 128 x 1 cells. Each step reads one and writes the other.
 @group(1) @binding(0) var<storage, read_write> cells: array<WaterCell>;
 
-// Moves half a cell per step in every test that uses it.
-const spacing = 0.25;
-const dt = 0.0625;
-const speed = 2.0;
+// Together these move waves half a cell per step. No product or ratio of two of them equals
+// a third, so mixing up units changes the results.
+const spacing = 0.24;
+const dt = 0.03;
+const speed = 4.0;
 
 // Steps one cell of a standing wave. `factors` are the neighbours' heights relative to the
 // cell's own height.
@@ -58,27 +60,27 @@ fn test_water_step_wavelength_and_direction() -> vec3<bool> {
     );
 }
 
-// The surface velocity is the change in height over the last step: from 1 to 0 in 1/16 s.
+// The surface velocity is the change in height over the last step: from 1 to 0 in 0.03 s.
 @expects(true)
 fn test_water_step_velocity() -> bool {
-    return abs(standing(vec2f(0.0), WaterMaterial(speed, 0.0), 1u).velocity + 16.0) < 1e-4;
+    return abs(standing(vec2f(0.0), WaterMaterial(speed, 0.0), 1u).velocity + 33.3333333) < 1e-4;
 }
 
-// Damping of 16 * ln(2) per second halves height and velocity in each step of 1/16 s and
-// leaves the timing alone. After 6 steps the wave is back at 1, times 1/64.
+// Damping of ln(2) / 0.03 per second halves height and velocity in each step and leaves the
+// timing alone. After 6 steps the wave is back at 1, times 1/64.
 @expects(vec2(true))
 fn test_water_step_damping() -> vec2<bool> {
-    let material = WaterMaterial(speed, 11.0903549);
+    let material = WaterMaterial(speed, 23.1049060);
     return vec2(
         abs(standing(vec2f(0.0), material, 6u).height - 0.015625) < 1e-6,
-        abs(standing(vec2f(0.0), material, 1u).velocity + 8.0) < 1e-4,
+        abs(standing(vec2f(0.0), material, 1u).velocity + 16.6666667) < 1e-4,
     );
 }
 
 // The shortest wave has factors of -1, so s^2 = 2. Limited to 0.7 of a cell per step,
 // a = 8 * 0.49 = 3.92. The first step gives 1 - 3.92 = -2.92. The largest possible height
 // is 1 / cos(p / 2) = 7.0711. Without the limit, this speed would multiply the height by
-// about 200000 in each step.
+// about 8 * 125^2 = 125000 in each step.
 @expects(vec3(true))
 fn test_water_step_too_fast_stays_bounded() -> vec3<bool> {
     let fast = WaterMaterial(1000.0, 0.0);
@@ -93,6 +95,21 @@ fn test_water_step_too_fast_stays_bounded() -> vec3<bool> {
         highest > 6.0,
         highest < 7.2,
     );
+}
+
+// At 0.7 cells of 0.5 every 0.2 s, waves reach at most 1.75 units per second.
+@expects(vec2(true))
+fn test_water_wave_speed() -> vec2<bool> {
+    return vec2(water_wave_speed(1.25, 0.5, 0.2) == 1.25, abs(water_wave_speed(9.0, 0.5, 0.2) - 1.75) < 1e-6);
+}
+
+// Cells of 2^-60 crossed at half a cell per step behave like any other. Neighbours of
+// height 0 take a cell of height 256 to 0 in one step, because a = 1.
+@expects(true)
+fn test_water_step_tiny_cells() -> bool {
+    let tiny = 8.67361738e-19;
+    let cell = water_step(WaterCell(256.0, 0.0, 0.0), vec2f(0.0), vec2f(0.0), 0.0, tiny, WaterMaterial(tiny, 0.0), 0.5);
+    return abs(cell.height) < 1e-3 && abs(cell.velocity + 512.0) < 1e-3;
 }
 
 // Flat water under flat neighbours only reacts to the change in filled length: up by 0.3
@@ -157,14 +174,14 @@ fn at(copy: u32, p: vec2i, size: vec2i) -> u32 {
     return u32(i32(copy) * size.x * size.y + inside.y * size.x + inside.x);
 }
 
-fn step_at(copy: u32, p: vec2i, size: vec2i, filled: f32, damping: f32) {
+fn step_at(copy: u32, p: vec2i, size: vec2i, filled: f32, material: WaterMaterial) {
     cells[at(1u - copy, p, size)] = water_step(
         cells[at(copy, p, size)],
         vec2f(cells[at(copy, p - vec2i(1, 0), size)].height, cells[at(copy, p + vec2i(1, 0), size)].height),
         vec2f(cells[at(copy, p - vec2i(0, 1), size)].height, cells[at(copy, p + vec2i(0, 1), size)].height),
         filled,
         spacing,
-        WaterMaterial(speed, damping),
+        material,
         dt,
     );
 }
@@ -202,7 +219,7 @@ fn test_water_wake() -> vec4<bool> {
         for (var y = 0; y < 24; y++) {
             for (var x = 0; x < 24; x++) {
                 let p = vec2i(x, y);
-                step_at(i % 2u, p, pond, disc(p, 8.25 + 0.25 * f32(i)), 0.0);
+                step_at(i % 2u, p, pond, disc(p, 8.25 + 0.25 * f32(i)), WaterMaterial(speed, 0.0));
             }
         }
     }
@@ -226,7 +243,7 @@ fn test_water_enter_and_leave() -> vec3<bool> {
         for (var y = 0; y < 24; y++) {
             for (var x = 0; x < 24; x++) {
                 let p = vec2i(x, y);
-                step_at(i % 2u, p, pond, select(0.0, disc(p, 11.5), i < 20u), 0.0);
+                step_at(i % 2u, p, pond, select(0.0, disc(p, 11.5), i < 20u), WaterMaterial(speed, 0.0));
             }
         }
         if i == 19u {
@@ -246,37 +263,50 @@ fn test_water_enter_and_leave() -> vec3<bool> {
 
 const channel = vec2i(128, 1);
 
-// Sends a wave packet with 12 cells per wavelength from cell 40 towards the end of a
-// channel. Returns its highest point near cell 90 after 120 steps, then the highest point
-// left before the last `band` cells after 300 steps. Waves travel just under half a cell per
-// step, so the packet has met the end and could be on its way back by then.
-fn send_packet(band: f32) -> vec2f {
-    // 30 degrees per cell. From sin(p / 2) = 0.5 * sin(15 degrees), p = 0.25955 radians per
-    // step. Crests move 0.4957 and the envelope 0.4870 cells per step.
+// How a wave with 12 cells per wavelength (30 degrees per cell) moves in one step.
+struct Packet {
+    // Requested wave speed in length units per second.
+    speed: f32,
+    // Phase in radians: sin(turn / 2) = travel * sin(15 degrees).
+    turn: f32,
+    // Movement of the envelope in cells: travel * cos(15 degrees) / cos(turn / 2).
+    advance: f32,
+}
+
+// Half a cell per step, and a requested speed of 5 cells per step that is limited to 0.7.
+const normal_packet = Packet(speed, 0.25955, 0.4870);
+const limited_packet = Packet(40.0, 0.36437, 0.6875);
+
+// Sends a wave packet from cell 40 towards the end of a channel. Returns its highest point
+// between cells 80 and 104 when it has moved about 55 cells, then the highest point left
+// there or behind after 300 steps. By then it has met the end and could be on its way back.
+fn send_packet(packet: Packet, band: f32) -> vec2f {
     for (var x = 0; x < 128; x++) {
-        let now = packet(f32(x) + 0.5, 0.0);
-        let before = packet(f32(x) + 0.5, 1.0);
+        let now = packet_height(packet, f32(x) + 0.5, 0.0);
+        let before = packet_height(packet, f32(x) + 0.5, 1.0);
         cells[x] = WaterCell(now, (now - before) / dt, 0.0);
     }
+    let halfway = 2u * u32(27.5 / packet.advance);
     var passing = 0.0;
     for (var i = 0u; i < 300u; i++) {
+        if i == halfway {
+            passing = highest(80u, 104u);
+        }
         for (var x = 0; x < 128; x++) {
             var damping = 0.0;
             if band > 0.0 {
-                damping = water_edge_damping((128.0 - f32(x) - 0.5) * spacing, band * spacing, speed);
+                let wave_speed = water_wave_speed(packet.speed, spacing, dt);
+                damping = water_edge_damping((128.0 - f32(x) - 0.5) * spacing, band * spacing, wave_speed);
             }
-            step_at(i % 2u, vec2i(x, 0), channel, 0.0, damping);
-        }
-        if i == 119u {
-            passing = highest(80u, 104u);
+            step_at(i % 2u, vec2i(x, 0), channel, 0.0, WaterMaterial(packet.speed, damping));
         }
     }
     return vec2f(passing, highest(0u, 104u));
 }
 
-fn packet(x: f32, steps_ago: f32) -> f32 {
-    let offset = (x + 0.4870 * steps_ago - 40.0) / 14.0;
-    return exp(-offset * offset) * cos(0.52359878 * (x - 40.0) + 0.25955 * steps_ago);
+fn packet_height(packet: Packet, x: f32, steps_ago: f32) -> f32 {
+    let offset = (x + packet.advance * steps_ago - 40.0) / 14.0;
+    return exp(-offset * offset) * cos(0.52359878 * (x - 40.0) + packet.turn * steps_ago);
 }
 
 fn highest(first: u32, end: u32) -> f32 {
@@ -291,7 +321,7 @@ fn highest(first: u32, end: u32) -> f32 {
 @buffer(cells, 768u, 0u)
 @expects(vec2(true))
 fn test_water_wall_reflects() -> vec2<bool> {
-    let packet = send_packet(0.0);
+    let packet = send_packet(normal_packet, 0.0);
     return vec2(packet.x > 0.95, packet.y > 0.9);
 }
 
@@ -300,13 +330,22 @@ fn test_water_wall_reflects() -> vec2<bool> {
 @buffer(cells, 768u, 0u)
 @expects(vec2(true))
 fn test_water_edge_absorbs() -> vec2<bool> {
-    let packet = send_packet(24.0);
+    let packet = send_packet(normal_packet, 24.0);
     return vec2(packet.x > 0.95, packet.y < 0.012);
 }
 
 @buffer(cells, 768u, 0u)
 @expects(vec2(true))
 fn test_water_narrow_edge_absorbs() -> vec2<bool> {
-    let packet = send_packet(12.0);
+    let packet = send_packet(normal_packet, 12.0);
+    return vec2(packet.x > 0.95, packet.y < 0.025);
+}
+
+// When the speed limit slows the waves, the band must match their real speed. Damping meant
+// for the requested speed would send back over a tenth of this packet.
+@buffer(cells, 768u, 0u)
+@expects(vec2(true))
+fn test_water_edge_absorbs_limited_waves() -> vec2<bool> {
+    let packet = send_packet(limited_packet, 12.0);
     return vec2(packet.x > 0.95, packet.y < 0.025);
 }
