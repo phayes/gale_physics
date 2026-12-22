@@ -8,6 +8,7 @@ import gale_physics::collision::surface::{
     rigid_point_velocity_3d,
     surface_from_grad_2d,
     surface_from_grad_3d,
+    surface_from_height_3d,
     surface_nearest_2d,
     surface_nearest_3d
 };
@@ -59,6 +60,29 @@ fn test_surface_from_short_grad() -> vec4f {
         surface_from_grad_3d(vec4f(1.0, 0.0, 0.0, short), vec3f(0.0)).normal.z,
         surface_from_grad_3d(vec4f(1.0, 0.0, 0.0, enough), vec3f(0.0)).normal.z,
     ));
+}
+
+// The plane rises by 2 along x and falls by 2 along z. (-2, 1, 2) is perpendicular to it
+// and has length 3. A point 1.5 above it is 1.5 / 3 = 0.5 away, on the outer side.
+@expects(vec3(true))
+fn test_surface_from_height_3d_above_slope() -> vec3<bool> {
+    let surface = surface_from_height_3d(1.5, vec2f(2.0, -2.0), vec3f(7.0, 8.0, 9.0));
+    return vec3(
+        abs(surface.distance - 0.5) < tolerance,
+        approx_eq_abs_vec3f(surface.normal, vec3f(-0.666666667, 0.333333333, 0.666666667), tolerance),
+        all(surface.velocity == vec3f(7.0, 8.0, 9.0)),
+    );
+}
+
+// Under a surface the distance is negative and the normal still points up. (-6, 2, -3)
+// has length 7, so slopes of (3, 1.5) turn a depth of 3.5 into 3.5 * 2 / 7 = 1.
+@expects(vec2(true))
+fn test_surface_from_height_3d_below_slope() -> vec2<bool> {
+    let surface = surface_from_height_3d(-3.5, vec2f(3.0, 1.5), vec3f(0.0));
+    return vec2(
+        abs(surface.distance + 1.0) < tolerance,
+        approx_eq_abs_vec3f(surface.normal, vec3f(-0.857142857, 0.285714286, -0.428571429), tolerance),
+    );
 }
 
 // Velocity identifies the selected sample (1 for `a`, 2 for `b`). In order, `b` is

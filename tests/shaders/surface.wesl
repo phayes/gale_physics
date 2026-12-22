@@ -8,6 +8,7 @@ import gale_physics::collision::surface::{
     rigid_point_velocity_3d,
     surface_from_grad_2d,
     surface_from_grad_3d,
+    surface_from_height_3d,
     surface_nearest_2d,
     surface_nearest_3d
 };
@@ -38,6 +39,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         ball_grad,
         rigid_point_velocity_3d(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 2.0, 0.0), ball_grad.yzw),
     );
-    let ground = SurfaceSample_3d(point.y + 1.0, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
+    // The ground rises gently along x and passes through y = -1 at the origin.
+    let ground = surface_from_height_3d(point.y + 1.0 - 0.1 * point.x, vec2f(0.1, 0.0), vec3f(0.0));
     surfaces[id.x] = surface_nearest_3d(ball, ground);
 }
