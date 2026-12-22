@@ -17,6 +17,9 @@
 //!
 //! The speeds and temperatures follow measurements of air well above a fire. Close to the
 //! flames they are only a rough estimate. The y axis points up.
+//!
+//! Keep the radius and the distances from the fire between 0.001 and 100,000 length units, or at
+//! zero for a distance. Keep `lean` below 1,000.
 
 /// The shape and strength of a column of hot air.
 public struct Plume {

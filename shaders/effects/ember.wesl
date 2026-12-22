@@ -47,8 +47,8 @@ import nibe_gpu::rand::distribution::exponential_f32;
 /// `1000 * cooling_rate` kelvin per second. Hotter objects cool much faster and cooler ones much
 /// slower. Use about 0.7 for a charcoal ember 1 mm across and half that for one twice as wide.
 ///
-/// Both temperatures are in kelvin and must be from 0 to 100,000. `cooling_rate` and `dt` must be
-/// nonnegative.
+/// Both temperatures are in kelvin and must be from 0 to 100,000. `cooling_rate` must be from 0 to
+/// 1,000 and `dt` from 0 to 100,000.
 ///
 /// Long steps cool hot objects too far and warm cold ones too little. At a rate of 0.7, an ember
 /// starting at 1800 K should reach 763 K after one second. At 60 steps per second it ends about
@@ -133,8 +133,8 @@ public struct PopState {
 /// Pass new random `bits` for each step and fire.
 ///
 /// A step reports at most 8 pops and drops the rest. Keep `pops_per_second * dt` at 3 or below, so
-/// that this loses less than 1% of them. Average gaps much longer than an hour may never end,
-/// because the change in each step gets too small to count.
+/// that this loses less than 1% of them. Unless it is 0, keep it above 0.00001 too. Smaller changes
+/// can be too small to count, so the fire might never pop.
 @must_use
 public fn pop_step(state: PopState, pops_per_second: f32, dt: f32, bits: u32) -> PopState {
     var next = PopState(state.wait - pops_per_second * dt, 0u);
