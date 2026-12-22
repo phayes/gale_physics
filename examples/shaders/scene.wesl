@@ -52,6 +52,16 @@ public struct GridStep {
     raining: u32,
     /// First cell of the window that stored the snow's marks after the step before.
     old_snow_window: vec2i,
+    /// 1 in the first step after the pond's buffers were created, otherwise 0.
+    is_new_pond: u32,
+}
+
+/// Returns how much a blade of grass with its root at `root` follows the shared grid. Blades
+/// closer to the camera than 7 m only have their own motion and return 0. Those further than
+/// 9 m return 1. Returns 0 everywhere while the grid is switched off.
+@must_use
+public fn meadow_share(scene: Scene, root: vec3f) -> f32 {
+    return select(0.0, smoothstep(7.0, 9.0, distance(root, scene.camera)), scene.has_meadow != 0u);
 }
 
 /// Side length in metres of the square field centred at the origin.

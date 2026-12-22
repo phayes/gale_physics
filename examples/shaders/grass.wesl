@@ -8,8 +8,7 @@ import gale_physics::effects::grass::{GrassContactLimits, GrassShape, grass_cont
 import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::animation::spring::SpringState_vec2f;
 import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
-import package::meadow::meadow_share;
-import package::scene::{Scene, capsule_surface, field_size, random};
+import package::scene::{Scene, capsule_surface, field_size, meadow_share, random};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read_write> blades: array<SpringState_vec2f>;
@@ -17,13 +16,15 @@ import package::scene::{Scene, capsule_surface, field_size, random};
 // Treat each contact sample as a sphere with a radius of 1 cm.
 const blade_radius = 0.01;
 
-// With mass 1, a steady horizontal wind of 12 m/s gives a tip offset of 1.5 * 12 / 60 =
-// 0.3 m. Even the shortest blade can bend 0.95 * 0.35 m.
+// With mass 1, a steady horizontal wind of 12 m/s moves the tip of an average blade by
+// 1.5 * 12 / 60 = 0.3 m, or 0.6 of its length.
 const stiffness = 60.0;
 const damping = 3.0;
 
-/// How strongly the wind pulls the grass along, per second.
+/// How strongly the wind pulls a blade of average length along, per second.
 public const wind_drag_rate = 1.5;
+/// Average length of the blades, in metres.
+public const average_blade_length = 0.5;
 
 /// Returns the spring that all grass swings on.
 @must_use
@@ -61,9 +62,11 @@ fn step_grass(@builtin(global_invocation_id) id: vec3u) {
     }
 
     // Sample halfway up the upright blade. Multiply wind speed by the drag rate to get
-    // the acceleration that drives the spring.
+    // the acceleration that drives the spring. Scale it so that short and long blades
+    // lean at the same angle.
     let wind = wind_velocity(shape.root + vec3f(0.0, 0.5 * shape.length, 0.0), scene.wind);
-    var blade = grass_step(shape, blades[id.x], wind_drag_rate * wind, grass_spring(), scene.dt);
+    let pull = wind_drag_rate * shape.length / average_blade_length * wind;
+    var blade = grass_step(shape, blades[id.x], pull, grass_spring(), scene.dt);
 
     // Check the curve at t = 0.6 before testing its updated tip.
     blade = touch_capsule(shape, blade, 0.6);

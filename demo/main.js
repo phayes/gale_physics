@@ -14,10 +14,10 @@ const message = document.querySelector('#message');
 // require the WGSL feature `unrestricted_pointer_parameters` to share workgroup memory.
 //
 // `meadow` has nothing to draw itself. The grass reads its buffer, as `drawReads` says, so it
-// must come first.
+// must come first. Match its count to `meadow_size` in `meadow.wesl`.
 const EFFECTS = {
   meadow: { entry: 'step_meadow', stride: 24, count: () => 96 * 96, perGroup: 64 },
-  grass: { entry: 'step_grass', stride: 16, binding: 1, drawReads: { meadow: 12 },count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
+  grass: { entry: 'step_grass', stride: 16, binding: 1, drawReads: { meadow: 12 }, count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
   leaves: { entry: 'step_leaves', stride: 48, binding: 2, count: () => 4000, perGroup: 64, vertices: 6 },
   sparks: { entry: 'step_sparks', stride: 32, binding: 3, count: () => 6000, perGroup: 64, vertices: 6 },
   rain: { entry: 'step_rain', stride: 32, binding: 4, count: () => 20000, perGroup: 64, vertices: 6 },
@@ -30,13 +30,14 @@ const EFFECTS = {
 
 // Effects that run on a grid. Each keeps two copies of its cells: every pass reads one,
 // writes the other and swaps them. `passes` lists the compute entry points of one step, in
-// order. All steps are equally long, so a frame runs as many as fit into its time.
+// order. All steps are equally long, so a frame runs as many as fit into its time. Match
+// `size` to the number of stored cells in the effect's shader.
 const GRIDS = {
   pond: { passes: ['step_pond'], stride: 12, binding: 10, size: [128, 128], vertices: 127 * 127 * 6 },
   snow: { passes: ['press_snow', 'spread_snow', 'spread_snow'], stride: 20, binding: 11, size: [192, 192], vertices: 201 * 161 * 6 },
 };
 const GRID_DT = 1 / 120;
-const GRID_STEP_BYTES = 24;
+const GRID_STEP_BYTES = 32;
 
 // Match `snow_spacing` in `snow.wesl`.
 const SNOW_SPACING = 0.04;
@@ -298,7 +299,7 @@ async function main() {
         { binding, resource: { buffer } },
       ],
     }));
-    grids[name] = { copies, step, draw, newest: 0 };
+    grids[name] = { copies, step, draw, newest: 0, isNew: true };
   }
   Object.keys(GRIDS).forEach(resetGrid);
 
@@ -444,7 +445,9 @@ async function main() {
       new Float32Array(data, i * stepSpacing, 2).set([GRID_DT, secondsAgo]);
       new Uint32Array(data, i * stepSpacing + 8, 2).set([gridSteps++, Number(controls.rain.checked)]);
       new Int32Array(data, i * stepSpacing + 16, 2).set(i ? snowWindow : oldWindow);
+      new Uint32Array(data, i * stepSpacing + 24, 1).set([Number(i === 0 && grids.pond.isNew)]);
     }
+    if (controls.pond.checked) grids.pond.isNew = false;
     device.queue.writeBuffer(stepBuffer, 0, data);
     return count;
   }

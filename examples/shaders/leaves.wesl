@@ -115,7 +115,7 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     }
 
     // Fade out the wind within a metre of the ground, water or snow so a leaf can settle.
-    var floor_height = select(0.0, pond_level, pond_covers(scene, leaf.position.xz));
+    var floor_height = select(0.0, pond_level, pond_covers(scene, leaf.position.xz, 0.0));
     floor_height = select(floor_height, snow_level, snow_covers(scene, leaf.position.xz));
     let shelter = smoothstep(leaf_radius, 1.0, leaf.position.y - floor_height);
     let wind = shelter * wind_velocity(leaf.position, scene.wind);
@@ -128,7 +128,7 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     // Resolve contact at the new position. Start flattening the leaf within two radii
     // of the ground, water, snow or capsule.
     var surface = scene_surface(scene, state.position);
-    if pond_covers(scene, state.position.xz) {
+    if pond_covers(scene, state.position.xz, 0.0) {
         surface = surface_nearest_3d(water_surface(state.position), surface);
     } else if snow_covers(scene, state.position.xz) {
         surface = surface_nearest_3d(snow_surface(state.position), surface);

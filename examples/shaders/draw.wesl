@@ -19,11 +19,19 @@ import package::flag::{flag_columns, flag_corner, flag_rows};
 import package::grass::blade_shape;
 import package::hair::points_per_strand;
 import package::leaves::Leaf;
-import package::meadow::{meadow_grid_place, meadow_length, meadow_share, meadow_size};
-import package::pond::{pond_covers, pond_level, pond_low, pond_size, pond_spacing};
+import package::meadow::{meadow_grid_place, meadow_length, meadow_size};
+import package::pond::{
+    pond_covers,
+    pond_highest_wave,
+    pond_level,
+    pond_low,
+    pond_size,
+    pond_spacing,
+    pond_wall_thickness
+};
 import package::rain::Drop;
 import package::ropes::{points_per_rope, rope_anchor, rope_radius};
-import package::scene::{Scene, random};
+import package::scene::{Scene, meadow_share, random};
 import package::snow::{
     snow_covers,
     snow_first,
@@ -354,7 +362,7 @@ fn pond_vertex(@builtin(vertex_index) index: u32) -> Vertex {
 @vertex
 fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) side: u32) -> Vertex {
     // Two walls run along z and two along x. The first pair also covers the corners.
-    const thickness = 0.08;
+    const thickness = pond_wall_thickness;
     let extent = vec2f(pond_size) * pond_spacing;
     let along_z = side < 2u;
     let far = f32(side % 2u);
@@ -379,7 +387,7 @@ fn pond_wall_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) 
         place = place.yzx;
         normal = normal.yzx;
     }
-    const top = pond_level + 0.05;
+    const top = pond_level + pond_highest_wave + 0.02;
     let point = vec3f(centre.x, 0.5 * top, centre.y) + place * vec3f(half_size.x, 0.5 * top, half_size.y);
     return vertex(point, vec3f(0.46, 0.44, 0.40) * (0.55 + 0.45 * max(dot(normal, sun), 0.0)), 1.0);
 }
@@ -435,7 +443,7 @@ fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
 
 // Returns whether the pond or the snow covers the ground at a place.
 fn is_covered(place: vec2f) -> bool {
-    return pond_covers(scene, place) || snow_covers(scene, place);
+    return pond_covers(scene, place, pond_wall_thickness) || snow_covers(scene, place);
 }
 
 // Apply the same distance haze to every object in the scene.
