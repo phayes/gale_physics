@@ -8,6 +8,7 @@ import nibe_gpu::light::soft_shadow::{
     soft_shadow_step,
     soft_shadow_visibility
 };
+import nibe_gpu::sdf::operators::sdf_extrude;
 import nibe_gpu::sdf::primitives::{sdf_box_2d, sdf_capsule_3d};
 import package::campfire::campfire;
 import package::lighting::firelight_range;
@@ -121,14 +122,13 @@ fn blocker_distance(scene: Scene, blockers: Blockers, point: vec3f) -> f32 {
 }
 
 // Return the signed distance to the pond walls, negative inside. Treat the walls as
-// extending indefinitely below ground.
+// reaching as far below ground as they do above it.
 fn pond_walls_distance(point: vec3f) -> f32 {
-    // Measure sideways to a frame around the water, then up to the top of the walls.
+    // Measure sideways to a frame around the water, then give the frame its height.
     const half_extent = 0.5 * pond_spacing * vec2f(pond_size);
     let place = point.xz - pond_low - half_extent;
     let sideways = max(sdf_box_2d(place, half_extent + pond_wall_thickness), -sdf_box_2d(place, half_extent));
-    let above = point.y - pond_wall_top();
-    return length(max(vec2f(sideways, above), vec2f(0.0))) + min(max(sideways, above), 0.0);
+    return sdf_extrude(sideways, point.y, pond_wall_top());
 }
 
 // Returns the height of the walls in metres.
