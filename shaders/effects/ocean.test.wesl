@@ -1,6 +1,6 @@
-// Reference values come from a separate Python model in double precision. It uses the
-// published JONSWAP formula per angular frequency, exact gamma functions for the Hasselmann
-// spreading, and then converts to wavevector space.
+// An independent Python model computes the reference values in double precision. It starts
+// with the published JONSWAP spectrum by angular frequency, uses gamma functions for
+// Hasselmann's directional spread, then converts the result to wavevectors.
 
 public import workgroup::context::WORKGROUP_SIZE;
 import gale_physics::effects::ocean::{
@@ -30,8 +30,8 @@ fn close(value: f32, expected: f32) -> bool {
     return approx_eq_rel_f32(value, expected, 0.005);
 }
 
-// Cover waves with the wind, across it and against it, above and below the peak, wind
-// along z, light wind, a bay and the Moon's gravity.
+// Check waves on either side of the peak, travelling at different angles to the wind. The
+// last case turns the wind along z. The next test covers light wind, a bay and lunar gravity.
 @expects(vec4(true))
 fn test_ocean_spectrum_reference() -> vec4<bool> {
     let breeze = OceanSea(vec2f(8.0, 0.0), 3e5, 9.81);
@@ -55,9 +55,9 @@ fn test_ocean_spectrum_other_seas() -> vec4<bool> {
     );
 }
 
-// Between these two winds, the peak moves past the wave. Its strength across the wind may only
-// change a little. Directly against the wind, a 3 m wave has less than a millionth of the strength
-// that it has with the wind.
+// The peak passes this crosswind wave as wind speed rises from 7.950 to 7.951 m/s. Its
+// strength should change smoothly. A 3 m wave travelling directly against the wind should
+// have less than a millionth of its downwind strength.
 @expects(vec3(true))
 fn test_ocean_spectrum_smooth_at_peak() -> vec3<bool> {
     let wave = vec2f(0.0, 0.0942477796);
@@ -68,8 +68,8 @@ fn test_ocean_spectrum_smooth_at_peak() -> vec3<bool> {
     );
 }
 
-// Short ripples spread almost evenly, so those directly against the wind keep nearly the strength of
-// those across it. The strength may not depend on how the directions round, so try many winds.
+// Short ripples travel almost equally well across and against the wind. Vary the wind
+// direction to catch cases where rounding makes the upwind ripples disappear.
 @expects(vec3(true))
 fn test_ocean_spectrum_against_any_wind() -> vec3<bool> {
     var steady = vec3(true);
@@ -89,7 +89,8 @@ fn test_ocean_spectrum_young_sea() -> bool {
     return close(ocean_spectrum(vec2f(30.0, 0.0), OceanSea(vec2f(30.0, 0.0), 1.0, 9.81)), 3.632868e-15);
 }
 
-// No wind, no wave and waves far longer than any wind can raise.
+// Expect zero strength in still air, at zero wavevector and for wavelengths too long for the
+// given wind.
 @expects(vec4f(0.0))
 fn test_ocean_spectrum_nothing() -> vec4f {
     let breeze = OceanSea(vec2f(8.0, 0.0), 3e5, 9.81);
@@ -101,7 +102,8 @@ fn test_ocean_spectrum_nothing() -> vec4f {
     );
 }
 
-// With 8 points on 4 m, each step is tau / 4. Entry 5 stands for -3.
+// On a 4 m tile with 8 points per side, each cycle adds `tau / 4` radians per metre. Index 5
+// wraps to -3 cycles.
 @expects(vec2(true))
 fn test_ocean_wavevector() -> vec2<bool> {
     let tile = OceanTile(4.0, 8u, 1.0, 10.0, 0u);
@@ -111,9 +113,9 @@ fn test_ocean_wavevector() -> vec2<bool> {
     );
 }
 
-// In deep water a wave of length L travels at sqrt(9.81 L / tau): 1.2495 m/s for 1 m and
-// 12.495 m/s for 100 m. With a repeat time of 20 s, the 100 m wave rounds from 2.499 to
-// 2 cycles, so its frequency is tau / 10.
+// A deep-water wave of length `L` travels at `sqrt(9.81 * L / tau)` m/s. This gives 1.2495
+// m/s for 1 m and 12.495 m/s for 100 m. In a 20 s loop the 100 m wave rounds from 2.499
+// cycles to 2, giving `tau / 10` radians per second.
 @expects(vec3(true))
 fn test_ocean_frequency() -> vec3<bool> {
     let short = tau;
@@ -125,9 +127,9 @@ fn test_ocean_frequency() -> vec3<bool> {
     );
 }
 
-// Integrating the spectrum over wavelengths from 2.4 to 16 m at 8 m/s gives a variance of
-// 0.012816 m². The grid holds every such wave. With this seed, chance changes the sum by a
-// few percent.
+// At a wind speed of 8 m/s, integrating the spectrum from 2.4 to 16 m gives a height variance
+// of 0.012816 m². The grid resolves this range. The random amplitudes for this seed shift the
+// total by a few percent.
 @expects(vec2(true))
 fn test_ocean_start_variance() -> vec2<bool> {
     let tile = OceanTile(120.0, 128u, 2.4, 16.0, 2u);
@@ -151,13 +153,13 @@ fn test_ocean_start_variance() -> vec2<bool> {
     return vec2(abs((with_wind + against) / 0.012816 - 1.0) < 0.1, with_wind > 5.0 * against);
 }
 
-// The compiler may round two copies of the same calculation differently.
+// Require nonzero values so two empty entries can't pass. Allow for rounding differences.
 fn same_waves(a: vec4f, b: vec4f) -> bool {
     return all(abs(a - b) <= 1e-5 * abs(b)) && all(b != vec4f(0.0));
 }
 
-// A wave and its opposite must agree on both sizes. The middle row and column, the zero wave and
-// waves outside the range are empty.
+// Opposite entries must store the same two waves in reverse order. The middle row and column,
+// the zero wavevector and entries outside the wavelength range should all be empty.
 @expects(vec4(true))
 fn test_ocean_start_pairs() -> vec4<bool> {
     let tile = OceanTile(100.0, 16u, 10.0, 60.0, 9u);
@@ -175,8 +177,8 @@ fn test_ocean_start_pairs() -> vec4<bool> {
     );
 }
 
-// Entry 12 of a 48 m tile, entry 11 of a 44 m tile and entry 8 of a 32 m tile are all exactly 4 m
-// long. A tile that starts at 4 m holds the wave, and one that ends there doesn't.
+// Dividing tile length by cycle count gives the same 4 m wavelength for 48/12, 44/11 and
+// 32/8. Only the tile with a 4 m minimum should include it.
 @expects(vec4(true, false, true, false))
 fn test_ocean_start_shared_edge() -> vec4<bool> {
     let sea = OceanSea(vec2f(8.0, 0.0), 3e5, 9.81);
@@ -192,8 +194,9 @@ fn test_ocean_start_shared_edge() -> vec4<bool> {
     );
 }
 
-// The same for limits whose squares don't fit into 32 bits. Entry `i` of a tile of `i` times the
-// limit is always exactly at the limit. Counts the tiles that hold the wave.
+// Check 253 shared cutoffs where squaring the tile size can lose precision in `f32`. A tile
+// of length `i * edge` has wavelength `edge` at entry `i`. Count how often each tile includes
+// it.
 @expects(vec2u(253u, 0u))
 fn test_ocean_start_rounded_edge() -> vec2u {
     let sea = OceanSea(vec2f(8.0, 0.0), 3e5, 9.81);
@@ -208,11 +211,10 @@ fn test_ocean_start_rounded_edge() -> vec2u {
     return held;
 }
 
-// The direct sum for one wave and its opposite on a 50 m tile. With turns = cycles * time /
-// repeat_time, `ahead` is the phase of the wave that travels along `wavevector` and `back` that
-// of its opposite. Height, movement, slopes and stretch are written out from the sine series:
-// movement is the height's derivative by phase along the wave's direction, and the
-// others are derivatives of these two by position.
+// Compute a wave pair on a 50 m tile directly from sines and cosines. `ahead` and `back` are
+// the phases for opposite directions, with `turns = cycles * time / repeat_time`. The change
+// in height with phase gives sideways motion after scaling by sharpness. Differentiating
+// height and sideways motion with respect to position gives slopes and stretch.
 const start = vec4f(0.3, -0.2, 0.1, 0.25);
 
 fn direct_sum(position: vec2f, wavevector: vec2f, turns: f32, sharpness: f32) -> OceanSurface {
@@ -228,9 +230,9 @@ fn direct_sum(position: vec2f, wavevector: vec2f, turns: f32, sharpness: f32) ->
     );
 }
 
-// Add up a whole tile with both passes, as an application does. One workgroup holds a grid of
-// 16 by 16 points from 64 lanes on, and one of 4 by 4 points from 4 lanes on. Lanes beyond the
-// last complete grid only take part in the calls.
+// Compare both transform passes with the direct sum. Use a 4 by 4 grid for 4 to 63 lanes and
+// a 16 by 16 grid for 64 or more. Lanes left over after the last complete grid still join the
+// collective calls.
 //
 // At 1000.3 s, the wave (3, -2) has made 403 * 1000.3 / 1200 = 335.934083 turns, and (1, -1) has
 // made 252 * 1000.3 / 1200 = 210.063 turns.
@@ -315,8 +317,9 @@ fn test_ocean_whole_tile_matches_direct_sum(ctx: WorkgroupContext) -> vec4<bool>
     return vec4(fits, displacement, slopes, stretch);
 }
 
-// Across the end of the clock, the wave (3, -2) keeps turning at 2.110103 rad/s. A real part of
-// 1 turns by -0.0211010 in 10 ms, to either side of the start.
+// The (3, -2) wave advances at 2.110103 rad/s across the clock reset. Starting at (1, 0), its
+// complex value rotates by -0.0211010 radians every 10 ms. The imaginary part should be
+// positive just before the reset and negative just after.
 @expects(vec3(true))
 fn test_ocean_fields_wrap() -> vec3<bool> {
     let tile = OceanTile(50.0, 16u, 1.0, 1e6, 0u);
@@ -331,9 +334,9 @@ fn test_ocean_fields_wrap() -> vec3<bool> {
     );
 }
 
-// Alone, the two tiles squeeze the water to 0.5 * 1.25 - 0.0625 = 0.5625 of its area and to
-// 0.25 - 0.015625 = 0.234375.
-// Together they fold it to -0.25 * 1.25 - 0.140625 = -0.453125.
+// The tiles separately compress the patch to 0.5 * 1.25 - 0.0625 = 0.5625 and 0.25 - 0.015625
+// = 0.234375 of its original area. Together they fold it over, giving -0.25 * 1.25 - 0.140625
+// = -0.453125.
 @expects(vec4(true))
 fn test_ocean_fold_of_two_tiles() -> vec4<bool> {
     let one = OceanSurface(vec3f(1.0, 2.0, 3.0), vec2f(0.5, 0.25), vec3f(-0.5, 0.25, 0.25));
@@ -347,8 +350,8 @@ fn test_ocean_fold_of_two_tiles() -> vec4<bool> {
     );
 }
 
-// A step along x moves the surface by (0.8, 0.3, 0.05) and one along z by (0.05, -0.4, 1.1). The
-// normal is at right angles to both. A surface squeezed to a point has none.
+// The surface directions along x and z are (0.8, 0.3, 0.05) and (0.05, -0.4, 1.1). The normal
+// must be perpendicular to both. When the surface collapses to a point, expect straight up.
 @expects(vec3(true))
 fn test_ocean_normal() -> vec3<bool> {
     let slanted = ocean_normal(OceanSurface(vec3f(0.0), vec2f(0.3, -0.4), vec3f(-0.2, 0.1, 0.05)));
@@ -370,7 +373,8 @@ fn faded(steps: u32) -> f32 {
     return foam;
 }
 
-// exp(-1 / 2) = 0.60653066 at any frame rate.
+// With a 2 s lifetime, the fraction left after 1 s is exp(-1 / 2) = 0.60653066 at any frame
+// rate.
 @expects(vec3(true))
 fn test_ocean_foam_fades() -> vec3<bool> {
     return vec3(

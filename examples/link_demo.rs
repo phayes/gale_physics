@@ -7,9 +7,9 @@ use std::{error::Error, fs, path::Path};
 
 use workgroup::config::WorkgroupConfig;
 
-// Each effect has a simulation shader. The demo uses `bake_rock` once at startup and
-// renders the scene with `draw`, then adds flames with `volume`. Only the benchmark uses
-// `benchmark_water` and `benchmark_ground`. The `ocean_` shaders belong to the ocean page.
+// Build the simulation shaders for each effect. The main demo runs `bake_rock` once at
+// startup, draws the scene with `draw` and adds flames with `volume`. The benchmark alone
+// uses `benchmark_water` and `benchmark_ground`. The ocean page uses the `ocean_` shaders.
 const SHADERS: [&str; 26] = [
     "meadow",
     "grass",
@@ -39,11 +39,12 @@ const SHADERS: [&str; 26] = [
     "ocean_objects",
 ];
 
-// Each workgroup updates one object, or adds up the waves along one line of the ocean. Each
-// entry lists the shader name, the number of invocations and the shared memory size in 32-bit
-// words. Reserve 7 words per tree point, 3 per rope point or 6 per flag point. Flags need one
-// extra word per 32 points to record which points are pinned to the pole. Nibe's Fourier
-// transform needs 4 words per invocation.
+// Each entry gives the shader name, invocations per workgroup and shared memory in 32-bit
+// words. One workgroup updates one object or transforms one row or column of an ocean tile.
+//
+// Reserve 7 words per tree point, 3 per rope point and 6 per flag point. Flags need one more
+// word per 32 points to mark those pinned to the pole. Nibe's Fourier transform uses 4 words
+// per invocation.
 const WORKGROUPS: [(&str, u32, u32); 4] = [
     ("tree", 64, 7 * 64),
     ("swing", 32, 3 * 32),

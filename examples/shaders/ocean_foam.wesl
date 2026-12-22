@@ -1,7 +1,7 @@
 //! Update the foam that lingers around the camera.
 //!
-//! The grid follows the camera. Each cell is stored at its position modulo the grid's size, so
-//! cells that stay in the grid never move in memory.
+//! As the camera moves, wrap grid coordinates at the texture edges. Cells still in view keep
+//! their storage locations, so their foam can keep fading.
 
 import gale_physics::effects::ocean::{OceanFoam, OceanSurface, ocean_foam_step, ocean_fold, ocean_surface_add};
 import package::ocean_sample::{stored_surface, tile_uv};
@@ -31,7 +31,7 @@ fn step_foam(@builtin(global_invocation_id) id: vec3u) {
         ));
     }
 
-    // A cell that just entered the grid has no foam yet.
+    // Ignore foam left by a previous cell when a new cell enters the grid.
     let old_offset = cell - view.old_foam_first;
     let was_inside = scene.frame > 0u && all(old_offset >= vec2i(0)) && all(old_offset < vec2i(foam_cells));
     let old = select(0.0, textureLoad(old_foam, texel, 0).x, was_inside);

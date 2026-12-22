@@ -1,11 +1,12 @@
-//! Shape, weight and engine of the ocean demo's motorboat, and of its barrels.
+//! Define the motorboat's hull and engine and the size and mass of the barrels.
 //!
-//! Positions are in metres from the boat's centre of mass. The bow points along -z, y is up and
-//! x points to the right. To sail another vessel, replace this module.
+//! Measure positions in metres from each object's centre of mass. On the boat, the bow points
+//! along -z, y points up and x points right.
 
 import gale_physics::effects::floating::{FloatingBody, FloatingPart};
 
-/// Half the length of the hull. It reaches from `-half_length` at the bow to `half_length`.
+/// Half the hull length in metres. The bow is at `-half_length` and the stern at
+/// `half_length`.
 public const half_length = 3.5;
 
 /// Mass and inertia of the boat.
@@ -27,7 +28,8 @@ public const barrel_body = FloatingBody(95.0, vec3f(9.0, 5.0, 9.0));
 /// Number of boxes in `barrel_part`.
 public const barrel_parts = 3u;
 
-/// Returns box `index` of the boat's hull: a left and a right one in each of four sections.
+/// Returns hull box `index` from 0 to 7. Each of four sections has a left and a right box,
+/// starting at the bow.
 @must_use
 public fn boat_part(index: u32) -> FloatingPart {
     let section = f32(index / 2u);
@@ -41,7 +43,7 @@ public fn boat_part(index: u32) -> FloatingPart {
     );
 }
 
-/// Returns box `index` of a barrel, whose axis is y.
+/// Returns barrel box `index` from 0 to 2, starting at the bottom along the barrel's y axis.
 @must_use
 public fn barrel_part(index: u32) -> FloatingPart {
     let height = barrel_length / f32(barrel_parts);
@@ -53,7 +55,7 @@ public fn barrel_part(index: u32) -> FloatingPart {
     );
 }
 
-// Returns 0 along most of the hull and rises to 1 at the bow.
+// Return 0 from the stern to `z = 0.6`, then increase to 1 at the bow.
 fn towards_bow(z: f32) -> f32 {
     return saturate((0.6 - z) / (0.6 + half_length));
 }
@@ -64,7 +66,7 @@ public fn hull_half_width(z: f32) -> f32 {
     return 1.15 * (1.0 - pow(towards_bow(z), 2.6)) + 0.02;
 }
 
-/// Returns the lowest and highest y of the hull.
+/// Returns the bottom and rim heights in metres at position `z` along the hull.
 @must_use
 public fn hull_heights(z: f32) -> vec2f {
     let bow = towards_bow(z);
@@ -77,7 +79,8 @@ public fn hull_section(z: f32, height: f32) -> f32 {
     return hull_half_width(z) * pow(saturate(height), 0.375);
 }
 
-/// Returns the height of the deck: high in front, and low behind the bow where people stand.
+/// Returns the deck height in metres at `z`. The deck rises at the bow and sits lower where
+/// people stand.
 @must_use
 public fn deck_height(z: f32) -> f32 {
     return hull_heights(z).y - mix(0.5, 0.06, smoothstep(-1.0, -1.15, z));

@@ -62,9 +62,9 @@ fn paint_sky(point: SkyPoint) -> @location(0) vec4f {
 
 // ---- Sea ----
 
-// Square rings of patches surround the camera. Each ring is twice as wide and half as fine as
-// the one inside it. A ring has 16 by 16 patches of 8 by 8 cells, without those that the
-// finer ring covers. Match the numbers in `demo/ocean.js`.
+// Build the sea from square rings around the camera. Each ring spans 16 by 16 patches of 8 by
+// 8 cells. Skip patches covered by the inner ring. Double the cell width at each ring so
+// distant water uses fewer triangles. Keep these counts in sync with `demo/ocean.js`.
 const patch_cells = 8.0;
 const ring_patches = 16u;
 const finest_cell = 0.25;
@@ -76,7 +76,7 @@ struct WaterPoint {
 }
 
 fn ring_centre(cell: f32) -> vec2f {
-    // Snap to the patches of the next ring, so its hole always fits.
+    // Align this ring's edges with patch boundaries in the next ring.
     let snap = 2.0 * patch_cells * cell;
     return round(view.eye.xz / snap) * snap;
 }
@@ -109,8 +109,8 @@ fn water_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) ins
     return WaterPoint(view.clip * vec4f(position, 1.0), position, rest);
 }
 
-// Returns the pattern of thin bubbles and gaps in foam, from 0 to about 1. Patterns finer
-// than `width` metres are left out.
+// Return a pattern of foam and gaps, from 0 to about 1. Fade out fine bubbles as the area
+// covered by a pixel grows wider than their size. `width` is in metres.
 fn foam_pattern(rest: vec2f, width: f32) -> f32 {
     let bend = 0.35 * vec2f(gradient_noise_2d(rest * 1.1, 5u), gradient_noise_2d(rest * 1.1, 6u));
     let place = rest + bend;
@@ -125,8 +125,8 @@ fn foam_pattern(rest: vec2f, width: f32) -> f32 {
 
 @fragment
 fn paint_water(point: WaterPoint) -> @location(0) vec4f {
-    // Add up the slopes and stretch of all tiles. The roughness is the part of the slopes that
-    // is too fine to see from here.
+    // Combine slopes and stretch across tiles. Estimate roughness from the variation in slope
+    // lost when several samples blend into one pixel.
     var surface = OceanSurface();
     var roughness = 0.0;
     for (var tile = 0u; tile < 3u; tile++) {
@@ -145,7 +145,7 @@ fn paint_water(point: WaterPoint) -> @location(0) vec4f {
     let towards = to_eye / distance;
     let fold = ocean_fold(surface);
 
-    // Turn normals that face away back to the edge, where the wave hides them.
+    // Flip downward normals and tilt those facing away slightly towards the viewer.
     var normal = ocean_normal(surface);
     normal = select(normal, -normal, normal.y < 0.0);
     normal = normalize(normal + towards * max(0.03 - dot(normal, towards), 0.0));

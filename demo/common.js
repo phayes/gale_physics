@@ -1,10 +1,10 @@
-// Code shared by the demo pages. Each page needs elements with the ids `message` and
-// `loading`, and shaders in `generated/`, built with `cargo run --example link_demo`.
+// Each demo page needs elements with IDs `message` and `loading`.
+// Run `cargo run --example link_demo` to build the shaders in `generated/`.
 
 export const message = document.querySelector('#message');
 export const loading = document.querySelector('#loading');
 
-// The WGSL feature that shaders with shared workgroup memory need.
+// The demo shaders use this WGSL feature to pass pointers to shared workgroup memory.
 export const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
 
 export function fail(text) {
@@ -12,8 +12,8 @@ export function fail(text) {
   throw new Error(text);
 }
 
-// Return a GPU device and whether it can time passes. Show later errors on the page. Before
-// drawing a frame, check `isLost()`.
+// Return the device, whether it supports timing and a check for device loss. Check
+// `isLost()` before drawing each frame. Device errors appear on the page.
 export async function openDevice() {
   if (!navigator.gpu) fail('This browser has no WebGPU.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
@@ -49,8 +49,8 @@ export async function loadConstants() {
   return response.json();
 }
 
-// Time the physics and drawing passes separately. Read timestamps asynchronously so
-// results can arrive a few frames later.
+// Time physics and drawing separately. Read timestamps without holding up the next
+// frame. Results may arrive a few frames later.
 export class GpuTimer {
   constructor(device) {
     this.queries = device.createQuerySet({ type: 'timestamp', count: 4 });

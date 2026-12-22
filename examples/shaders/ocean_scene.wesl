@@ -8,12 +8,12 @@ public struct OceanScene {
     wind: vec2f,
     /// Seconds from 0 to `repeat_time`.
     time: f32,
-    /// Seconds since the previous frame.
+    /// Simulation step in seconds for this frame.
     dt: f32,
-    /// Direction of the camera around the boat in radians, and its height as an angle. A
-    /// direction of 0 is right behind the boat.
+    /// Camera angles in radians. The first turns around the boat, starting directly behind
+    /// it. The second raises the camera above the horizontal.
     view_angles: vec2f,
-    /// Distance of the camera from the boat in metres.
+    /// Distance in metres from the camera to its target before lifting it above waves.
     view_distance: f32,
     /// Width of the picture divided by its height.
     aspect: f32,
@@ -29,13 +29,13 @@ public struct OceanScene {
     cloud_drift: vec2f,
     /// Share of the engine's force, from -1 to 1. Negative values reverse.
     throttle: f32,
-    /// Angle of the propeller in radians. Positive values turn the boat to the right.
+    /// Steering angle in radians. Positive values turn the boat right under forward power.
     rudder: f32,
 }
 
 /// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.
 public struct View {
-    /// From world space to clip space.
+    /// Matrix that maps world positions to clip coordinates for drawing.
     clip: mat4x4f,
     /// Unit vectors to the right, up and backwards in world space.
     axes: mat3x3f,
@@ -49,7 +49,8 @@ public struct View {
     old_foam_first: vec2i,
     /// The point near the boat that the camera looks at. It follows the waves only slowly.
     look_at: vec3f,
-    /// Direction along x and z that the camera counts as ahead. It follows the boat slowly.
+    /// Horizontal heading the camera follows as it gradually catches up with the boat's
+    /// turns.
     ahead: vec2f,
 }
 
@@ -73,7 +74,7 @@ public const repeat_time = 1200.0;
 public const foam_cells = 512;
 public const foam_spacing = 0.4;
 
-/// Returns the wind and water for the waves.
+/// Returns the scene's wind with 300 km of open water and Earth gravity.
 @must_use
 public fn open_sea(scene: OceanScene) -> OceanSea {
     return OceanSea(scene.wind, 300000.0, 9.81);

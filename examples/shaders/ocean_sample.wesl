@@ -1,4 +1,4 @@
-//! Read the ocean's textures.
+//! Sample the repeating ocean tiles at positions on the flat, undisturbed sea.
 
 import gale_physics::effects::ocean::OceanSurface;
 import nibe_gpu::math::interpolation::bilinear_vec3f;
@@ -23,8 +23,9 @@ fn load_smoothly(displacement: texture_2d_array<f32>, rest: vec2f, tile: u32, le
     );
 }
 
-/// Returns how far the water with the rest position `rest` has moved along x, y and z. Waves too
-/// short to show at `spacing` metres between samples are left out. Pass 0 for all waves.
+/// Returns the combined x, y and z displacement in metres at rest position `rest`. Set
+/// `spacing` to the distance between samples in metres to smooth out short waves. Pass 0 for
+/// full detail.
 @must_use
 public fn displacement_at(displacement: texture_2d_array<f32>, rest: vec2f, spacing: f32) -> vec3f {
     var total = vec3f(0.0);
@@ -45,14 +46,15 @@ public fn displacement_at(displacement: texture_2d_array<f32>, rest: vec2f, spac
     return total;
 }
 
-/// Returns the texture coordinates of `rest` in `tile`.
+/// Returns texture coordinates for `rest` in metres, with grid points aligned to texel
+/// centres.
 @must_use
 public fn tile_uv(rest: vec2f, tile: u32) -> vec2f {
     return rest / tiles[tile].size + 0.5 / f32(points);
 }
 
-/// Returns the slopes and stretch stored in one sample of the `slopes` and `details` textures. The
-/// displacement is zero.
+/// Returns slopes and stretch from matching samples of `slopes` and `details`. The result has
+/// zero displacement.
 @must_use
 public fn stored_surface(slopes: vec4f, details: vec4f) -> OceanSurface {
     return OceanSurface(vec3f(0.0), slopes.xy, vec3f(slopes.zw, details.x));

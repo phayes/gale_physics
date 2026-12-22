@@ -32,7 +32,7 @@ import package::ocean_scene::OceanScene;
 // The boat comes first, then the barrels.
 @group(0) @binding(1) var<storage, read_write> objects: array<FloatingState>;
 
-// The sea in the previous frame and now.
+// Compare the previous and current displacements to estimate water velocity.
 @group(0) @binding(2) var old_displacement: texture_2d_array<f32>;
 @group(0) @binding(3) var new_displacement: texture_2d_array<f32>;
 
@@ -40,10 +40,10 @@ const gravity = 9.81;
 const density = 1000.0;
 const longest_step = 1.0 / 120.0;
 
-// Returns the water at a fixed place, `share` of the way from the previous frame to now. Waves
-// shorter than twice `spacing` metres are left out.
+// Estimate water height and velocity at a fixed position. `share` runs from 0 in the previous
+// frame to 1 in the current frame. Smooth ripples shorter than about twice `spacing` metres.
 fn water_at(place: vec2f, spacing: f32, share: f32) -> FloatingWater {
-    // Search for the water that the waves have moved to this place.
+    // Work backwards from the target position to find where the water started.
     var rest = place;
     var before = vec3f(0.0);
     var now = vec3f(0.0);
@@ -95,7 +95,7 @@ fn step_boat() {
     objects[0] = boat;
 }
 
-// Returns a barrel's position around the boat, `distance` metres ahead.
+// Place a stationary barrel in a group centred `distance` metres ahead of the boat.
 fn new_barrel(index: u32, distance: f32) -> FloatingState {
     let boat = objects[0];
     let angle = 2.4 * f32(index) + 0.37 * scene.time;
@@ -105,7 +105,7 @@ fn new_barrel(index: u32, distance: f32) -> FloatingState {
     return FloatingState(vec3f(place.x, water_at(place, 0.5, 1.0).height, place.y), lying, vec3f(0.0), vec3f(0.0));
 }
 
-// Returns the load of the boat's side when it runs into a barrel.
+// Return the force the hull exerts on a barrel during a collision.
 fn bump(barrel: FloatingState) -> FloatingLoad {
     let boat = objects[0];
     let place = quat_rotate(quat_conjugate(boat.orientation), barrel.position - boat.position);
@@ -134,7 +134,7 @@ fn step_barrels(@builtin(local_invocation_index) i: u32) {
     }
     var barrel = objects[i + 1u];
 
-    // Put barrels that fall behind back into the water ahead.
+    // Move barrels more than 130 m away back into the group ahead of the boat.
     if scene.frame == 0u {
         barrel = new_barrel(i, 28.0);
     } else if distance(barrel.position.xz, objects[0].position.xz) > 130.0 {

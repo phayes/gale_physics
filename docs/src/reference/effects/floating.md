@@ -6,8 +6,9 @@
 
 Make boats, barrels and driftwood float, bob and tilt on moving water.
 
-Describe the object as a few boxes. Each step, find the height and velocity of the water at
-every box, add up the loads and move the object:
+Approximate the hull with boxes. At each step, sample the water height and velocity at
+each box's centre. Add up the forces and the turning effects they produce, then call
+`floating_step` once for the whole object.
 
 ```wesl
 import gale_physics::effects::floating::{
@@ -46,39 +47,45 @@ fn move_raft(state: FloatingState, dt: f32) -> FloatingState {
 ```
 
 Start at rest with `FloatingState(position, vec4f(0.0, 0.0, 0.0, 1.0), vec3f(0.0), vec3f(0.0))`.
-To drive a boat, add a `FloatingLoad` for its engine and rudder, which
-`floating_force_at` returns.
+To drive a boat, use `floating_force_at` for each push from the engine or rudder. Add
+these loads to the water's load before calling `floating_step`.
 
 Use metres, kilograms, seconds and radians. The y axis points up. The water isn't affected by
 the object, and objects don't collide with each other.
 
 ### Choose the boxes
 
-An object only tilts with the waves if its boxes lie in different places. Use at least two
-along and two across, and more along a long hull. Together, the boxes should have the volume
-of the hull. The object floats if it weighs less than that much water.
+Spread the boxes out so waves can lift one end or side more than the other. Use at least
+two boxes along the hull and two across it. Add more along a long hull. Match the total
+volume of the boxes to the hull's volume. The object floats if it weighs less than that
+volume of water.
 
-Drag acts at the centre of each box, so it doesn't slow an object that turns around a line
-through all the centres. Damping does. Give every box some damping, or rocking may last
-forever and even grow in waves.
+Drag acts at each box's centre. If all the centres lie on one line, drag can't slow
+rotation around that line. Give every box some damping to keep the rocking from continuing
+indefinitely or growing in waves.
 
-A boat rights itself when its centre of mass is low or its hull is wide. If it rolls over,
-move the boxes up, which lowers the centre of mass, or spread them out.
+A wide hull and a low centre of mass help a boat return upright. If it rolls over, spread
+the boxes farther apart or raise them relative to the centre of mass.
 
 ### Choose the step
 
-Use a fixed step, such as 1/120 of a second. An object that bobs at `w` radians per
-second needs a step well below `2 / w`. Beyond that it shoots out of the water. For an
-upright object of mass `m` whose boxes cover an area `A` seen from above,
-`w = sqrt(density * gravity * A / m)`. The raft above bobs at 7 radians per second, so
-1/120 s is safe. Rocking is usually up to twice as fast as bobbing. Light, flat objects
-need the shortest steps.
+Start with a fixed step of 1/120 of a second. Light, flat objects need especially short
+steps. Check both bobbing and resistance to motion.
 
-Drag and damping slow an object at a rate of about `drag * speed / (2 * length) + damping` per
-second, where `length` is the side of the box along the movement. Keep `dt` times this rate
-below 0.3, or drag can throw the object back. If the boxes could displace several times the
-object's mass, the rate is that many times higher. Take care with thin plates that slam into the
-water flat: at 6 m/s, a side of 1 cm has a rate of 300 per second.
+For bobbing at `w` radians per second, keep `dt` well below `2 / w` seconds. A longer step
+can launch the object out of the water. For an upright object of mass `m` in kg, let `A`
+be the area its boxes cover from above in m².
+Estimate `w` as `sqrt(density * gravity * A / m)`. The raft above bobs at about 7 radians
+per second, so 1/120 s is safe. Rocking is usually up to twice as fast.
+
+Estimate the slowing rate per second for each axis.
+Use `drag * speed / (2 * length) + damping` with speed relative to the water in m/s and
+box length along that axis in metres. If the boxes can displace several times the object's
+mass in water, multiply the rate by that factor.
+
+Keep `dt` times the rate below 0.3. Otherwise drag can reverse the motion. Watch for thin
+plates hitting the water flat. At 6 m/s, a 1 cm thickness and a drag coefficient of 1 give
+a drag rate of 300 per second before the mass adjustment.
 
 ## Structs
 
@@ -97,12 +104,13 @@ Where a floating object is and how it moves.
 
 - `position` Position of the centre of mass in metres.
 
-- `orientation` Unit quaternion that turns the object's own axes into the scene's. Start with
-  `vec4f(0.0, 0.0, 0.0, 1.0)` for an upright object.
+- `orientation` Orientation as a unit quaternion. It rotates the object's local axes into the scene's
+  axes. Start with `vec4f(0.0, 0.0, 0.0, 1.0)` for an upright object.
 
 - `velocity` Velocity of the centre of mass in m/s.
 
-- `spin` Rotation in radians per second. The vector points along the axis of rotation in the scene.
+- `spin` The direction gives the rotation axis in the scene. The length gives the speed in
+  radians per second.
 
 ### `FloatingBody`
 
@@ -117,9 +125,10 @@ How hard an object is to move and turn.
 
 - `mass` Mass in kg. Must be positive.
 
-- `inertia` Moment of inertia around the object's own x, y and z axes in kg m². Each must be positive.
-  For a solid box of size `s`, use `mass / 12 * vec3f(s.y * s.y + s.z * s.z, s.x * s.x + s.z *
-  s.z, s.x * s.x + s.y * s.y)`. A larger value makes the object tilt more slowly.
+- `inertia` Resistance to turning about each local axis, in kg m². Each moment of inertia must be
+  positive. Larger values make the object harder to turn. For a uniform solid box,
+  multiply `mass / 12` by the sum of the squares of the other two side lengths. For
+  example, use `mass / 12 * (s.y * s.y + s.z * s.z)` for the x axis.
 
 ### `FloatingPart`
 
@@ -138,12 +147,12 @@ One box of an object's hull.
 
 - `size` Lengths of the sides in metres along the object's own axes, each from 0.001 to 1000.
 
-- `drag` Resistance of the water to movement along each of the object's own axes. About 1 suits a
-  blunt side, and 0.05 a sleek bow. Must be nonnegative.
+- `drag` Drag coefficient along each local axis. Use nonnegative values. Try 1 for a blunt side
+  and 0.05 for a streamlined bow.
 
-- `damping` Share of the box's movement along each of the object's own axes that the water would stop
-  per second, if the box had the weight of water. This calms bobbing and rocking. Must be
-  nonnegative. Try 1, and 0.05 along the length of a boat, so that it glides.
+- `damping` Damping rate per second along each local axis, assuming the box has the same density
+  as water. Damping reduces bobbing and rocking. Use nonnegative values. Try 1 for most
+  axes and 0.05 along a boat's length to let it glide.
 
 ### `FloatingWater`
 
@@ -154,7 +163,7 @@ public struct FloatingWater {
 }
 ```
 
-The water at one place.
+Water conditions at the horizontal position of a box's centre.
 
 - `height` Height of the surface in metres.
 
@@ -169,11 +178,11 @@ public struct FloatingLoad {
 }
 ```
 
-A push and a twist on an object.
+A force and its turning effect on the object, both in scene coordinates.
 
 - `force` Force in newtons.
 
-- `torque` Turning force around the centre of mass in N m, along the axes of the scene.
+- `torque` Torque about the centre of mass in newton metres (N m).
 
 ## Functions
 
@@ -184,7 +193,8 @@ A push and a twist on an object.
 public fn floating_part_position(state: FloatingState, part: FloatingPart) -> vec3f
 ```
 
-Returns the position of the centre of a box in the scene. Look up the water there.
+Returns the box centre in scene coordinates, in metres. Sample the water at its x and z
+coordinates.
 
 ### `floating_force_at`
 
@@ -193,8 +203,9 @@ Returns the position of the centre of a box in the scene. Look up the water ther
 public fn floating_force_at(offset: vec3f, force: vec3f) -> FloatingLoad
 ```
 
-Returns the load of a `force` in newtons that acts at `offset`. Pass the offset in metres from
-the centre of mass and the force along the scene's axes.
+Returns the force and torque from a push at `offset`. Measure `offset` in metres from the
+centre of mass to the point of application. Express both `offset` and `force` along the
+scene's axes. Use newtons for `force`.
 
 ### `floating_load_add`
 
@@ -203,7 +214,7 @@ the centre of mass and the force along the scene's axes.
 public fn floating_load_add(a: FloatingLoad, b: FloatingLoad) -> FloatingLoad
 ```
 
-Returns the sum of two loads.
+Returns the combined force and torque of two loads on the same object.
 
 ### `floating_part_load`
 
@@ -218,16 +229,19 @@ public fn floating_part_load(
 ) -> FloatingLoad
 ```
 
-Returns the load of the water on one box: buoyancy, drag and damping.
+Returns the force and torque the water exerts on one box. Buoyancy lifts the box. Drag and
+damping resist motion relative to the water. A box above the water gets no load.
 
-Pass the water at `floating_part_position`, its `density` in kg per cubic metre (about 1000)
-and the acceleration of `gravity` in m/s², 9.81 on Earth. A box above the water has no load.
+Sample `water` at `floating_part_position`. Pass the water's `density` in kg per cubic
+metre (about 1000) and `gravity` in m/s² (9.81 on Earth).
 
-The surface counts as level across the box. Buoyancy is exact for a box with its sides
-upright. For a tilted, partly submerged box it is an estimate, off by up to 5% of the lift of the
-whole box. A single box that is half under water also rights itself too strongly: by half for a
-box several times wider than tall, and by more for a narrower one, which can stay upright where a
-real one would tip over. Build an object from several boxes across its width to avoid this.
+The calculation treats the water as level across the box. Lift is exact for an upright
+box. For a tilted box partly under water, the error can reach 5% of the lift when fully
+submerged.
+
+A single half-submerged box tends to return upright too strongly. For a box several times
+wider than it is tall, the turning effect is about 50% too strong. A narrower box can stay
+upright when it should tip over. Use several boxes across the hull to reduce this error.
 
 ### `floating_step`
 
@@ -242,9 +256,10 @@ public fn floating_step(
 ) -> FloatingState
 ```
 
-Returns the object after `dt` seconds under `load`, the sum of all loads except its weight.
-`gravity` is the acceleration of gravity in m/s², positive for a downward pull.
+Returns the object's new position, orientation, velocity and spin after `dt` seconds.
+Combine all loads except weight in `load`. The step applies gravity separately. Pass
+`gravity` in m/s², positive for a downward pull.
 
-Use short, fixed steps, and never negative ones. The module introduction explains how to choose
-them. An object that turns by more than a quarter of a radian per step slowly gains or loses
-energy.
+Use short, fixed steps with `dt` at least 0. See the module introduction for how to choose
+a step. Turning more than a quarter of a radian per step can cause a gradual gain or loss
+of energy.

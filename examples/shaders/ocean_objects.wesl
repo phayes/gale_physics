@@ -1,6 +1,6 @@
 //! Draw the ocean demo's boat and barrels.
 //!
-//! Every instance is one curved sheet of `sheet_size` cells, or one box.
+//! Each instance draws a box or a curved surface divided into a `sheet_size` grid.
 
 import gale_physics::effects::floating::FloatingState;
 import nibe_gpu::math::consts::tau;
@@ -62,7 +62,7 @@ struct Point {
     @location(4) @interpolate(flat) colour: vec3f,
 }
 
-// Kinds of surface. Boxes come last.
+// The boat's first five instances draw curved surfaces. The remaining ones draw boxes.
 const kind_hull = 0u;
 const kind_transom = 1u;
 const kind_deck = 2u;
@@ -73,7 +73,7 @@ const kind_barrel = 100u;
 
 // Returns a point on a curved sheet. `uv` runs from 0 to 1 in both directions.
 fn sheet_point(kind: u32, uv: vec2f) -> vec3f {
-    // Crowd the points at the bow, where the hull bends most.
+    // Place vertices closer together near the bow to follow its tight curve.
     let z = half_length * (2.0 * pow(uv.x, 1.4) - 1.0);
     let heights = hull_heights(z);
     let side = 2.0 * uv.y - 1.0;
@@ -111,7 +111,7 @@ fn sheet_point(kind: u32, uv: vec2f) -> vec3f {
     }
 }
 
-// Returns a corner of one of a box's twelve triangles, with its normal.
+// Return the position and face normal at one vertex of the box's twelve triangles.
 fn box_point(vertex: u32) -> array<vec3f, 2> {
     let face = vertex / 6u;
     let axis = face / 2u;
@@ -217,7 +217,7 @@ fn paint_object(point: Point) -> @location(0) vec4f {
     let up = 0.5 + 0.5 * normal.y;
     let from_sky = mix(vec3f(0.05, 0.09, 0.11), clear_sky(vec3f(0.0, 1.0, 0.0), scene.storm) + 0.25 * fair + 0.10, up);
 
-    // Little sky reaches the floor of the boat.
+    // Darken the deck where the sides of the boat block the sky.
     let is_deck = point.kind == kind_deck;
     let open = select(1.0, mix(1.0, 0.55, smoothstep(-1.1, -0.9, point.own.z)), is_deck);
     var light = colour * (from_sun * open + from_sky * open);

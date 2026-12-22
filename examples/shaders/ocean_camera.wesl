@@ -1,4 +1,4 @@
-//! Place the ocean demo's camera behind the boat, and the grid of foam around it.
+//! Follow the boat with the camera and keep the foam grid centred on the camera.
 
 import gale_physics::effects::floating::FloatingState;
 import nibe_gpu::transforms::frame::look_at_basis;
@@ -21,7 +21,8 @@ fn height_at(place: vec2f) -> f32 {
     return displacement_at(displacement, rest, 0.5).y;
 }
 
-// Returns the share of the way to go this frame to cover 63% of it in `seconds`.
+// Return the fraction of the remaining gap to close this frame. After `seconds`, about 63% of
+// the initial gap closes for a fixed target. Snap to the target on the first frame.
 fn ease(seconds: f32) -> f32 {
     return select(1.0 - exp(-scene.dt / seconds), 1.0, scene.frame == 0u);
 }

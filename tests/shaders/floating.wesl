@@ -1,4 +1,4 @@
-// Move a row of barrels on a slow swell, with the wind pushing at the top of each.
+// Advance each barrel by one step on a slow swell. Apply the wind at the top of the barrel.
 
 import gale_physics::effects::floating::{
     FloatingBody,

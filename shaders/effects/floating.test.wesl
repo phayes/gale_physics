@@ -1,5 +1,5 @@
-// Loads are worked out by hand where the comment shows how. The others come from a separate
-// calculation in double precision.
+// The comments show the hand calculations where available. Other expected loads come from an
+// independent calculation in double precision.
 
 import gale_physics::effects::floating::{
     FloatingBody,
@@ -27,10 +27,10 @@ fn tilted(angle: f32) -> vec4f {
     return vec4f(0.0, 0.0, sin(0.5 * angle), cos(0.5 * angle));
 }
 
-// The box is 2 m wide, 1 m tall and 3 m long, and its centre is 0.2 m under water, so 0.7 of it is
-// submerged: 4.2 tonnes of water, or 41202 N. It lies 0.5 m along x and 0.3 m along z from the
-// centre of mass, so the torque is (-0.3, 0, 0.5) times that. The same box in the air or far
-// under water has none or all of its lift.
+// The 2 by 1 by 3 m box has its centre 0.2 m below the surface. With 70% submerged, it
+// displaces 4.2 tonnes of water for 41,202 N of lift. The offsets of 0.5 m along x and 0.3 m
+// along z give a torque of (-0.3, 0, 0.5) times the lift. The dry box has no lift. Fully
+// submerged, it displaces 6 tonnes.
 @expects(vec4(true))
 fn test_floating_upright_box() -> vec4<bool> {
     let part = FloatingPart(vec3f(0.5, -0.2, 0.3), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
@@ -45,8 +45,9 @@ fn test_floating_upright_box() -> vec4<bool> {
     );
 }
 
-// After a quarter turn around z, the box stands 2 m tall and its centre is 0.4 m above the
-// centre of mass. Water 0.9 m high covers 0.75 of it.
+// A quarter turn around z makes the box 2 m tall and raises its centre 0.4 m above the centre
+// of mass. The surface is 0.9 m above the centre of mass, so 1.5 m of the box is under water
+// (75%).
 @expects(vec3(true))
 fn test_floating_box_on_its_side() -> vec3<bool> {
     let state = at_rest(vec3f(1.0, 2.0, 3.0), tilted(1.5707963));
@@ -59,10 +60,9 @@ fn test_floating_box_on_its_side() -> vec3<bool> {
     );
 }
 
-// A box of 2 by 1 by 3 m tilts by 0.05 radians with 0.2 m under water along its middle. The exact
-// centre of the submerged shape is 0.0634 m to the lower side, where buoyancy turns the box
-// upright again. The estimate is within a tenth of that, and within 1% of the exact lift of
-// 11772 N.
+// Tilt the 2 by 1 by 3 m box by 0.05 radians. At the middle, 0.2 m is under water. The centre
+// of the submerged volume shifts 0.0634 m toward the lower side, so lift turns the box
+// upright. Allow 10% error in the offset and 1% in the lift of 11,772 N.
 @expects(vec2(true))
 fn test_floating_tilted_box_rights_itself() -> vec2<bool> {
     let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
@@ -73,8 +73,8 @@ fn test_floating_tilted_box_rights_itself() -> vec2<bool> {
     );
 }
 
-// Returns the work in joules that buoyancy does on a box while it moves in a straight line from
-// one tilt and height to another.
+// Estimate the work done by buoyancy in joules. Vary tilt in radians and height in metres
+// linearly between the two endpoints.
 fn buoyancy_work(start: vec2f, end: vec2f) -> f32 {
     let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
     let step = (end - start) / 200.0;
@@ -87,8 +87,8 @@ fn buoyancy_work(start: vec2f, end: vec2f) -> f32 {
     return work;
 }
 
-// Raise a tilted box, straighten it, lower it and tilt it again. Buoyancy may not gain energy on
-// the way round, though it does thousands of joules of work on the way up.
+// Raise a tilted box, straighten it, lower it and tilt it again. Buoyancy does thousands of
+// joules of work on the way up, but the net work over the entire trip should be near zero.
 @expects(vec2(true))
 fn test_floating_buoyancy_creates_no_energy() -> vec2<bool> {
     let up = buoyancy_work(vec2f(0.8, 0.0), vec2f(0.8, 0.25));
@@ -98,8 +98,8 @@ fn test_floating_buoyancy_creates_no_energy() -> vec2<bool> {
     return vec2(up > 5000.0, abs(up + back) < 2.0);
 }
 
-// Returns the energy of a long object after it tumbles freely for 10 s, and the most that it spun
-// around its z axis.
+// Return the rotational energy in joules after 10 s of free tumbling and the highest spin in
+// rad/s about the object's own z axis during that time.
 fn tumble(spin: vec3f) -> vec2f {
     let body = FloatingBody(1.0, vec3f(1.0, 10.0, 10.0));
     var state = FloatingState(vec3f(0.0), upright, vec3f(0.0), spin);
@@ -128,9 +128,9 @@ fn test_floating_step_keeps_energy() -> vec4<bool> {
     );
 }
 
-// The same box turned by the rotation vector (0.2, 0, 0.3), 0.4 m above the water. Counting which of
-// four million points of the box are submerged gives a lift of 8527 N, and torques of -4904 N m around
-// x and -2631 N m around z. The lift may be off by 5% of that of the whole box, 58860 N.
+// Rotate a 2 by 1 by 3 m box by the vector (0.2, 0, 0.3) radians with its centre 0.4 m above
+// water. Sampling four million points gives 8527 N of lift and torques of -4904 N m about x
+// and -2631 N m about z. Allow 5% of the fully submerged lift of 58,860 N as error.
 @expects(vec2(true))
 fn test_floating_box_tilted_both_ways() -> vec2<bool> {
     let state = at_rest(vec3f(0.0, 0.4, 0.0), vec4f(0.09945921, 0.0, 0.14918882, 0.98379396));
@@ -142,8 +142,8 @@ fn test_floating_box_tilted_both_ways() -> vec2<bool> {
     );
 }
 
-// The raft from the module's introduction has both boxes on its x axis. Its damping still stops it
-// from pitching around that axis. After 20 s, the bow has gone down and it has come to rest.
+// Both box centres lie on the raft's x axis, so drag alone can't stop pitching. Check that
+// the bow dips below level and damping brings the raft back to level within 20 s.
 @expects(vec2(true))
 fn test_floating_raft_stops_pitching() -> vec2<bool> {
     let body = FloatingBody(1200.0, vec3f(925.0, 1300.0, 425.0));
@@ -162,8 +162,8 @@ fn test_floating_raft_stops_pitching() -> vec2<bool> {
     return vec2(lowest < -0.02, abs(bow) < 2e-3 && length(state.spin) < 5e-3);
 }
 
-// A turned, moving and spinning box deep in a current. The lift, drag and damping of small pieces of
-// the box were added up separately.
+// The box moves and spins while fully submerged in a current. The reference calculation adds
+// the lift, drag and damping on small pieces of the box separately.
 @expects(vec2(true))
 fn test_floating_drag_in_a_current() -> vec2<bool> {
     let state = FloatingState(
@@ -180,7 +180,8 @@ fn test_floating_drag_in_a_current() -> vec2<bool> {
     );
 }
 
-// A force of 3 N along z, 2 m along x from the centre of mass, turns it by -6 N m around y.
+// Applying 3 N along z at an offset of 2 m along x gives -6 N m of torque about y. Add this
+// to the second load.
 @expects(vec2(true))
 fn test_floating_force_at() -> vec2<bool> {
     let load = floating_load_add(
@@ -190,9 +191,10 @@ fn test_floating_force_at() -> vec2<bool> {
     return vec2(all(load.force == vec3f(1.0, 2.0, 7.0)), all(load.torque == vec3f(5.0, -5.0, 7.0)));
 }
 
-// Half a second of 40 N on 10 kg, less gravity of 3 m/s², changes the velocity by (2, -1.5, 0). The
-// object moves with its new velocity. A torque of 8 N m around y on 4 kg m² gives a spin of
-// 1 rad/s, so it turns by half a radian.
+// A 40 N push along x accelerates 10 kg at 4 m/s². Gravity pulls down at 3 m/s². After 0.5 s
+// the velocity changes by (2, -1.5, 0) m/s. The step uses the new velocity to move. With
+// inertia of 4 kg m² about y, 8 N m of torque gives 1 rad/s after 0.5 s and a turn of half a
+// radian.
 @expects(vec4(true))
 fn test_floating_step() -> vec4<bool> {
     let state = FloatingState(vec3f(1.0, 2.0, 3.0), upright, vec3f(1.0, 0.0, 0.0), vec3f(0.0));
@@ -268,8 +270,9 @@ fn test_floating_longest_step() -> vec2<bool> {
     return vec2(safe.x < 0.09 && safe.y > 0.11 && 0.2 > safe.y, too_long.y > 0.5);
 }
 
-// Returns how upright a boat is after it starts with a tilt of 0.5 radians: 1 when level, and
-// below 0 when it has rolled over. `keel` is the height of the hull above the centre of mass.
+// Start the boat tilted by 0.5 radians. Return the vertical component of its up direction
+// after `seconds`. A level boat gives 1 and a capsized boat gives a negative value. `keel`
+// measures the hull centre's height above the centre of mass in metres.
 fn right_after(keel: f32, seconds: u32) -> f32 {
     let body = FloatingBody(1200.0, vec3f(1100.0, 1300.0, 400.0));
     var state = at_rest(vec3f(0.0, -keel, 0.0), tilted(0.5));
@@ -284,16 +287,16 @@ fn right_after(keel: f32, seconds: u32) -> f32 {
     return quat_rotate(state.orientation, vec3f(0.0, 1.0, 0.0)).y;
 }
 
-// With the weight 0.3 m below the middle of the hull the boat rights itself, and with the weight
-// 0.5 m above it the boat rolls over.
+// The boat rights itself when its centre of mass is 0.3 m below the hull centre. It rolls
+// over when the centre of mass is 0.5 m above it.
 @expects(vec2(true))
 fn test_floating_rights_itself_or_rolls_over() -> vec2<bool> {
     return vec2(right_after(0.3, 20u) > 0.999, right_after(-0.5, 20u) < 0.0);
 }
 
-// A box of 1000 kg and 2 m³, half under water, displaces its own mass. With drag 1 and no damping
-// its speed v along its 2 m side falls as dv/dt = -v² / 4, from 2 m/s to 1 m/s in 2 s. In a current of
-// 2 m/s a resting box picks up the same speed.
+// Half of the 2 m³ box displaces 1000 kg of water, equal to the box's mass. With drag 1 and
+// no damping, speed along the 2 m side follows `dv/dt = -v² / 4`. It falls from 2 to 1 m/s in
+// 2 s. In a 2 m/s current the same relative slowdown brings a resting box to 1 m/s.
 @expects(vec2(true))
 fn test_floating_drag_slows_and_carries() -> vec2<bool> {
     let body = FloatingBody(1000.0, vec3f(200.0, 400.0, 400.0));

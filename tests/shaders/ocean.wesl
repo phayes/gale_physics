@@ -1,5 +1,5 @@
-// Run a complete sea of three tiles in storage buffers: prepare the waves, add them up along
-// rows and columns, then write the normal and foam of every grid point.
+// Build three ocean tiles in storage buffers. Set up the waves, sum them along rows and
+// columns, then write the surface normal and foam coverage for each output point.
 
 public import workgroup::context::WORKGROUP_SIZE;
 import gale_physics::effects::ocean::{

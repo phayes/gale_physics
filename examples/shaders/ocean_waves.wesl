@@ -1,4 +1,5 @@
-//! Prepare the waves of the ocean demo and add them up for the current time.
+//! Build the ocean surface from wind-driven waves. Run `start_waves` when the wind changes,
+//! then `add_rows` and `add_columns` in that order every frame.
 
 public import workgroup::context::WORKGROUP_SIZE;
 import gale_physics::effects::ocean::{ocean_fields, ocean_start, ocean_surface};
@@ -10,9 +11,9 @@ import workgroup::context::WorkgroupContext;
 @group(0) @binding(1) var<storage, read_write> starts: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> sums: array<mat4x2f>;
 
-// The finished surface, with one layer per tile. `displacement` holds the movement along x, y and
-// z. `slopes` holds the two slopes and the stretch along x and z. `details` holds the stretch
-// across, and the squared slope, which tells smaller copies how rough the water was.
+// Each texture has one layer per tile. `displacement` stores movement along x, y and z.
+// `slopes` stores both height slopes and the stretch along x and z. `details` stores the
+// crosswise stretch and squared slope so smaller copies retain information about roughness.
 @group(0) @binding(3) var displacement: texture_storage_2d_array<rgba32float, write>;
 @group(0) @binding(4) var slopes: texture_storage_2d_array<rgba16float, write>;
 @group(0) @binding(5) var details: texture_storage_2d_array<rgba16float, write>;
@@ -27,8 +28,8 @@ fn start_waves(@builtin(global_invocation_id) id: vec3u) {
     starts[entry(id.xy, id.z)] = ocean_start(id.xy, tiles[id.z], open_sea(scene));
 }
 
-// Transform one row or column. Each invocation holds four of its points, and each point
-// four sums.
+// Transform one row or column together. Each invocation handles four points and computes four
+// sums per point.
 fn add_line(line: ptr<function, array<mat4x2f, 4>>, ctx: WorkgroupContext) {
     for (var field = 0u; field < 4u; field++) {
         let waves = mat4x2f((*line)[0][field], (*line)[1][field], (*line)[2][field], (*line)[3][field]);

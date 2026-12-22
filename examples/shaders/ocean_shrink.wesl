@@ -1,4 +1,5 @@
-//! Make half-size copies of the ocean's textures, so distant water doesn't shimmer.
+//! Average each 2 by 2 block into one texel. These half-size copies reduce shimmer on distant
+//! water.
 
 @group(0) @binding(0) var source: texture_2d_array<f32>;
 @group(0) @binding(1) var displacement: texture_storage_2d_array<rgba32float, write>;

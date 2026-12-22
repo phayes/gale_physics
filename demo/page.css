@@ -1,4 +1,4 @@
-/* The layout shared by the demo pages: a scene that fills the window, with controls over it. */
+/* Fill the window with the scene and place the controls over it. */
 
 :root { color-scheme: dark; font: 14px/1.5 system-ui, sans-serif; }
 html, body { margin: 0; height: 100%; background: #99b8d1; overflow: hidden; }
@@ -36,15 +36,14 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { #loading span::before { animation-duration: 6s; } }
 
-/* With `?embed` in the address, scale the controls to fit a small window. Let a finger
-   scroll the page that holds the demo. */
+/* With `?embed`, shrink the controls and let vertical swipes scroll the surrounding page. */
 .embed canvas { touch-action: pan-y; }
 .embed form, .embed #loading { zoom: 0.65; }
 
 /* Hints that only apply when the demo fills the window. */
 .embed .wide { display: none; }
 
-/* A phone has no room for the controls, so show only the messages. */
+/* In embedded demos up to 500px wide, hide the controls but keep messages visible. */
 @media (max-width: 500px) {
   .embed form { width: auto; right: 16px; }
   .embed form:not(:has(#message:not(:empty), #notice:not(:empty))) { display: none; }

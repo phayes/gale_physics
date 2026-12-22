@@ -59,7 +59,7 @@ async function main() {
     ...names.map((name) => loadShader(device, name)),
   ]);
 
-  // The four passes over the waves share one layout, so they can share a bind group.
+  // Wave setup and the row and column transforms share a layout and bind group.
   const wavesLayout = device.createBindGroupLayout({
     entries: [
       { buffer: { type: 'uniform' } },
@@ -71,7 +71,8 @@ async function main() {
     ].map((entry, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, ...entry })),
   });
 
-  // Vertices and fragments read the same bindings. 32-bit textures can't be filtered.
+  // Both shader stages share these bindings. The shader interpolates the 32-bit
+  // displacement samples itself.
   const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
   const drawLayout = device.createBindGroupLayout({
     entries: [
@@ -139,7 +140,7 @@ async function main() {
   const starts = buffer('starts', TILES * POINTS * POINTS * 16, GPUBufferUsage.STORAGE);
   const sums = buffer('sums', TILES * POINTS * POINTS * 32, GPUBufferUsage.STORAGE);
 
-  // Every texture has a full set of smaller copies, down to one texel.
+  // Give each surface texture a chain of smaller copies down to one texel per tile.
   const levels = Math.log2(POINTS) + 1;
   const surfaceTexture = (label, textureFormat) => device.createTexture({
     label,
@@ -149,7 +150,8 @@ async function main() {
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
   });
 
-  // Floating objects need the sea of the previous frame too, to find how fast the water moves.
+  // Keep both frames so floating objects can estimate water velocity from the change in
+  // displacement.
   const displacements = [0, 1].map((i) => surfaceTexture(`displacement ${i}`, 'rgba32float'));
   const slopes = surfaceTexture('slopes', 'rgba16float');
   const details = surfaceTexture('details', 'rgba16float');
@@ -172,8 +174,8 @@ async function main() {
     )),
   });
 
-  // Displacement and foam are written to the first and second texture in turn. Each of these pairs
-  // has the bind group for writing to texture `now` at index `now`.
+  // Alternate between two textures for displacement and two for foam. Select bind group
+  // `now` to write this frame's results while keeping the previous frame available.
   const wavesGroups = displacements.map((displacement) => group(wavesLayout, [
     sceneBuffer, starts, sums, oneLevel(displacement, 0), oneLevel(slopes, 0), oneLevel(details, 0),
   ]));
@@ -233,7 +235,7 @@ async function main() {
     }, { passive: false });
   }
 
-  // Steer with the arrow keys or WASD. A held key must not stick when the page loses the keyboard.
+  // Steer with the arrow keys or WASD. Clear held keys when the window loses focus.
   const STEERING = {
     ArrowUp: 'ahead', KeyW: 'ahead', ArrowDown: 'back', KeyS: 'back', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   };
@@ -248,7 +250,8 @@ async function main() {
   addEventListener('keyup', (event) => held.delete(event.code));
   addEventListener('blur', () => held.clear());
 
-  // Ease the engine and rudder to the held keys. Without a helmsman, cruise in a wide circle.
+  // Adjust throttle and steering gradually. Cruise in a wide circle at startup and
+  // after more than 8 seconds without steering input.
   function steer(dt) {
     const wants = (direction) => Number([...held].some((code) => STEERING[code] === direction));
     helm.idleSeconds = held.size > 0 ? 0 : helm.idleSeconds + dt;
@@ -354,7 +357,7 @@ async function main() {
         storeOp: 'discard',
       }],
 
-      // Depth is 1 at the camera and 0 at infinity.
+      // Reversed depth runs from 1 at the near plane towards 0 at infinity.
       depthStencilAttachment: { view: depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
       timestampWrites: timer?.writes(2),
     });
