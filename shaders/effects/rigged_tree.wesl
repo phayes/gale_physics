@@ -124,12 +124,23 @@
 //!
 //! ### Memory
 //!
-//! A tree needs 7 words of `workgroup::scratch` per point, more than the default of 4 per
-//! invocation. Raise the scratch size to at least 7 words per point. If the tree does not
-//! fit, `rigged_tree_ok` is false and `workgroup::scratch::scratch_report_exhaustion` reports
-//! how many words are missing.
+//! Scratch is temporary memory shared by the workgroup. From `rigged_tree_begin` to
+//! `rigged_tree_end`, a tree of `count` points holds `7 * count` four-byte words at the
+//! stack end of `workgroup::scratch`. Allow extra space for anything else using scratch
+//! at the same time.
 //!
-//! These functions need the WGSL language feature `unrestricted_pointer_parameters`.
+//! The default of 4 words per invocation is enough if only the tree uses scratch and the
+//! workgroup has at least 1.75 invocations per point. For example, 32 points fit in
+//! a workgroup of 64. If the default is too small, raise `SCRATCH_SIZE` (in words) when
+//! creating the pipeline.
+//!
+//! WebGPU guarantees 16 KB of memory per workgroup. The tree uses 896 bytes for 32 points
+//! or 7 KB for the maximum of 256 points.
+//!
+//! If the tree does not fit, `rigged_tree_ok` returns false and the springs stay unchanged.
+//! Call `workgroup::scratch::scratch_report_exhaustion` to record the largest shortfall in words.
+//!
+//! The shader compiler must support the WGSL language feature `unrestricted_pointer_parameters`.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import gale_physics::dynamics::spring::{SpringParams, anchored_spring_step_vec3f};
