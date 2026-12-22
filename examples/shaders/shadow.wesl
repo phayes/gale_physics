@@ -83,7 +83,7 @@ fn find_blockers(scene: Scene, point: vec3f, light_distance: f32) -> Blockers {
 
     // Combine the parts of the ray inside the boxes it hits.
     var blockers = Blockers(
-        capsule.x <= capsule.y,
+        campfire.shadow_radius > -campfire.light_radius && capsule.x <= capsule.y,
         scene.has_rock != 0u && rock.x <= rock.y,
         scene.has_pond != 0u && pond.x <= pond.y,
         light_distance,
@@ -108,7 +108,7 @@ fn find_blockers(scene: Scene, point: vec3f, light_distance: f32) -> Blockers {
 fn blocker_distance(scene: Scene, blockers: Blockers, point: vec3f) -> f32 {
     var nearest = 1e9;
     if blockers.capsule {
-        nearest = sdf_capsule_3d(point, scene.capsule_a, scene.capsule_b, campfire.shadow_radius);
+        nearest = sdf_capsule_3d(point, scene.capsule_a, scene.capsule_b, 0.0) - campfire.shadow_radius;
     }
     if blockers.rock {
         nearest = min(nearest, rock_surface(point).distance);
