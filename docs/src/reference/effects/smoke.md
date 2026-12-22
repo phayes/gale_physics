@@ -64,7 +64,8 @@ distance from the centre at which the smoke is 37% as dense as at the centre.
 
 `start_width` is the size at release. `spread` is how fast the smoke mixes with the air, in square
 metres per second. Use about 0.002 for a candle in a still room and 0.005 to 0.05 outdoors. All
-three must be nonnegative.
+three must be from 0 to 10,000. With a `start_width` of 0, a new puff has no size yet and can't be
+drawn.
 
 ### `smoke_length`
 
@@ -74,9 +75,10 @@ public fn smoke_length(width: f32, gap: f32) -> f32
 ```
 
 Returns the size of a puff along the trail, in metres. Puffs of this size that are `gap` metres
-apart merge into a smooth trail, with a density that varies by less than 2% along it.
+apart merge into a smooth trail. Its density stays within 4% of the average, even if you draw each
+puff only out to twice its size.
 
-`width` is the result of `smoke_width`. Both must be nonnegative.
+`width` is the result of `smoke_width`. Both must be from 0 to 10,000.
 
 ### `smoke_optical_depth`
 
@@ -93,4 +95,5 @@ spread out thinly. It must be nonnegative. A campfire that releases 13 puffs of 
 gives a clearly visible trail.
 
 `size` is the size of the puff along the trail and across it, from `smoke_length` and
-`smoke_width`. Both must be positive. Measure `offset` along the same two directions.
+`smoke_width`. Both must be from 0.0001 to 10,000. Measure `offset` along the same two directions,
+up to 10,000 metres.

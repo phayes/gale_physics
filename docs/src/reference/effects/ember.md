@@ -27,37 +27,19 @@ fn glow(temperature: f32) -> vec3f {
 
 ### Pops
 
-Burning wood pops at random moments and throws out a burst of embers. Keep one `PopState` for
-each fire and update it once per step, before its embers. Start a burst for each pop. You can
-also use the count to brighten the fire or play a sound.
+Burning wood pops at random moments and throws out a burst of embers. Draw the number of pops once
+per step for each fire, before updating its embers, and start a burst for each. You can also use
+the number to brighten the fire or play a sound.
 
 ```wesl
-import gale_physics::effects::ember::{PopState, pop_step};
 import nibe_gpu::hash::integer::hash_combine;
+import nibe_gpu::rand::distribution::poisson;
 
-// Pop twice a second on average.
-fn crackle(pops: PopState, fire: u32, step: u32, dt: f32) -> PopState {
-    return pop_step(pops, 2.0, dt, hash_combine(fire, step));
+// Pop twice a second on average, whatever the length of the step.
+fn pops(fire: u32, step: u32, dt: f32) -> u32 {
+    return poisson(hash_combine(fire, step), 2.0 * dt);
 }
 ```
-
-## Structs
-
-### `PopState`
-
-```wesl
-public struct PopState {
-    wait: f32,
-    count: u32
-}
-```
-
-Tracks when a fire pops next. A zeroed state pops in its first step.
-
-- `wait` Time until the next pop, counted in average gaps between pops. A value of 1 at two pops
-  per second means half a second.
-
-- `count` Number of pops in the last step, at most 8.
 
 ## Functions
 
@@ -120,27 +102,3 @@ to 6500 K.
 
 Objects below 800 K return 0, because they are too dim to see beside a fire. Above 6500 K the
 brightness stays at its value for 6500 K. Results are accurate to about 1%.
-
-### `pop_step`
-
-```wesl
-@must_use
-public fn pop_step(
-    state: PopState,
-    pops_per_second: f32,
-    dt: f32,
-    bits: u32,
-) -> PopState
-```
-
-Returns the state after `dt` seconds. Read the number of pops in this step from `count`.
-
-Pops come at random moments, on average `pops_per_second` times a second whatever the frame rate.
-You can change the rate at any time, for example to make a fire crackle more when wood is added.
-A rate of 0 pauses the pops. The rate and `dt` must be nonnegative.
-
-Pass new random `bits` for each step and fire.
-
-A step reports at most 8 pops and drops the rest. Keep `pops_per_second * dt` at 3 or below, so
-that this loses less than 1% of them. Unless it is 0, keep it above 0.00001 too. Smaller changes
-can be too small to count, so the fire might never pop.

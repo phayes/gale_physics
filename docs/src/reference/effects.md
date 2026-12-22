@@ -6,7 +6,6 @@
 - [`ember`](effects/ember.md)
 - [`flame`](effects/flame.md)
 - [`grass`](effects/grass.md)
-- [`mist`](effects/mist.md)
 - [`plant`](effects/plant.md)
 - [`rigged_tree`](effects/rigged_tree.md)
 - [`ripples`](effects/ripples.md)

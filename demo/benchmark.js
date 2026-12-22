@@ -12,7 +12,7 @@ const SAMPLES = 25;
 const TARGET_MS = 8;
 const MOST_REPEATS = 8192;
 const WARM_UP_UPDATES = 60;
-const SCENE_BYTES = 256;
+const SCENE_BYTES = 240;
 const ROCK_COUNT = 33 ** 3;
 
 const status = document.querySelector('#status');

@@ -1,7 +1,6 @@
-# Smoke, fire and mist
+# Smoke and fire
 
-Gale draws small fires, wisps of smoke and low mist without simulating the air as a
-fluid. Each effect keeps a few numbers and works out the rest where you look. This page
+Gale draws small fires and wisps of smoke without simulating the air as a fluid. Each effect keeps a few numbers and works out the rest where you look. This page
 shows how the parts fit together.
 
 ## Choose the parts
@@ -11,7 +10,6 @@ shows how the parts fit together.
 | Flames | [`effects::flame`](reference/effects/flame.md) | One small state per fire |
 | Embers, sparks and pops | [`effects::ember`](reference/effects/ember.md) | A particle and a temperature per ember |
 | Thin smoke | [`effects::smoke`](reference/effects/smoke.md) | A position and an age per puff |
-| Ground mist | [`effects::mist`](reference/effects/mist.md) | A grid with 16 bytes per cell |
 | Hot air that lifts all of these | [`fields::plume`](reference/fields/plume.md) | Nothing |
 
 A candle needs only flames, and a chimney only smoke. A campfire uses the first three
@@ -37,19 +35,18 @@ In each frame, after advancing the wind:
 Because everything shares the wind, a gust bends the flames, the sparks and the smoke
 together. Leaves can use the plume too, and lift as they drift over the fire.
 
-## Draw flames and mist
+## Draw flames
 
-Flames and mist have no surface. Draw them after the solid parts of the scene:
+Flames have no surface. Draw them after the solid parts of the scene:
 
-1. For each pixel, find where the view ray enters and leaves the effect.
-   [`flame_bounds`](reference/effects/flame.md#flame_bounds) gives a box around a flame. For
-   mist, use a layer about three times as high as `Mist.height`.
+1. For each pixel, find where the view ray enters and leaves the box around the flame.
+   [`flame_bounds`](reference/effects/flame.md#flame_bounds) gives this box.
 2. Stop the ray at the first solid object. Read its distance from the depth buffer.
 3. Take samples along the ray and add up their light. The example for
    [`effects::flame`](reference/effects/flame.md) shows the loop.
 4. Blend the result over the picture in linear colour.
 
-Half the resolution is enough, because flames and mist are soft. When you enlarge the
+Half the resolution is enough, because flames are soft. When you enlarge the
 result, ignore neighbours that stopped at a different distance. Otherwise a rim of light
 appears around objects. The
 [volume example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/volume.wesl)

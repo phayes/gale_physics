@@ -43,7 +43,7 @@ fn draw_flame(eye: vec3f, direction: vec3f, hit: f32, base: vec3f, flame: Flame,
 ### Wind
 
 Pass the air velocity at the flame to `flame_step`. Gusts tilt the flame and it swings back when
-they pass. As it leans, it gets lower, longer and more ragged.
+they pass. As it leans, it gets lower, thinner and more ragged.
 
 ### Objects
 
@@ -73,7 +73,8 @@ The motion is made from noise and not simulated. The noise repeats after 100 tim
 rhythm, so the picture as a whole hardly ever repeats. Flames taller than about 2 m billow and
 roll in ways this doesn't show.
 
-Keep all lengths and speeds between 0.001 and 10,000.
+Keep the size and rise speed of a flame between 0.001 and 10,000, and wind and distances below
+10,000.
 
 ## Structs
 
@@ -189,7 +190,7 @@ public fn flame_step(
 ```
 
 Returns the state after `dt` seconds in air that moves at `air_velocity` metres per second. `dt`
-must be from 0 to 10,000 times `height / rise_speed`.
+must be 0, or from a millionth to 1,000 times `height / rise_speed`.
 
 Sample the wind about halfway up the flame, without the hot air of the fire itself. In steady
 wind the flame settles where it leans sideways by the wind speed divided by

@@ -26,7 +26,7 @@ gameplay physics, use an engine such as Rapier or Jolt.
   which effect to choose, and how to set it up.
 - [Water, tracks and fields of grass](https://phayes.github.io/gale_physics/grids.html):
   effects that belong to a place, and grids that follow the player.
-- [Smoke, fire and mist](https://phayes.github.io/gale_physics/smoke_and_fire.html):
+- [Smoke and fire](https://phayes.github.io/gale_physics/smoke_and_fire.html):
   how to build and draw a campfire.
 - Reference: [collision](https://phayes.github.io/gale_physics/reference/collision.html),
   [constraints](https://phayes.github.io/gale_physics/reference/constraints.html),
@@ -61,8 +61,9 @@ not tested.
 ## See it move
 
 [`examples/shaders/`](examples/shaders) holds complete compute shaders for grass,
-leaves, rain, hair, ferns, a tree with a rope swing, a flag, a pond, snow, a rock, a campfire
-and mist that share a scene with one moving shape. The demo page runs them in a browser that supports WebGPU:
+leaves, rain, hair, ferns, a tree with a rope swing, a flag, a pond, snow, a rock and a
+campfire that share a scene with one moving shape. The demo page runs them in a browser that
+supports WebGPU:
 
 ```sh
 cargo run --example link_demo
