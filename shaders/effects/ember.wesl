@@ -51,8 +51,8 @@ import nibe_gpu::rand::distribution::exponential_f32;
 /// nonnegative.
 ///
 /// Long steps cool hot objects too far and warm cold ones too little. At a rate of 0.7, an ember
-/// starting at 1800 K should reach 763 K after one second. At 60 steps per second it ends 5 K
-/// lower, and at 30 steps per second 9 K lower.
+/// starting at 1800 K should reach 763 K after one second. At 60 steps per second it ends about
+/// 5 K lower, and at 30 steps per second about 9 K lower.
 @must_use
 public fn ember_cool(temperature: f32, air_temperature: f32, cooling_rate: f32, dt: f32) -> f32 {
     // Radiated heat grows with the fourth power of temperature. Factor the difference of fourth
@@ -75,7 +75,8 @@ public fn ember_cool(temperature: f32, air_temperature: f32, cooling_rate: f32, 
 /// 6500 K return the colour of the nearest end of that range.
 ///
 /// Glowing objects below about 1900 K are more saturated than sRGB can show. Their colour is the
-/// closest one without blue, and below about 960 K without green.
+/// closest one without blue, and below about 960 K without green. Each channel is accurate to
+/// about 0.01.
 @must_use
 public fn blackbody_colour(temperature: f32) -> vec3f {
     // Fit the colour of ideal thermal radiation, as seen by the CIE 1931 standard observer, with
@@ -100,7 +101,7 @@ public fn blackbody_colour(temperature: f32) -> vec3f {
 /// to 6500 K.
 ///
 /// Objects below 800 K return 0, because they are too dim to see beside a fire. Above 6500 K the
-/// brightness stays at its value for 6500 K.
+/// brightness stays at its value for 6500 K. Results are accurate to about 1%.
 @must_use
 public fn blackbody_brightness(temperature: f32, reference: f32) -> f32 {
     let brightness = exp(log_brightness(temperature) - log_brightness(reference));

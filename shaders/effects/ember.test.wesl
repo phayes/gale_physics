@@ -66,12 +66,12 @@ fn test_blackbody_colour_reference() -> vec4<bool> {
 }
 
 // Beyond either end the colour stays the same. At 800 K only red is left, and a luminance of 1
-// makes it 1 / 0.2126729.
+// makes it 1 / 0.2126.
 @expects(vec4(true))
 fn test_blackbody_colour_range() -> vec4<bool> {
     return vec4(
         approx_eq_abs_vec3f(blackbody_colour(6500.0), vec3f(1.04294, 0.98381, 1.03387), 4e-3),
-        approx_eq_abs_vec3f(blackbody_colour(800.0), vec3f(4.70206, 0.0, 0.0), 1e-2),
+        approx_eq_abs_vec3f(blackbody_colour(800.0), vec3f(4.7036689, 0.0, 0.0), 1e-5),
         all(blackbody_colour(0.0) == blackbody_colour(800.0)),
         all(blackbody_colour(20000.0) == blackbody_colour(6500.0)),
     );
