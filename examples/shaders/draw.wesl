@@ -415,8 +415,17 @@ fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
         snow_height(cell + vec2i(0, 1)),
         vec2f(snow_spacing),
     );
-    let normal = normalize(vec3f(-slope.x, 1.0, -slope.y));
-    let light = max(dot(normal, sun), 0.0) * (1.0 - 1.5 * max(snow_level - point.y, 0.0));
+    var normal = normalize(vec3f(-slope.x, 1.0, -slope.y));
+    var open_sky = 1.0 - 1.5 * max(snow_level - point.y, 0.0);
+
+    // The first and last square of each row and column stand upright and face outwards.
+    let place_in_mesh = vec2i(vec2u(square % across, square / across));
+    let outwards = vec2i(place_in_mesh == snow_size) - vec2i(place_in_mesh == vec2i(0));
+    if any(outwards != vec2i(0)) {
+        normal = normalize(vec3f(f32(outwards.x), 0.0, f32(outwards.y)));
+        open_sky = 1.0;
+    }
+    let light = max(dot(normal, sun), 0.0) * open_sky;
     return vertex(point, mix(vec3f(0.42, 0.50, 0.64), vec3f(0.95, 0.96, 0.98), light), 1.0);
 }
 

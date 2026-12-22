@@ -76,5 +76,13 @@ fn step_pond(@builtin(global_invocation_id) id: vec3u) {
     if step.raining != 0u && random(index, step.index, 19u).x < 0.0002 {
         cell.height -= 0.02;
     }
+
+    // Water piles up without limit around a capsule that moves as fast as the waves. Stop it
+    // before a trough reaches the bottom, and keep crests just as low.
+    let limited = clamp(cell.height, -0.8 * pond_level, 0.8 * pond_level);
+    if limited != cell.height {
+        cell.height = limited;
+        cell.velocity = 0.0;
+    }
     new_cells[index] = cell;
 }
