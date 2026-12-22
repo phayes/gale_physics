@@ -108,6 +108,16 @@ fn test_ground_slump_flows() -> vec3<bool> {
     );
 }
 
+// Very slow sliding still moves material. At a rate of 1e-6 for 0.01 s, a cell at zero gains
+// an eighth of 1e-8 from a neighbour 1 higher.
+@expects(true)
+fn test_ground_slump_slow() -> bool {
+    let open = vec4f(ground_open);
+    let slow = GroundMaterial(0.2, 0.0, 0.0, 1e-6);
+    let cell = ground_slump(GroundCell(0.0, 0.0, ground_open, 0.0), vec4f(1.0, 0.0, 0.0, 0.0), open, vec4f(0.0), open, 0.1, slow, 0.01);
+    return abs(cell.height / 1.25e-9 - 1.0) < 1e-3;
+}
+
 // Two neighbours want to add 0.0219 each to a cell with room for 0.016. Each may fill an
 // eighth of the room, 0.002. Seen from the other side, the giver loses the same 0.002.
 @expects(vec2(true))
@@ -331,7 +341,7 @@ fn test_ground_slump_never_flips() -> vec2<bool> {
 
 // Objects appear and vanish at random over uneven ground. Nothing may pass the object or the
 // lowest depth, and loose material may not become negative. With no packing the volume stays
-// the same, although a good part of it moves.
+// the same, although every step presses out new loose material and moves the surface.
 @buffer(cells, 512u, 0u)
 @expects(vec4(true))
 fn test_ground_random_objects() -> vec4<bool> {
@@ -345,25 +355,39 @@ fn test_ground_random_objects() -> vec4<bool> {
     let before = volume(8);
     var within = true;
     var positive = true;
-    var most_loose = 0.0;
+    var least_pressed = 1e9;
+    var least_moved = 1e9;
     for (var i = 0u; i < 60u; i++) {
+        let loose_before = volume(8).y;
+        var moved = 0.0;
         for (var y = 0; y < 8; y++) {
             for (var x = 0; x < 8; x++) {
                 let p = vec2i(x, y);
                 let random = hash_to_unit_vec3f(pcg3d(vec3u(u32(x), u32(y), i)));
                 let underside = select(ground_open, 0.8 * random.y - 0.3, random.x < 0.4);
                 cells[at(1u, p, 8)] = ground_press(slumped(0u, p, 8, 0.1, ground, 0.1), underside, ground);
+                moved += abs(cells[at(1u, p, 8)].height - cells[at(0u, p, 8)].height);
             }
         }
+        var loose_after = 0.0;
+        for (var j = 64u; j < 128u; j++) {
+            loose_after += cells[j].loose;
+        }
+        least_pressed = min(least_pressed, loose_after - loose_before);
+        least_moved = min(least_moved, moved);
         spread_all(1u, 8);
         for (var j = 0u; j < 64u; j++) {
             within = within && cells[j].height >= -0.2 && cells[j].height <= cells[j].ceiling;
             positive = positive && cells[j].loose >= 0.0;
         }
-        most_loose = max(most_loose, volume(8).y);
     }
     let after = volume(8);
-    return vec4(within, positive, abs(after.x + after.y - before.x - before.y) < 1e-3, most_loose > 1.0);
+    return vec4(
+        within,
+        positive,
+        abs(after.x + after.y - before.x - before.y) < 1e-3,
+        least_pressed > 0.1 && least_moved > 0.5,
+    );
 }
 
 // Contact that flickers in a checkerboard and never presses the ground, followed by a flat

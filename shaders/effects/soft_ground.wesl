@@ -23,11 +23,13 @@
 //! import gale_physics::effects::soft_ground::{
 //!     GroundCell,
 //!     GroundMaterial,
+//!     ground_open,
 //!     ground_press,
 //!     ground_refill,
 //!     ground_slump,
 //!     ground_spread
 //! };
+//! import nibe_gpu::geom::sphere::sphere_ray_interval;
 //! import nibe_gpu::memory::index::flatten_2d;
 //!
 //! const size = vec2u(128u, 128u);
@@ -35,14 +37,23 @@
 //! const dt = 1.0 / 120.0;
 //! const sand = GroundMaterial(0.2, 0.7, 0.5, 10.0);
 //!
-//! @group(0) @binding(0) var<storage> old_cells: array<GroundCell>;
-//! @group(0) @binding(1) var<storage, read_write> new_cells: array<GroundCell>;
+//! // Centre and radius of a ball that rolls over the sand.
+//! @group(0) @binding(0) var<uniform> ball: vec4f;
+//! @group(0) @binding(1) var<storage> old_cells: array<GroundCell>;
+//! @group(0) @binding(2) var<storage, read_write> new_cells: array<GroundCell>;
 //!
 //! // At the edge of the grid, the cell itself takes the place of a missing neighbour.
 //! fn neighbour(cell: vec2i, offset: vec2i) -> GroundCell {
 //!     let other = cell + offset;
 //!     let inside = all(other >= vec2i(0)) && all(other < vec2i(size));
 //!     return old_cells[flatten_2d(vec2u(select(cell, other, inside)), size)];
+//! }
+//!
+//! // Look straight up from the lowest depth of the sand to 0.5 above the untouched surface.
+//! fn underside(cell: vec2i) -> f32 {
+//!     let bottom = vec3f((f32(cell.x) + 0.5) * spacing, -sand.depth, (f32(cell.y) + 0.5) * spacing);
+//!     let hit = sphere_ray_interval(ball.xyz, ball.w, bottom, vec3f(0.0, 1.0, 0.0), 0.0, sand.depth + 0.5);
+//!     return select(ground_open, bottom.y + hit.x, hit.x <= hit.y);
 //! }
 //!
 //! @compute @workgroup_size(8, 8)
@@ -85,19 +96,20 @@
 //!
 //! ### Find the underside of an object
 //!
-//! `ground_press` needs the height of the lowest point of any object above the cell. With a
-//! signed distance, walk up the column from the bottom until you meet the object:
+//! `ground_press` needs the height of the lowest point of any object above the cell. For a
+//! ball, `nibe_gpu::geom::sphere::sphere_ray_interval` finds it exactly, as above. For any
+//! other shape with a signed distance, walk up the column from the bottom until you meet it:
 //!
 //! ```wesl
 //! import gale_physics::effects::soft_ground::ground_open;
-//! import nibe_gpu::sdf::primitives::sdf_sphere;
+//! import nibe_gpu::sdf::primitives::sdf_capsule;
 //!
-//! // Look for a ball between 0.2 below and 0.5 above the untouched surface. `column` is any
+//! // Look for a capsule between 0.2 below and 0.5 above the untouched surface. `column` is any
 //! // point on the vertical line through the centre of the cell.
-//! fn ball_underside(column: vec3f, ball: vec3f, radius: f32) -> f32 {
+//! fn capsule_underside(column: vec3f, a: vec3f, b: vec3f, radius: f32) -> f32 {
 //!     var y = -0.2;
-//!     for (var i = 0u; i < 24u && y < 0.5; i++) {
-//!         let distance = sdf_sphere(vec3f(column.x, y, column.z) - ball, radius);
+//!     for (var i = 0u; i < 32u && y < 0.5; i++) {
+//!         let distance = sdf_capsule(vec3f(column.x, y, column.z), a, b, radius);
 //!         if distance < 0.001 {
 //!             return y;
 //!         }
@@ -106,6 +118,10 @@
 //!     return ground_open;
 //! }
 //! ```
+//!
+//! This walk is less exact at the outline of the object. It counts columns that pass within
+//! 0.001 as touching, and it can run out of steps where the side of the object is nearly
+//! vertical. Such a column stays open.
 //!
 //! Search above the surface as well, so that rims don't grow into the object.
 //!
@@ -119,6 +135,9 @@
 //! | Mud | 0.1 | 0.4 | 2 | 2 |
 //! | Fresh snow | 0.3 | 0.9 | 4 | 1 |
 //!
+//! Use one material, spacing and time step for the whole grid. Where two materials meet,
+//! material would appear or vanish. Give each kind of ground its own grid instead.
+//!
 //! ### Choose the grid and the steps
 //!
 //! Make cells at most a quarter as wide as the smallest object that should leave a clear
@@ -129,10 +148,18 @@
 //! frame rates.
 //!
 //! Material moves at most one cell per spread dispatch. With one per step, at 120 steps per
-//! second, material leaves the space under an object 8 cells wide within a quarter of a
-//! second. Under one 24 cells wide it takes a bit over half a second. Add dispatches for
-//! larger objects. When an object leaves early, the material still under it falls back into
-//! the mark.
+//! second, nearly all of it leaves the space under a round object 8 cells wide within a
+//! quarter of a second. Under one 24 cells wide it takes a bit over half a second. This is for
+//! an object with open ground on all sides. Long shapes and objects at the edge of the grid
+//! take longer. Add dispatches for larger objects. When an object leaves early, the material
+//! still under it falls back into the mark.
+//!
+//! The way out from under an object is an estimate that takes a few passes to adjust when the
+//! contact changes. Until then some material moves the wrong way, which can make a rim
+//! slightly uneven. If an object covers the whole grid, material has nowhere to go, and the
+//! ground can be uneven after it lifts.
+
+import nibe_gpu::math::float::stable::expm1_f32;
 
 /// Pass this to `ground_press` as `underside` where no object is above the cell.
 public const ground_open = 1e30;
@@ -251,8 +278,9 @@ const max_exit = 65536.0;
 /// `spacing` is the positive distance between the centres of neighbouring cells, and `dt`
 /// must be nonnegative. Long steps slide more slowly than `slump_rate` asks for.
 ///
-/// Material only moves between cells. The sum of `height` over the grid stays the same, apart
-/// from rounding. The ground never rises into an object or sinks below `material.depth`.
+/// Pass the same `spacing`, `material` and `dt` for every cell. Then material only moves
+/// between cells: the sum of `height` over the grid stays the same, apart from rounding. The
+/// ground never rises into an object or sinks below `material.depth`.
 @must_use
 public fn ground_slump(
     cell: GroundCell,
@@ -265,7 +293,7 @@ public fn ground_slump(
     dt: f32,
 ) -> GroundCell {
     // Above two thirds, narrow ridges and dips would swap places instead of fading.
-    let share = min(1.0 - exp(-material.slump_rate * dt), 0.6666667) / 8.0;
+    let share = min(-expm1_f32(-material.slump_rate * dt), 0.6666667) / 8.0;
 
     let steepest = material.slope * spacing;
     let change = slide(cell, side_heights, side_ceilings, steepest, share)

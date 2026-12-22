@@ -10,8 +10,8 @@ import gale_physics::effects::soft_ground::{
     ground_slump,
     ground_spread
 };
+import nibe_gpu::geom::sphere::sphere_ray_interval;
 import nibe_gpu::memory::index::flatten_2d;
-import nibe_gpu::sdf::primitives::sdf_sphere;
 
 const size = vec2u(128u, 128u);
 const spacing = 0.025;
@@ -30,17 +30,11 @@ fn neighbour(cell: vec2i, offset: vec2i) -> GroundCell {
     return old_cells[flatten_2d(vec2u(select(cell, other, inside)), size)];
 }
 
-// Walks up the column until it meets the ball.
-fn ball_underside(column: vec3f) -> f32 {
-    var y = -sand.depth;
-    for (var i = 0u; i < 24u && y < 0.5; i++) {
-        let distance = sdf_sphere(vec3f(column.x, y, column.z) - ball.xyz, ball.w);
-        if distance < 0.001 {
-            return y;
-        }
-        y += distance;
-    }
-    return ground_open;
+// Look straight up from the lowest depth of the sand to 0.5 above the untouched surface.
+fn underside(cell: vec2i) -> f32 {
+    let bottom = vec3f((f32(cell.x) + 0.5) * spacing, -sand.depth, (f32(cell.y) + 0.5) * spacing);
+    let hit = sphere_ray_interval(ball.xyz, ball.w, bottom, vec3f(0.0, 1.0, 0.0), 0.0, sand.depth + 0.5);
+    return select(ground_open, bottom.y + hit.x, hit.x <= hit.y);
 }
 
 @compute @workgroup_size(8, 8)
@@ -68,8 +62,7 @@ fn press_objects(@builtin(global_invocation_id) id: vec3u) {
         dt,
     );
     cell = ground_refill(cell, 0.01, dt);
-    let column = vec3f(f32(id.x) + 0.5, 0.0, f32(id.y) + 0.5) * spacing;
-    new_cells[flatten_2d(id.xy, size)] = ground_press(cell, ball_underside(column), sand);
+    new_cells[flatten_2d(id.xy, size)] = ground_press(cell, underside(p), sand);
 }
 
 @compute @workgroup_size(8, 8)
