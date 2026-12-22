@@ -82,6 +82,11 @@
 //! An object should move less than its own width in one step. Otherwise it leaves separate
 //! rings instead of a wake.
 //!
+//! The water doesn't know how deep it is. An object that moves about as fast as the waves
+//! pushes the same crest higher and higher, and the dip behind it can sink below the bottom.
+//! To prevent that, limit `height` in the cell that `water_step` returns, and set its
+//! `velocity` to 0 where the limit applies.
+//!
 //! ### Drops, slopes and edges
 //!
 //! For a raindrop, lower `height` by a small amount in the cell that `water_step` returns.
