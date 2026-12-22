@@ -18,10 +18,8 @@ import gale_physics::effects::soft_ground::{
     ground_slump,
     ground_spread
 };
-import nibe_gpu::geom::box::{Box_2d_i32, box_contains_point_2d_i32};
 import nibe_gpu::geom::sphere::sphere_ray_interval;
-import nibe_gpu::memory::index::flatten_2d;
-import nibe_gpu::memory::stride::wrap_index_2d;
+import nibe_gpu::memory::moving_grid::{moving_grid_contains_2d, moving_grid_slot_2d};
 import package::scene::{GridStep, Scene};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -57,26 +55,13 @@ public fn snow_nearest_cell(cell: vec2i) -> vec2i {
     return clamp(cell, snow_first, snow_first + snow_size - 1);
 }
 
-/// Returns whether `cell` lies in the window whose first cell is `window`. Treat snow outside
-/// that window as untouched.
-@must_use
-public fn snow_is_stored(window: vec2i, cell: vec2i) -> bool {
-    return box_contains_point_2d_i32(Box_2d_i32(window, window + vec2i(snow_window_size) - 1), cell);
-}
-
-/// Returns the buffer index for a cell. Check `snow_is_stored` before reading it.
-@must_use
-public fn snow_slot(cell: vec2i) -> u32 {
-    return flatten_2d(wrap_index_2d(cell, snow_window_size), snow_window_size);
-}
-
 const untouched = GroundCell(0.0, 0.0, ground_open, 0.0, 0.0);
 
 // Read tracks only where the old window included this cell. Newly visible snow starts
 // untouched.
 fn read(window: vec2i, cell: vec2i) -> GroundCell {
-    if snow_is_stored(window, cell) {
-        return old_cells[snow_slot(cell)];
+    if moving_grid_contains_2d(cell, window, snow_window_size) {
+        return old_cells[moving_grid_slot_2d(cell, snow_window_size)];
     }
     return untouched;
 }
@@ -136,7 +121,7 @@ fn press_snow(@builtin(global_invocation_id) id: vec3u) {
 
     // An uncovered track recovers about two thirds of its depth in a minute and a half.
     cell = ground_refill(cell, 0.012, step.dt);
-    new_cells[snow_slot(p)] = ground_press(cell, underside(p), snow);
+    new_cells[moving_grid_slot_2d(p, snow_window_size)] = ground_press(cell, underside(p), snow);
 }
 
 // Let some loose snow settle where there is room. The rest can move one cell per pass.
@@ -147,7 +132,7 @@ fn spread_snow(@builtin(global_invocation_id) id: vec3u) {
     }
     let window = scene.snow_window;
     let p = window + vec2i(id.xy);
-    new_cells[snow_slot(p)] = ground_spread(
+    new_cells[moving_grid_slot_2d(p, snow_window_size)] = ground_spread(
         read(window, p),
         neighbour_or_drop(window, p, vec2i(-1, 0)),
         neighbour_or_drop(window, p, vec2i(1, 0)),

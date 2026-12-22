@@ -45,6 +45,7 @@
 //!   Much smaller changes can round away and freeze the pattern. Advance slow winds
 //!   less often with a longer `dt`.
 
+import nibe_gpu::math::float::periodic::wrap_to_period_vec3f;
 import nibe_gpu::noise::curl::curl_noise_periodic_3d;
 import nibe_gpu::noise::gradient::gradient_noise_periodic_3d;
 
@@ -87,20 +88,10 @@ public struct Wind {
 /// different part of the pattern.
 @must_use
 public fn wind_advance(wind: Wind, dt: f32) -> Wind {
-    // Remove whole periods before adding the drift. Adding a long movement first can
-    // round away a small drift. Some GPUs divide slightly inaccurately even when the
-    // quotient is a whole number. Round to the nearest integer so a small error near
-    // that number doesn't leave nearly a full period. Keep the subtraction in `fma`
-    // so fast math doesn't regroup the sum and add the drift to the full movement.
-    let movement = wind.velocity * dt;
-    let remainder = fma(-wind.period, round(movement / wind.period), movement);
-    let travelled = wind.drift + remainder;
+    // Wrap the movement before adding it. A long movement could round away a small drift.
+    let movement = wrap_to_period_vec3f(wind.velocity * dt, wind.period);
     var next = wind;
-    let wrapped = travelled - wind.period * floor(travelled / wind.period);
-
-    // A tiny step backwards from zero can wrap to a value that rounds up to the full
-    // period. Map that endpoint back to zero so the drift stays below the period.
-    next.drift = select(wrapped, vec3f(0.0), wrapped >= wind.period);
+    next.drift = wrap_to_period_vec3f(wind.drift + movement, wind.period);
     return next;
 }
 

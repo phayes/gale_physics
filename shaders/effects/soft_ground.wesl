@@ -174,6 +174,7 @@
 //! when the object lifts.
 
 import nibe_gpu::math::float::stable::expm1_f32;
+import nibe_gpu::sdf::propagation::distance_from_neighbours_2d;
 
 /// Pass `ground_open` to `ground_press` as `underside` when there is no object above the cell.
 public const ground_open = 1e30;
@@ -293,14 +294,11 @@ public fn ground_spread(
     let kept = max(1.0 - dot(leaving, vec4f(1.0)), 0.0);
     let received = dot(entering, arriving);
 
-    // Estimate the distance to an opening from the closest neighbour on each axis. Blend
+    // Estimate the distance to an opening, in cells, from the four neighbours. Blend
     // halfway towards the estimate so adjacent cells don't just exchange distances.
     var exit_distance = 0.0;
     if here.exit_distance > 0.0 {
-        let nearest = min(exits.xz, exits.yw);
-        let gap = nearest.x - nearest.y;
-        let slanted = 0.5 * (nearest.x + nearest.y + sqrt(max(2.0 - gap * gap, 0.0)));
-        let estimate = select(slanted, min(nearest.x, nearest.y) + 1.0, abs(gap) >= 1.0);
+        let estimate = distance_from_neighbours_2d(exits.x, exits.y, exits.z, exits.w, 1.0);
         exit_distance = min(0.5 * (here.exit_distance + estimate), max_exit);
     }
     return GroundCell(here.height, here.loose * kept + received, cell.ceiling, exit_distance, cell.pressed);

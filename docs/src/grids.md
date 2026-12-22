@@ -86,9 +86,7 @@ If not, treat it as untouched. This goes for neighbours too.
 
 ```wesl
 import gale_physics::effects::soft_ground::{GroundCell, ground_open};
-import nibe_gpu::geom::box::{Box_2d_i32, box_contains_point_2d_i32};
-import nibe_gpu::memory::index::flatten_2d;
-import nibe_gpu::memory::stride::wrap_index_2d;
+import nibe_gpu::memory::moving_grid::{moving_grid_contains_2d, moving_grid_slot_2d};
 
 const size = vec2u(128u, 128u);
 
@@ -97,9 +95,8 @@ const size = vec2u(128u, 128u);
 // Read a cell of the landscape. `window` is the first cell of the window at the time when
 // `old_cells` was written.
 fn read(window: vec2i, cell: vec2i) -> GroundCell {
-    let stored = Box_2d_i32(window, window + vec2i(size) - 1);
-    if box_contains_point_2d_i32(stored, cell) {
-        return old_cells[flatten_2d(wrap_index_2d(cell, size), size)];
+    if moving_grid_contains_2d(cell, window, size) {
+        return old_cells[moving_grid_slot_2d(cell, size)];
     }
     return GroundCell(0.0, 0.0, ground_open, 0.0, 0.0);
 }

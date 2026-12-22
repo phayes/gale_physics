@@ -9,21 +9,22 @@ import gale_physics::collision::surface::{
 import gale_physics::effects::soft_ground::{GroundCell, ground_open};
 import nibe_gpu::math::interpolation::bilinear_f32;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
+import nibe_gpu::memory::moving_grid::{moving_grid_contains_2d, moving_grid_slot_2d};
 import nibe_gpu::sdf::gradient::{sdf_rounded_box_grad_2d, sdf_rounded_box_grad_3d};
 import package::pond::{pond_covers, pond_wall, pond_wall_thickness};
 import package::rock::rock_surface;
 import package::scene::{Scene, past_scene_surface};
 import package::snow::{
     snow_first,
-    snow_is_stored,
     snow_level,
     snow_nearest_cell,
     snow_size,
-    snow_slot,
-    snow_spacing
+    snow_spacing,
+    snow_window_size
 };
 
-/// Current snow cells in the window around the capsule. Use `snow_slot` to index the buffer.
+/// Current snow cells in the window around the capsule. Use `moving_grid_slot_2d` to index
+/// the buffer.
 @group(0) @binding(11) var<storage> snow_cells: array<GroundCell>;
 
 /// Returns the snow height above the ground at `cell`, in metres. Beyond the patch, use
@@ -31,8 +32,8 @@ import package::snow::{
 @must_use
 public fn snow_height(scene: Scene, cell: vec2i) -> f32 {
     let inside = snow_nearest_cell(cell);
-    if snow_is_stored(scene.snow_window, inside) {
-        return snow_level + snow_cells[snow_slot(inside)].height;
+    if moving_grid_contains_2d(inside, scene.snow_window, snow_window_size) {
+        return snow_level + snow_cells[moving_grid_slot_2d(inside, snow_window_size)].height;
     }
     return snow_level;
 }
@@ -58,7 +59,8 @@ public fn snow_drawn_height(scene: Scene, cell: vec2i) -> f32 {
 
 // A cell is open if it has no recorded height limit. Only cells in the window store limits.
 fn snow_is_open(scene: Scene, cell: vec2i) -> bool {
-    return !snow_is_stored(scene.snow_window, cell) || snow_cells[snow_slot(cell)].ceiling >= ground_open;
+    return !moving_grid_contains_2d(cell, scene.snow_window, snow_window_size)
+        || snow_cells[moving_grid_slot_2d(cell, snow_window_size)].ceiling >= ground_open;
 }
 
 // Use the four surrounding heights to estimate the surface and its slope at `point`.

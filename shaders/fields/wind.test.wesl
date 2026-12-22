@@ -165,8 +165,8 @@ fn test_wind_advance_keeps_small_drift() -> vec3f {
 
 // Along x, 25 / 3 rounds in f32, but removing 8 whole periods leaves exactly 25 - 8 * 3 = 1.
 // Along y, moving back by 1e-8 from 0 gives 32 - 1e-8 after wrapping. That rounds to 32
-// in f32, so the final wrap must return 0.
-@expects(vec3f(1.0, 0.0, 0.0))
+// in f32, which is out of range, so the result must be the next smaller f32, 32 - 2^-19.
+@expects(vec3f(1.0, 31.999998092651367, 0.0))
 fn test_wind_advance_wraps_rounded_quotients() -> vec3f {
     var wind = sample_wind(2.0, 1.5);
     wind.period.x = 3.0;
