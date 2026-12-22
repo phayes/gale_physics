@@ -25,14 +25,18 @@ fn test_smoke_optical_depth_reference() -> vec3<bool> {
 
 // Returns the smallest and largest optical depth on the centre line of a straight trail, relative to
 // `amount / (sqrt(pi) * width * gap)`. That is the depth if the smoke were spread evenly along it.
-fn evenness(width: f32, gap: f32) -> vec2f {
+// Draws each puff out to `extent` times its size.
+fn evenness(width: f32, gap: f32, extent: f32) -> vec2f {
     let size = vec2f(smoke_length(width, gap), width);
     var range = vec2f(1e9, 0.0);
     for (var i = 0u; i < 32u; i++) {
         let place = gap * f32(i) / 32.0;
         var depth = 0.0;
         for (var puff = -40; puff <= 40; puff++) {
-            depth += smoke_optical_depth(0.02, size, vec2f(place - f32(puff) * gap, 0.0));
+            let offset = place - f32(puff) * gap;
+            if abs(offset) <= extent * size.x {
+                depth += smoke_optical_depth(0.02, size, vec2f(offset, 0.0));
+            }
         }
         range = vec2f(min(range.x, depth), max(range.y, depth));
     }
@@ -40,13 +44,16 @@ fn evenness(width: f32, gap: f32) -> vec2f {
 }
 
 // Puffs must merge into an even trail whether they lie far apart or close together. The even depth
-// also shows that stretching the trail neither adds nor removes smoke.
-@expects(vec3(true))
-fn test_smoke_puffs_merge() -> vec3<bool> {
-    let far = evenness(0.05, 0.5);
-    let close = evenness(0.2, 0.05);
-    return vec3(
+// also shows that stretching the trail neither adds nor removes smoke. Puffs cut off at twice their
+// size are least even with a width of 0.268 gaps, where they stray by 3.53%.
+@expects(vec4(true))
+fn test_smoke_puffs_merge() -> vec4<bool> {
+    let far = evenness(0.05, 0.5, 100.0);
+    let cut = evenness(0.134, 0.5, 2.0);
+    let close = evenness(0.2, 0.05, 100.0);
+    return vec4(
         all(abs(far - 1.0) < vec2f(0.02)),
+        all(abs(cut - 1.0) < vec2f(0.04)),
         all(abs(close - 1.0) < vec2f(1e-3)),
         abs(smoke_length(0.2, 0.0) - 0.2) < 1e-6,
     );

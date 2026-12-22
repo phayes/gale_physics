@@ -1,9 +1,9 @@
 //! Make the campfire crackle and lean with the wind. Run once per frame, before the effects that
 //! read the fire.
 
-import gale_physics::effects::ember::pop_step;
 import gale_physics::effects::flame::{flame_light, flame_push, flame_step};
 import nibe_gpu::hash::integer::pcg;
+import nibe_gpu::rand::distribution::poisson;
 import package::campfire::{Campfire, campfire_centre, campfire_flame, campfire_reach, campfire_wind};
 import package::scene::{Scene, capsule_surface};
 
@@ -13,9 +13,9 @@ import package::scene::{Scene, capsule_surface};
 @compute @workgroup_size(1)
 fn step_campfire() {
     // Pop about 1.5 times a second. Each pop lights up the surroundings for a moment.
-    fire.pops = pop_step(fire.pops, 1.5, scene.dt, pcg(scene.frame));
-    fire.pop_total += fire.pops.count;
-    fire.flash = select(fire.flash * exp(-9.0 * scene.dt), 1.0, fire.pops.count > 0u);
+    fire.pops = poisson(pcg(scene.frame), 1.5 * scene.dt);
+    fire.pop_total += fire.pops;
+    fire.flash = select(fire.flash * exp(-9.0 * scene.dt), 1.0, fire.pops > 0u);
 
     // Move the flames with the wind and with the capsule when it passes close by.
     let middle = campfire_centre + vec3f(0.0, 0.5 * campfire_flame.height, 0.0);
@@ -24,6 +24,8 @@ fn step_campfire() {
 
     // Light up the surroundings from the middle of the flames.
     let light = flame_light(campfire_flame, fire.flames);
+    fire.glow_time += scene.dt;
+    fire.light_radius = light.radius;
     fire.light_centre = campfire_centre + light.centre;
     fire.light_strength = 7.0 * light.strength + 6.0 * fire.flash;
 }

@@ -21,24 +21,22 @@
 //!
 //! ### Pops
 //!
-//! Burning wood pops at random moments and throws out a burst of embers. Keep one `PopState` for
-//! each fire and update it once per step, before its embers. Start a burst for each pop. You can
-//! also use the count to brighten the fire or play a sound.
+//! Burning wood pops at random moments and throws out a burst of embers. Draw the number of pops once
+//! per step for each fire, before updating its embers, and start a burst for each. You can also use
+//! the number to brighten the fire or play a sound.
 //!
 //! ```wesl
-//! import gale_physics::effects::ember::{PopState, pop_step};
 //! import nibe_gpu::hash::integer::hash_combine;
+//! import nibe_gpu::rand::distribution::poisson;
 //!
-//! // Pop twice a second on average.
-//! fn crackle(pops: PopState, fire: u32, step: u32, dt: f32) -> PopState {
-//!     return pop_step(pops, 2.0, dt, hash_combine(fire, step));
+//! // Pop twice a second on average, whatever the length of the step.
+//! fn pops(fire: u32, step: u32, dt: f32) -> u32 {
+//!     return poisson(hash_combine(fire, step), 2.0 * dt);
 //! }
 //! ```
 
 import nibe_gpu::colour::luminance::luminance;
-import nibe_gpu::hash::integer::pcg;
 import nibe_gpu::math::float::stable::expm1_f32;
-import nibe_gpu::rand::distribution::exponential_f32;
 
 /// Returns the temperature of a glowing object after `dt` seconds, in kelvin. It moves towards
 /// `air_temperature` and never passes it, however long the step.
@@ -115,43 +113,3 @@ fn log_brightness(temperature: f32) -> f32 {
     return (((0.215755 * t - 0.91897093) * t + 2.60188812) * t - 26.816887) * t;
 }
 
-/// Tracks when a fire pops next. A zeroed state pops in its first step.
-public struct PopState {
-    /// Time until the next pop, counted in average gaps between pops. A value of 1 at two pops
-    /// per second means half a second.
-    wait: f32,
-    /// Number of pops in the last step, at most 8.
-    count: u32,
-}
-
-/// Returns the state after `dt` seconds. Read the number of pops in this step from `count`.
-///
-/// Pops come at random moments, on average `pops_per_second` times a second whatever the frame rate.
-/// You can change the rate at any time, for example to make a fire crackle more when wood is added.
-/// A rate of 0 pauses the pops. The rate and `dt` must be nonnegative.
-///
-/// Pass new random `bits` for each step and fire.
-///
-/// A step reports at most 8 pops and drops the rest. Keep `pops_per_second * dt` at 3 or below, so
-/// that this loses less than 1% of them. Unless it is 0, keep it above 0.00001 too. Smaller changes
-/// can be too small to count, so the fire might never pop.
-@must_use
-public fn pop_step(state: PopState, pops_per_second: f32, dt: f32, bits: u32) -> PopState {
-    var next = PopState(state.wait - pops_per_second * dt, 0u);
-    if pops_per_second * dt <= 0.0 {
-        return PopState(state.wait, 0u);
-    }
-
-    // Draw a new random gap after every pop until the next one falls beyond this step.
-    var draw = bits;
-    for (; next.count < 8u && next.wait <= 0.0; next.count++) {
-        draw = pcg(draw);
-        next.wait += exponential_f32(draw, 1.0);
-    }
-
-    // After dropping pops, wait a full random gap again.
-    if next.wait <= 0.0 {
-        next.wait = exponential_f32(pcg(draw), 1.0);
-    }
-    return next;
-}

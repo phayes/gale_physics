@@ -2,7 +2,7 @@
 
 import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::collision::surface::surface_from_grad_3d;
-import gale_physics::effects::smoke::{smoke_length, smoke_optical_depth,smoke_width};
+import gale_physics::effects::smoke::{smoke_length, smoke_optical_depth, smoke_width};
 import nibe_gpu::sdf::gradient::sdf_sphere_grad;
 
 struct Trail {
@@ -48,8 +48,10 @@ fn block_light(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let point = points[id.x];
-    let older = points[(id.x + count - 1u) % count];
+
+    // Stretch each point towards the one released after it, and the newest towards the chimney.
+    let next = select(points[(id.x + 1u) % count].position, trail.source, id.x == trail.newest);
     let width = smoke_width(0.05, 0.01, point.age);
-    let size = vec2f(smoke_length(width, distance(point.position, older.position)), width);
+    let size = vec2f(smoke_length(width, distance(point.position, next)), width);
     depths[id.x] = smoke_optical_depth(0.005, size, vec2f(0.0));
 }

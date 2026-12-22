@@ -1,6 +1,5 @@
 //! Share one campfire between its flames, embers and smoke, the leaves and the light in the scene.
 
-import gale_physics::effects::ember::PopState;
 import gale_physics::effects::flame::{Flame, FlameState};
 import gale_physics::fields::plume::{Plume, plume_velocity};
 import gale_physics::fields::wind::wind_velocity;
@@ -14,8 +13,12 @@ public struct Campfire {
     flash: f32,
     /// Number of pops since the fire was lit.
     pop_total: u32,
-    /// When the fire pops next, and how often it popped in this frame.
-    pops: PopState,
+    /// Number of pops in this frame.
+    pops: u32,
+    /// Time in seconds since the fire was lit, for the glow of the wood.
+    glow_time: f32,
+    /// Radius of the firelight in metres.
+    light_radius: f32,
     /// Centre of the firelight in world space, in metres.
     light_centre: vec3f,
     /// Brightness of the firelight. At 1, it lights a surface one metre away about as brightly as

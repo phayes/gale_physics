@@ -2,8 +2,7 @@
 // separately with 20,000 fourth-order steps. The expected colours and brightnesses come from adding
 // up Planck's law over the CIE 1931 standard observer table in steps of 10 nm.
 
-import gale_physics::effects::ember::{PopState, blackbody_brightness, blackbody_colour, ember_cool, pop_step};
-import nibe_gpu::hash::integer::pcg;
+import gale_physics::effects::ember::{blackbody_brightness, blackbody_colour, ember_cool};
 import nibe_gpu::math::float::comparison::approx_eq_abs_vec3f;
 
 // Returns the temperature after `duration` seconds, taken in equal steps.
@@ -96,91 +95,4 @@ fn test_blackbody_brightness_range() -> vec4<bool> {
         blackbody_brightness(0.0, 1000.0) == 0.0,
         blackbody_brightness(9000.0, 2000.0) == blackbody_brightness(6500.0, 2000.0),
     );
-}
-
-// What happened over many steps with 20 pops per second on average.
-struct Crackle {
-    // Total number of pops.
-    total: f32,
-    // Variance of the number of pops in each second, divided by its mean.
-    spread: f32,
-}
-
-// Runs 200 seconds with a whole number of steps per second.
-fn crackle(steps_per_second: u32) -> Crackle {
-    var state = PopState(1.0, 0u);
-    var draw = steps_per_second;
-    var total = 0.0;
-    var squares = 0.0;
-    for (var second = 0u; second < 200u; second++) {
-        var count = 0.0;
-        for (var i = 0u; i < steps_per_second; i++) {
-            draw = draw * 1664525u + 1013904223u;
-            state = pop_step(state, 20.0, 1.0 / f32(steps_per_second), pcg(draw));
-            count += f32(state.count);
-        }
-        total += count;
-        squares += count * count;
-    }
-    let mean = total / 200.0;
-    return Crackle(total, (squares / 200.0 - mean * mean) / mean);
-}
-
-// Expect 4000 pops with a standard deviation of 63. Independent pops give a spread of 1, with an
-// error of about 0.1. Evenly spaced pops would give 0.
-fn crackles_at_random(steps_per_second: u32) -> vec2<bool> {
-    let result = crackle(steps_per_second);
-    return vec2(abs(result.total - 4000.0) < 250.0, abs(result.spread - 1.0) < 0.4);
-}
-
-@expects(vec2(true))
-fn test_pop_step_at_10_steps_per_second() -> vec2<bool> {
-    return crackles_at_random(10u);
-}
-
-@expects(vec2(true))
-fn test_pop_step_at_60_steps_per_second() -> vec2<bool> {
-    return crackles_at_random(60u);
-}
-
-@expects(vec2(true))
-fn test_pop_step_at_240_steps_per_second() -> vec2<bool> {
-    return crackles_at_random(240u);
-}
-
-// With 2 pops expected in each step, a share of e^-2 = 0.1353 of the steps has none and
-// 2 e^-2 = 0.2707 has exactly two. Over 4000 steps, allow about 4 standard deviations.
-@expects(vec2(true))
-fn test_pop_step_counts_several() -> vec2<bool> {
-    var state = PopState(1.0, 0u);
-    var draw = 5u;
-    var none = 0.0;
-    var two = 0.0;
-    for (var i = 0u; i < 4000u; i++) {
-        draw = draw * 1664525u + 1013904223u;
-        state = pop_step(state, 20.0, 0.1, pcg(draw));
-        none += f32(state.count == 0u);
-        two += f32(state.count == 2u);
-    }
-    return vec2(abs(none / 4000.0 - 0.1353) < 0.022, abs(two / 4000.0 - 0.2707) < 0.029);
-}
-
-// A gap of 1 lasts half a second at 2 pops per second. After a quarter of a second half of it is
-// left, and pausing the fire keeps it.
-@expects(vec4f(0.5, 0.0, 0.5, 1.0))
-fn test_pop_step_waits() -> vec4f {
-    let waiting = pop_step(PopState(1.0, 3u), 2.0, 0.25, 7u);
-    let paused = pop_step(waiting, 0.0, 10.0, 7u);
-    let popped = pop_step(paused, 2.0, 0.2500001, 0x100000u);
-    return vec4f(waiting.wait, f32(waiting.count), paused.wait, f32(popped.count));
-}
-
-// A fire that has gone out stays silent, even in a zeroed state. A huge rate reports 8 pops and
-// then waits for a new gap instead of catching up.
-@expects(vec4(true))
-fn test_pop_step_limits() -> vec4<bool> {
-    let silent = pop_step(PopState(0.0, 0u), 0.0, 1.0, 1u);
-    let first = pop_step(PopState(0.0, 0u), 0.001, 0.01, 1u);
-    let flood = pop_step(PopState(1.0, 0u), 1e6, 1.0, 1u);
-    return vec4(silent.count == 0u, first.count >= 1u, flood.count == 8u, flood.wait > 0.0);
 }

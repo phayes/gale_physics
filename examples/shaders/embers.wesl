@@ -70,7 +70,7 @@ fn step_embers(@builtin(global_invocation_id) id: vec3u) {
         // Each pop uses the next group in turn. All embers in a group fly out in roughly the same
         // direction.
         let group = (id.x - rising_embers) / burst_size;
-        if (campfire.pop_total + burst_count - 1u - group) % burst_count < campfire.pops.count {
+        if (campfire.pop_total + burst_count - 1u - group) % burst_count < campfire.pops {
             let aim = cone_direction(random(group, scene.frame, 23u).xy, 0.6).xzy;
             let direction = normalize(aim + 0.7 * (chance - 0.5));
             embers[id.x] = new_ember(id.x, direction, mix(3.0, 14.0, random(id.x, scene.frame, 7u).y));
