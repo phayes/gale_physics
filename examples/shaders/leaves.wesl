@@ -101,8 +101,8 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     var state = ParticleState_3d(leaf.position, leaf.velocity);
     state = plate_step(state, gravity, wind, normal, flat_drag_rate, edge_drag_rate, scene.dt);
 
-    // At the new position, choose the smallest signed distance among the obstacles and the
-    // water. Within two leaf radii, start turning the leaf flat against that surface.
+    // Over the pond, include the water when choosing the smallest signed distance.
+    // Start turning the leaf flat when its centre comes within two leaf radii of the surface.
     var surface = obstacle_surface(scene, state.position, 0.0);
     if pond_covers(scene, state.position.xz, 0.0) {
         surface = surface_nearest_3d(water_surface(state.position), surface);

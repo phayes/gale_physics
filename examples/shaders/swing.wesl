@@ -1,12 +1,12 @@
-//! Hang a rope swing with two big knots from the tree, and let the capsule knock it around.
+//! Hang a knotted rope from a tree limb and let the moving capsule push it aside.
 //!
-//! Dispatch one workgroup per swing, after the tree. Allocate 32 bytes per point and zero the
-//! buffer to start with the swing pulled to one side. The demo uses one swing. The benchmark
-//! uses many in the same place.
+//! Update the tree first, then dispatch one workgroup per swing. Allocate 32 bytes per
+//! rope point and zero the buffer to start the swing pulled to one side. All swings read
+//! the same attachment point from the tree at binding 2.
 //!
-//! When you create the pipeline, set `WORKGROUP_SIZE` to at least the number of points per
-//! rope, and `SCRATCH_SIZE` to 3 words per point. The browser or other WebGPU implementation
-//! must support the WGSL language feature `unrestricted_pointer_parameters`.
+//! Set `WORKGROUP_SIZE` to at least `points_per_swing`. For `SCRATCH_SIZE`, reserve three
+//! 32-bit words of shared memory per point. The shader requires the WGSL language feature
+//! `unrestricted_pointer_parameters`.
 
 import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
@@ -33,15 +33,15 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 /// knot. Match this value in `demo/main.js`, `demo/benchmark.js` and `examples/link_demo.rs`.
 public const points_per_swing = 32u;
 
-/// Place that the stored positions are measured from, in metres. It lies near the limb, which
-/// keeps small movements accurate.
+/// World position in metres from which rope offsets are measured. Add `swing_origin`
+/// to a stored position to get the point's world position.
 public const swing_origin = vec3f(4.0, 2.6, -2.5);
 
 const spacing = 0.07;
 const drag_rate = 0.1;
 const steps_per_frame = 16u;
 
-/// Returns whether a big knot sits at this point: one in the middle and one at the bottom.
+/// Returns whether `point` is one of the two knots, halfway down the rope or at the end.
 @must_use
 public fn swing_has_knot(point: u32) -> bool {
     return point == points_per_swing / 2u || point == points_per_swing - 1u;
@@ -61,8 +61,8 @@ fn step_swing(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let is_tied = ctx.index == 0u;
     let limb = tree_points[swing_limb_point].pose.translation - swing_origin;
 
-    // Start a new swing pulled to the left by about 30 degrees. Every point of a used swing has
-    // moved away from zero.
+    // A zero position marks an uninitialised point. Start the rope about 30 degrees
+    // to the left of vertical.
     var state = ParticleState_3d(vec3f(0.0), vec3f(0.0));
     if has_point {
         state = swing_points[slot];
@@ -71,26 +71,26 @@ fn step_swing(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         state.position = limb + spacing * f32(ctx.index) * vec3f(-0.5, -0.866, 0.0);
     }
 
-    // The wind changes little within a frame, so sample it once.
+    // Reuse the wind at each point's starting position for all substeps in this frame.
     let wind = wind_velocity(swing_origin + state.position, scene.wind);
     let material = RopeMaterial(spacing, 0.0, 0.02);
     let dt = scene.dt / f32(steps_per_frame);
     let radius = swing_radius(ctx.index);
 
-    // Make each knot ten times as heavy as the points beside it, so it carries the swing on.
+    // Each knot weighs ten times as much as a rope point. Zero inverse mass pins the top.
     let rope = rope_begin(points_per_swing, ctx);
     let inverse_mass = select(10.0, 1.0, swing_has_knot(ctx.index));
     let masses = rope_share_masses(rope, select(inverse_mass, 0.0, is_tied), ctx);
     let tied_before = state.position;
     for (var step = 1u; step <= steps_per_frame; step++) {
-        // Move the tied end with the limb. Estimate where the other points go using the
-        // end-of-step velocity, then correct the link lengths.
+        // Move the tied end partway towards the updated limb position on each substep.
+        // Advance the free points with their new velocities, then correct the link lengths.
         let velocity = particle_step_3d(state, gravity, wind, drag_rate, dt).velocity;
         let tied = mix(tied_before, limb, f32(step) / f32(steps_per_frame));
         rope_store(rope, ctx.index, select(state.position + velocity * dt, tied, is_tied));
         rope_relax_xpbd(rope, masses, material, dt, ctx);
 
-        // Keep the rope and its knots out of the capsule and the ground.
+        // Only free points respond to contact with the capsule or ground.
         if is_tied {
             state.position = tied;
         } else if has_point {

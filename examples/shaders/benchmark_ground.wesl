@@ -1,4 +1,5 @@
-//! Press a ball into a square of sand of any size, to measure the cost.
+//! Benchmark a ball pressing into sand on a square grid. Each update runs `press_ground`
+//! once and `spread_ground` twice.
 
 import gale_physics::effects::soft_ground::{
     GroundCell,
@@ -33,7 +34,7 @@ fn underside(cell: vec2i) -> f32 {
     return select(ground_open, bottom.y + hit.x, hit.x <= hit.y);
 }
 
-// Let slopes slide, fade old marks and press the ball in.
+// Let sand slide down steep slopes and old marks fade before pressing the ball into the sand.
 @compute @workgroup_size(8, 8)
 fn press_ground(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= vec2u(grid.size)) {
@@ -63,7 +64,7 @@ fn press_ground(@builtin(global_invocation_id) id: vec3u) {
     new_cells[index] = ground_press(cell, underside(p), sand);
 }
 
-// Settle loose sand and move the rest by at most one cell.
+// Let some loose sand settle. The rest can travel at most one cell per pass.
 @compute @workgroup_size(8, 8)
 fn spread_ground(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= vec2u(grid.size)) {

@@ -1,4 +1,4 @@
-//! Build the WGSL files that the WebGPU demo and the benchmark page load.
+//! Build the WebGPU shaders and pipeline settings for the demo and benchmark pages.
 //!
 //! Run `cargo run --example link_demo` from the repository root, then serve `demo/`
 //! with a static file server.
@@ -7,8 +7,8 @@ use std::{error::Error, fs, path::Path};
 
 use workgroup::config::WorkgroupConfig;
 
-// Each effect has its own simulation shader. `bake_rock` runs once at startup, and the shared
-// `draw` shader renders everything. Only `demo/benchmark.html` uses the last two.
+// Each effect has a simulation shader. The demo uses `bake_rock` once at startup and
+// `draw` to render the scene. Only the benchmark uses `benchmark_water` and `benchmark_ground`.
 const SHADERS: [&str; 16] = [
     "meadow",
     "grass",
@@ -28,10 +28,10 @@ const SHADERS: [&str; 16] = [
     "benchmark_ground",
 ];
 
-// Each entry gives the effect name, invocations per workgroup and 32-bit words of
-// shared memory per workgroup. One group updates one object. Allow 7 words per tree
-// point, 3 per rope point and 6 per flag point plus
-// one word per 32 flag points for pins.
+// Each workgroup updates one object. Each entry lists the shader name, the number of
+// invocations and the shared memory size in 32-bit words. Reserve 7 words per tree point,
+// 3 per rope point or 6 per flag point. Flags need one extra word per 32 points to record
+// which points are pinned to the pole.
 const WORKGROUPS: [(&str, u32, u32); 3] = [
     ("tree", 64, 7 * 64),
     ("swing", 32, 3 * 32),

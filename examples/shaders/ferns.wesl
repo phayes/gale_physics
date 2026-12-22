@@ -1,5 +1,5 @@
-//! Sway ferns in the wind and part them around the capsule and the rock, with one spring per
-//! frond.
+//! Let fern fronds sway in the wind and bend around the capsule and rock.
+//! Each frond springs back independently.
 //!
 //! Each invocation simulates one frond. Allocate 32 bytes per frond and start the buffer at
 //! zero for ferns at rest.

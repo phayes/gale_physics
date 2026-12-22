@@ -24,7 +24,7 @@ public struct Spark {
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read_write> sparks: array<Spark>;
 
-// Check contact four times per frame so fast sparks don't pass through the pond's thin walls.
+// Check for collisions four times per frame so fast sparks are less likely to skip a pond wall.
 const substeps = 4u;
 // Approximate the spark as a sphere of this radius in metres for contact.
 const spark_radius = 0.01;
@@ -58,14 +58,13 @@ fn step_sparks(@builtin(global_invocation_id) id: vec3u) {
     let dt = scene.dt / f32(substeps);
     var state = ParticleState_3d(spark.position, spark.velocity);
     for (var i = 0u; i < substeps; i++) {
-        // Use speed relative to the local wind so the drag force grows with relative speed
-        // squared.
+        // Doubling the spark's speed relative to the air quadruples the drag force.
         let rate = quadratic_drag_rate_3d(state.velocity - wind, 0.08);
         state = particle_step_3d(state, gravity, wind, rate, dt);
 
-        // Resolve contact with the nearest obstacle after moving. At 30 Hz with four substeps
-        // the settling threshold is 9.8 / 120 / (1 - 0.5) ≈ 0.16 m/s. Use 0.2 m/s for this and
-        // faster frame rates.
+        // Check for impacts after each move. At 30 frames per second, gravity adds about
+        // 0.082 m/s per substep. With half the approach speed retained, a bounce threshold
+        // above 0.082 / (1 - 0.5) ≈ 0.16 m/s lets small bounces die out.
         let surface = obstacle_surface(scene, state.position, scene.dt - f32(i + 1u) * dt);
         let material = ContactMaterial(
             0.5, // Keep half the approach speed (restitution).

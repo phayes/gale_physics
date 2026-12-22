@@ -1,8 +1,8 @@
 //! Fly a flag from a pole and let the capsule push through it.
 //!
-//! Dispatch one workgroup per flag. Allocate 32 bytes per point and zero the buffer to start
-//! with a flat flag. All flags fly from the same pole. The demo uses one and the benchmark
-//! uses many.
+//! Dispatch one workgroup per flag. Allocate 32 bytes per point and zero the buffer to
+//! start with flat cloth. The demo flies one flag. The benchmark updates many flags at
+//! the same pole.
 //!
 //! When you create the pipeline, set `WORKGROUP_SIZE` to any size that your device allows, and
 //! `SCRATCH_SIZE` to 6 words per point plus 1 for every 32 points. The browser or other WebGPU

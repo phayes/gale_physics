@@ -203,6 +203,7 @@ fn round_light(index: u32) -> f32 {
     return 0.8 + 0.25 * corner(index).x;
 }
 
+// Extend the pole from the ground to 10 cm above the flag's top corner.
 @vertex
 fn flagpole_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let foot = vec3f(flag_corner.x, 0.0, flag_corner.z);
@@ -210,8 +211,8 @@ fn flagpole_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return vertex(point, vec3f(0.42, 0.33, 0.24) * round_light(index), 1.0);
 }
 
-// Join each rope point to the next, then draw a ball of 8 by 12 squares around it. The ball is
-// a knot where the rope has one and shrinks to a point elsewhere.
+// Join each rope point to the next with a strip. Reserve an 8 by 12 grid of squares for
+// a round knot at each point. A radius of zero hides the knot on plain stretches of rope.
 @vertex
 fn swing_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
     const straw = vec3f(0.72, 0.58, 0.36);
@@ -221,7 +222,7 @@ fn swing_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: 
         return vertex(strip(index, centre, next, vec2f(swing_radius(1u))), straw * round_light(index), 1.0);
     }
 
-    // Wind dark grooves around the knot so it looks like coiled rope.
+    // Shade spiral grooves around the knot to suggest coils of rope.
     let square = index / 6u - 1u;
     let place = 0.5 * (corner(index % 6u) + 1.0) + vec2f(f32(square % 12u), f32(square / 12u));
     let around = 6.2831853 * place.x / 12.0;
@@ -275,7 +276,7 @@ fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond
     return vertex(centre + side * out + along, green * (0.8 + 0.3 * t), 1.0);
 }
 
-// Draw the segment from the parent to this point. Add 150 leaves around each leafy segment.
+// Draw a strip from the parent to this point and scatter 150 leaves along it on leafy branches.
 @vertex
 fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) point: u32) -> Vertex {
     let parent = tree_parent(point);

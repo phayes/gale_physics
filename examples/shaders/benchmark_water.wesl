@@ -1,13 +1,13 @@
-//! Step a square of water of any size while a ball rests in it, to measure the cost.
+//! Benchmark one update of a square water grid with a ball partly submerged at its centre.
 
 import gale_physics::effects::water::{WaterCell, WaterMaterial, water_filled, water_step};
 import nibe_gpu::memory::index::flatten_2d;
 import nibe_gpu::sdf::primitives::sdf_sphere;
 
-/// Uniform data for the water and ground benchmarks. Match this layout in `demo/benchmark.js`.
+/// Settings shared by the water and sand benchmarks. Match this layout in `demo/benchmark.js`.
 public struct BenchmarkGrid {
-    /// Centre of the ball in metres. The grid starts at zero along x and z, and the untouched
-    /// surface lies at y = 0.
+    /// Ball centre in metres. The grid starts at x = 0 and z = 0. The undisturbed surface
+    /// is at y = 0.
     ball: vec3f,
     /// Number of cells along each side.
     size: u32,

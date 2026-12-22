@@ -25,7 +25,7 @@ public const pond_highest_wave = 0.1;
 /// Thickness of the walls around the pool, in metres.
 public const pond_wall_thickness = 0.08;
 
-/// A wall of the pool, as an upright box.
+/// An upright box used both to draw a pool wall and to check for collisions.
 public struct PondWall {
     /// Centre in world space, in metres.
     centre: vec3f,
@@ -33,10 +33,11 @@ public struct PondWall {
     half_size: vec3f,
 }
 
-/// Returns wall `side`, from 0 to 3. The rim sits 2 cm above the highest allowed crest.
+/// Returns a pool wall with its top 2 cm above the highest allowed wave. Use `side` 0 or 1
+/// for the low or high x edge, and 2 or 3 for the low or high z edge.
 @must_use
 public fn pond_wall(side: u32) -> PondWall {
-    // Two walls run along z and two along x. The first pair also covers the corners.
+    // Extend the first two walls past the water to fill the corners.
     const thickness = pond_wall_thickness;
     const half_height = 0.5 * (pond_level + pond_highest_wave + 0.02);
     let extent = vec2f(pond_size) * pond_spacing;

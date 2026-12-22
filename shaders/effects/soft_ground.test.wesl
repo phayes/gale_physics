@@ -67,8 +67,8 @@ fn test_ground_press_limits() -> vec4<bool> {
     );
 }
 
-// In the open, 15% of the 0.08 loose material settles, which is 0.012. Below the object there
-// is only room for 0.005, so the cell fills up. Identical neighbours exchange equal amounts.
+// In the open, 0.08 × 0.15 = 0.012 settles, raising the surface from -0.1 to -0.088.
+// Under the object, only 0.005 fits. Identical neighbours give as much as they take.
 @expects(vec2(true))
 fn test_ground_spread_settles() -> vec2<bool> {
     let below = unpressed(-0.1, 0.08, -0.095, 2.0);
@@ -82,9 +82,9 @@ fn test_ground_spread_settles() -> vec2<bool> {
     );
 }
 
-// An open cell keeps 85% of 0.4 loose, which is 0.34. Each open neighbour takes 0.1875 of that
-// and the covered one takes nothing, so 0.4375 of it remains. An open neighbour with nothing
-// loose gains 0.06375. A full neighbour gains nothing.
+// Settling raises the surface by 0.4 × 0.15 = 0.06 and leaves 0.34 loose. Each of three
+// open neighbours receives 0.34 × 0.1875 = 0.06375. The full neighbour receives nothing,
+// so the source keeps 0.34 - 3 × 0.06375 = 0.14875 loose.
 @expects(vec3(true))
 fn test_ground_spread_drifts_between_open_cells() -> vec3<bool> {
     let loaded = unpressed(0.0, 0.4, ground_open, 0.0);
@@ -316,9 +316,9 @@ fn stamp_jittering(steps: u32, lift: f32) {
     }
 }
 
-// The foot covers 51 cells and displaces 51 * 0.05 = 2.55 in total height. Of this, 70% (1.785)
-// should form the rim and 0.765 packs down. After 6 steps most of the rim is still loose. After
-// 96 steps (0.8 s) nearly all of it should have settled.
+// The foot lowers 51 cells by 0.05 each. Of the 2.55 total drop, 30% (0.765) packs down
+// and 70% (1.785) comes loose. Most of that should still be loose after 6 steps and
+// almost all of it should have settled after 96 steps (0.8 s).
 @buffer(cells, 5760u, 0u)
 @expects(vec4(true))
 fn test_ground_footprint_volume() -> vec4<bool> {
@@ -334,9 +334,9 @@ fn test_ground_footprint_volume() -> vec4<bool> {
     );
 }
 
-// Lifting the foot by 0.002 every other step should pack no more than the 0.765 lost under a
-// still foot. Some material must settle beneath it. After an even number of steps the foot is
-// up, so some covered cells should have risen.
+// Lifting the foot by 0.002 every other step lets material back under it. Pressing down
+// again to the same depth should pack nothing more. The last step leaves the foot raised,
+// so at least one cell under it should be higher than -0.05.
 @buffer(cells, 5760u, 0u)
 @expects(vec2(true))
 fn test_ground_trembling_foot_keeps_rim() -> vec2<bool> {
@@ -352,8 +352,8 @@ fn test_ground_trembling_foot_keeps_rim() -> vec2<bool> {
     return vec2(abs(total.x + total.y + 0.765) < 1e-3, risen > 0u);
 }
 
-// Everything under the foot stays at its depth. The rim matches the reference model on
-// several sides, and almost nothing reaches the far corner.
+// The ground should be flat under the foot. Compare three rim heights with the reference
+// model and check that the far corner stays nearly untouched.
 @buffer(cells, 5760u, 0u)
 @expects(vec4(true))
 fn test_ground_footprint_rim() -> vec4<bool> {
@@ -374,10 +374,10 @@ fn test_ground_footprint_rim() -> vec4<bool> {
     );
 }
 
-// A ball of radius 0.1 rolls 0.3 across sand in half a second, 0.06 deep, with every pass of the
-// documented step. A refill rate of 1 per second visibly fades the start of its track. Compare
-// the surface and the pressed height with the reference model at the start, the middle and the
-// end of the track, and the surface on the rim.
+// Move a ball of radius 0.1 across the sand in steps of 0.005 for half a second. Its lowest
+// point stays 0.06 below the original surface. At a refill rate of 1 per second, the start
+// of the track has more time to recover than the end. Compare the surface height and packing
+// threshold at three points along the track with the reference model, plus two rim heights.
 @buffer(cells, 5760u, 0u)
 @expects(vec4(true))
 fn test_ground_full_step_with_refill() -> vec4<bool> {
@@ -539,9 +539,9 @@ fn test_ground_random_objects() -> vec4<bool> {
     );
 }
 
-// Touch alternate cells in a checkerboard without pressing them down. Then press the whole grid
-// with a flat object. Loose material must build up and leave no pattern. In the first pass after
-// release, 15% of the 0.05 pressed out settles in every cell, so 0.0425 stays loose.
+// Touch alternate cells without pressing down, then press the whole grid down by 0.05.
+// The first spread pass after release should leave no trace of the checkerboard. In each
+// cell, 0.05 × 0.15 = 0.0075 settles, leaving the surface at -0.0425 and 0.0425 loose.
 @buffer(cells, 640u, 0u)
 @expects(vec2(true))
 fn test_ground_flicker_leaves_no_pattern() -> vec2<bool> {

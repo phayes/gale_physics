@@ -139,7 +139,7 @@ fn press_snow(@builtin(global_invocation_id) id: vec3u) {
     new_cells[snow_slot(p)] = ground_press(cell, underside(p), snow);
 }
 
-// Settle part of the loose snow where it fits and move the rest by at most one cell.
+// Let some loose snow settle where there is room. The rest can move one cell per pass.
 @compute @workgroup_size(8, 8)
 fn spread_snow(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= snow_window_size) {

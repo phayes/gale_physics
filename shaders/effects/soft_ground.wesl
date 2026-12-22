@@ -1,8 +1,9 @@
 //! Leave footprints, wheel tracks and other marks in snow, sand or mud.
 //!
-//! Divide the ground into square cells. An object lowers the surface in each cell it presses.
-//! Some of the ground packs down. The rest moves out from under the object and builds a rim
-//! around the mark. Steep slopes slide down, and you can let old marks fill in over time.
+//! Divide the ground into square cells. When an object presses down, some material packs
+//! down and the rest comes loose. Loose material only adds to the surface height once it
+//! settles. It can spread out from under the object and form a raised rim around the mark.
+//! Steep slopes slide down, and you can let old marks fill in over time.
 //!
 //! The y axis points up. The ground has no effect on the object's motion.
 //!
@@ -137,12 +138,11 @@
 //! | Mud | 0.1 | 0.4 | 2 | 2 |
 //! | Fresh snow | 0.3 | 0.8 | 1 | 40 |
 //!
-//! Ground only slides where neighbouring cells differ in height by more than the slope times
-//! the distance between their centres. If a rim looks jagged, lower the slope or raise the
-//! slump rate.
+//! To smooth a jagged rim, lower `slope` or raise `slump_rate`. Lowering `slope` lets
+//! gentler slopes slide. Raising `slump_rate` makes steep slopes slide faster.
 //!
-//! Loose material settles within about two cells of the object, whatever their size. Smaller
-//! cells therefore build a narrower and taller rim until it slides down.
+//! Most loose material settles within about two cells of the object. With smaller cells,
+//! the same amount of material forms a narrower, taller rim before it slides down.
 //!
 //! Use the same material, spacing and time step for every cell. Different settings can make
 //! neighbours disagree about how much material moves between them. Give each material its own
@@ -157,14 +157,14 @@
 //! objects a little in each step. Otherwise the same walk leaves different marks at different
 //! frame rates.
 //!
-//! Each spread pass moves material at most one cell. With one pass per step at 120 steps per
-//! second, nearly all the loose material escapes from under a round object 8 cells wide in
-//! about a quarter of a second. For a width of 24 cells, allow a little over half a second.
-//! These estimates assume open ground on all sides. Outside the object, material takes about 15
-//! more passes to settle.
+//! Each spread pass moves loose material at most one cell. If the object lifts before the
+//! material escapes, some of it settles back into the mark. Run more passes per step to
+//! keep the mark deeper, especially for large or long objects or near the edge of the grid.
 //!
-//! Allow more passes for larger objects, long shapes and objects near a grid edge. If the
-//! object lifts too soon, some of the material still underneath refills the mark.
+//! With one pass per step at 120 steps per second, allow about a quarter of a second for
+//! nearly all the loose material to escape from under a round object 8 cells wide. For a
+//! width of 24 cells, allow a little over half a second. Both estimates assume open ground
+//! on all sides. If the material stays in the open, about 90% settles in 15 more passes.
 //!
 //! Each cell estimates how far loose material has to travel to find room. After contact
 //! changes, it takes a few passes to update those estimates. Material can briefly move the
@@ -237,16 +237,16 @@ public fn ground_press(cell: GroundCell, underside: f32, material: GroundMateria
     return GroundCell(height, cell.loose + displaced, ceiling, cell.exit_distance, pressed);
 }
 
-// Share of the loose material that settles in each pass. Settling everything at once would pile
-// it up in the first cell outside the object and leave a jagged rim.
+// Fraction that settles per pass when there is room. Gradual settling spreads the rim
+// over several cells.
 const settling_share = 0.15;
 
-// Share of the loose material that moves to each neighbour when both cells have room. With four
-// neighbours it must not exceed a quarter, or cells would give away more than they hold.
+// Fraction of the remaining loose material sent to each open neighbour from an open cell.
+// Keep this at or below a quarter so the four neighbours together cannot take more than is left.
 const drift_share = 0.1875;
 
-// Settle part of the loose material, as far as it fits under the ceiling. Cells with room for
-// all of it are exits, at distance zero. Full cells start at least `nearest_exit` away.
+// Let up to `settling_share` of the loose material settle without exceeding the ceiling.
+// A cell is an exit only if it would still have room after all its loose material settled.
 fn settle(cell: GroundCell) -> GroundCell {
     let height = min(cell.height + settling_share * cell.loose, max(cell.ceiling, cell.height));
     let loose = max(cell.loose - (height - cell.height), 0.0);
@@ -255,9 +255,9 @@ fn settle(cell: GroundCell) -> GroundCell {
     return GroundCell(height, loose, cell.ceiling, exit_distance, cell.pressed);
 }
 
-/// Returns the cell after one spread pass. Where there is room, 15% of the loose material
-/// settles. The rest can move one cell, towards an opening or between cells that have room.
-/// This spreads the rim over several cells. Incoming material stays loose until a later pass.
+/// Returns the cell after one spread pass. Up to 15% of its loose material settles, limited
+/// by the space below the object. The rest can move one cell towards an opening or spread
+/// between open cells. Material that arrives this pass stays loose until a later pass.
 ///
 /// Read the four neighbours before the pass, first along x and then along z, lower coordinate
 /// first. At a missing neighbour, pass the cell itself for a wall where material can pile up.
@@ -274,7 +274,7 @@ public fn ground_spread(
     z_minus: GroundCell,
     z_plus: GroundCell,
 ) -> GroundCell {
-    // Work out how the neighbours settle too, so that both sides agree on what moves.
+    // Settle both sides of each boundary first so they agree on how much material crosses it.
     let here = settle(cell);
     let a = settle(x_minus);
     let b = settle(x_plus);
@@ -283,8 +283,8 @@ public fn ground_spread(
     let exits = vec4f(a.exit_distance, b.exit_distance, c.exit_distance, d.exit_distance);
     let arriving = vec4f(a.loose, b.loose, c.loose, d.loose);
 
-    // Each neighbour that is closer to an exit takes up to a quarter of the loose material.
-    // Neighbouring exits exchange some of it in both directions.
+    // Send up to a quarter of what remains to each neighbour closer to an exit.
+    // Two adjacent exits each send the other a share of their own loose material.
     let fall = here.exit_distance - exits;
     let drift = select(vec4f(0.0), vec4f(drift_share), exits + here.exit_distance == vec4f(0.0));
     let leaving = 0.25 * clamp(fall, vec4f(0.0), vec4f(1.0)) + drift;

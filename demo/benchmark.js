@@ -1,14 +1,12 @@
-// Measure the GPU time of one update of each effect.
+// Measure GPU time per simulation update in microseconds. Click Run or add `?run` to the URL
+// to start automatically. The console prints `BENCHMARK` followed by a JSON object on one line.
 //
-// Press Run, or open the page with `?run` to start at once. The results also go to the console
-// as one line of JSON that starts with `BENCHMARK`.
+// Browsers can round GPU timestamps. To reduce the effect of rounding, time a batch of updates
+// and divide by the batch size. A `~` marks a median batch time below `TARGET_MS` even at
+// `MOST_REPEATS` updates.
 //
-// Browsers round GPU timestamps, often to 0.1 ms. Each sample therefore repeats the update often
-// enough that the median sample takes at least `TARGET_MS`, then divides by the number of repeats.
-// A result whose median stays shorter at `MOST_REPEATS` is marked with `~`.
-//
-// The capsule, the wind and the balls stay where they are, so the effects come to rest or sway
-// steadily. A moving scene can cost more where more elements touch something.
+// The capsule, wind pattern and balls stay fixed between updates. A moving scene may take
+// longer if more objects collide.
 
 const SAMPLES = 25;
 const TARGET_MS = 8;
@@ -21,12 +19,15 @@ const status = document.querySelector('#status');
 const button = document.querySelector('button');
 const rows = document.querySelector('tbody');
 
-// Effects from the demo. Each entry gives the shader, the number of elements, the bytes for each
-// and the elements that one workgroup updates. `meadow` turns on shared distant grass, which
-// skips the blades that the grid covers. Add the time of the meadow grid to compare.
+// `count` is the number of elements, `stride` is the size of one element in bytes and
+// `perGroup` is the number of elements one workgroup updates.
 //
-// `reads` fills the buffer at binding 2 with floats, given as an offset and values. The ropes
-// hang from point 8 of a tree, and the trees feel the pull of a rope's first two points.
+// With `meadow` enabled, grass skips individual updates for distant blades. Add the shared
+// grass grid time to the near-blades time before comparing with the cost of all blades.
+//
+// To time trees and ropes separately, `reads` supplies fixed inputs at binding 2. Ropes hang
+// from tree point 8. Trees use the first two rope points to find the direction of the pull.
+// `floats` and `at` give the buffer length and starting offset in 32-bit floats.
 const EFFECTS = [
   { name: 'Ropes of 32 points', shader: 'swing', entry: 'step_swing', count: 256 * 32, stride: 32, perGroup: 32, reads: { floats: 64 * 16, at: 8 * 16 + 12, values: [3.95, 2.49, -2.45] } },
   { name: 'Flags of 512 points', shader: 'flag', entry: 'step_flag', count: 64 * 512, stride: 32, perGroup: 512 },
@@ -38,7 +39,7 @@ const EFFECTS = [
   { name: 'Shared grass grid, 96 × 96', shader: 'meadow', entry: 'step_meadow', count: 96 * 96, stride: 24, perGroup: 64 },
 ];
 
-// Grids that read one buffer and write the other in each pass. One update runs all `passes`.
+// One grid update runs all listed passes in order, swapping the two buffers after each pass.
 const GRIDS = [128, 256].flatMap((size) => [
   { name: `Water, ${size} × ${size}`, shader: 'benchmark_water', passes: ['step_water'], stride: 12, size },
   { name: `Soft ground, ${size} × ${size}`, shader: 'benchmark_ground', passes: ['press_ground', 'spread_ground', 'spread_ground'], stride: 20, size },
@@ -50,7 +51,7 @@ async function loadText(path) {
   return response.text();
 }
 
-// Fill the demo's `Scene` with a steady 5 m/s wind and a capsule in the middle of the field.
+// Keep the wind pattern fixed with a mean speed of 5 m/s. Reuse the same capsule each update.
 function sceneData(hasMeadow) {
   const scene = new ArrayBuffer(SCENE_BYTES);
   const floats = new Float32Array(scene);
@@ -101,8 +102,8 @@ class Benchmark {
     });
   }
 
-  // Run `count` passes back to back, up to `SAMPLES`, with `repeats` updates in each. Return the
-  // milliseconds that each pass took, shortest first.
+  // Time `count` batches of `repeats` updates, up to `SAMPLES` batches. Return the batch
+  // times in milliseconds, shortest first.
   async time(update, repeats, count = 1) {
     const encoder = this.device.createCommandEncoder();
     for (let i = 0; i < count; i++) {
@@ -123,11 +124,12 @@ class Benchmark {
     return passes.sort((a, b) => a - b);
   }
 
-  // Warm up in short passes. Then double the repeats until the median pass fills the target time.
+  // After warm-up, double the batch size until the median reaches `TARGET_MS` or the batch
+  // contains `MOST_REPEATS` updates.
   async measure(update) {
     for (let i = 0; i < WARM_UP_UPDATES; i += 4) await this.time(update, 4);
     for (let repeats = 1; ; repeats *= 2) {
-      // Skip the full set of samples while a single pass is already too short.
+      // Try one batch before spending time on a full set of samples.
       const isLast = repeats >= MOST_REPEATS;
       const [first] = await this.time(update, repeats);
       if (repeats >= 64 && !(first > 0)) throw new Error('The GPU timer does not advance.');
@@ -164,7 +166,7 @@ class Benchmark {
   }
 
   async grid({ shader, passes, stride, size }) {
-    // Rest a ball 0.1 deep in the middle. The cells are 0.025 wide.
+    // Centre the ball with its bottom 10 cm below the surface. Cells are 2.5 cm wide.
     const data = new ArrayBuffer(32);
     new Float32Array(data).set([0.0125 * size, 0.2, 0.0125 * size, 0, 1 / 120]);
     new Uint32Array(data)[3] = size;
@@ -189,7 +191,7 @@ class Benchmark {
     return result;
   }
 
-  // Fill the grid of rock distances that the grass reads.
+  // Compute distances to the rock once, outside the timed grass updates.
   async bakeRock() {
     const pipeline = await this.pipeline('bake_rock', 'bake_rock');
     const rock = this.buffer(ROCK_COUNT * 4, GPUBufferUsage.STORAGE);
@@ -224,7 +226,7 @@ async function run() {
 }
 
 async function measureAll(adapter, device) {
-  // Stop at the first error, because later times would mean nothing.
+  // Record the first device error and check for it before reporting each result.
   let failure = null;
   device.lost.then((info) => { failure ??= `The graphics device was lost. ${info.message}`; });
   device.addEventListener('uncapturederror', (event) => { failure ??= event.error.message; });
@@ -235,7 +237,7 @@ async function measureAll(adapter, device) {
   const rock = await benchmark.bakeRock();
   const results = [];
 
-  // Leave out the effects that share workgroup memory if this browser cannot run them.
+  // Skip ropes, flags and trees if the browser lacks the WGSL feature their shaders require.
   const hasScratch = navigator.gpu.wgslLanguageFeatures?.has('unrestricted_pointer_parameters') ?? false;
   const effects = EFFECTS.filter(({ shader }) => hasScratch || !benchmark.constants[shader]);
   for (const entry of [...effects, ...GRIDS]) {

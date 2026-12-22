@@ -13,12 +13,13 @@ const message = document.querySelector('#message');
 // Draw one instance per visible effect element. Effects with `scratch` need the WGSL feature
 // `unrestricted_pointer_parameters` to share workgroup memory.
 //
-// Use `stepReads` and `drawReads` to bind the buffers of other effects while simulating and
-// drawing. Effects run in this order, so the swing hangs from where the tree has just moved. An
-// effect with a `control` shares the switch of that name.
+// `stepReads` and `drawReads` map other effects to the binding numbers used to read their
+// buffers during simulation and drawing. Update order matters. The tree reads the previous
+// rope positions, then the swing reads the new limb position. Set `control` to the name of
+// another effect to share its switch.
 //
-// The meadow has no draw call of its own. Match its count to the product of the two dimensions
-// in `meadow_size` in `meadow.wesl`.
+// The grass draw call uses the meadow grid for distant blades. The meadow needs no separate
+// draw call. Set its count to the width times the height in `meadow_size` in `meadow.wesl`.
 const EFFECTS = {
   meadow: { entry: 'step_meadow', stride: 24, count: () => 96 * 96, perGroup: 64 },
   grass: { entry: 'step_grass', stride: 16, binding: 1, drawReads: { meadow: 12 }, count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
@@ -46,8 +47,8 @@ const GRID_STEP_BYTES = 32;
 // `snow.wesl`. The smaller storage window uses `GRIDS.snow.size`.
 const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 
-// Map each effect that reads a grid to the grid bindings in its compute shader. The snow is
-// declared in `obstacles.wesl` for all of them.
+// Each entry maps grid names to binding numbers in the effect's compute shader. All three
+// effects read snow through `obstacles.wesl`. Only leaves also read the water grid.
 const GRID_READERS = { leaves: { pond: 2, snow: 11 }, sparks: { snow: 11 }, rain: { snow: 11 } };
 
 // Set `count` to the product of the three dimensions in `rock_grid_size` and match the
@@ -348,9 +349,9 @@ async function main() {
   }
   Object.keys(GRIDS).forEach(resetGrid);
 
-  // Simulation and drawing share a buffer for each effect. A zeroed buffer starts
-  // plants at rest and hair and the flag straight, and pulls the swing to one side.
-  // Particles with zero lifetime spawn on the first update.
+  // Simulation and drawing share one buffer per effect. Restarting replaces it with a zeroed
+  // buffer. On the first update, plants start at rest, hair starts straight, the flag starts
+  // flat and the swing starts pulled to one side. A zero lifetime starts a new particle.
   const states = {};
   function restart(names) {
     for (const name of names) {
@@ -360,7 +361,7 @@ async function main() {
       states[name] = { items, buffer };
     }
 
-    // Reconnect every effect, because any of them may read a buffer that was just replaced.
+    // Rebuild bindings for all effects so none still refer to a replaced buffer.
     for (const name of supported) {
       const { binding, stepReads = {}, drawReads = {} } = EFFECTS[name];
       const group = (pipeline, slot, readsRock, reads) => device.createBindGroup({
@@ -373,8 +374,7 @@ async function main() {
         ],
       });
 
-      // Build the compute group for grid readers after the grid passes, once the latest buffer
-      // for each grid is known.
+      // Bind the latest snow and water buffers after recording the grid passes.
       states[name].step = GRID_READERS[name] ? null : group(steps[name], 1, ROCK.steps.includes(name), stepReads);
       states[name].draw = drawings[name] && group(drawings[name], binding, ROCK.drawings.includes(name), drawReads);
     }
@@ -556,8 +556,8 @@ async function main() {
     const encoder = device.createCommandEncoder();
     const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });
 
-    // Finish the pond and snow before the effects that land on them. Swap
-    // buffers after every pass, including each spread pass.
+    // Update the pond and snow before checking particles for contact with them.
+    // Swap buffers after every pass, including each snow spread pass.
     for (const name of activeGrids) {
       const grid = grids[name];
       for (let i = 0; i < gridCount; i++) {

@@ -64,8 +64,8 @@ fn step_rain(@builtin(global_invocation_id) id: vec3u) {
         let rate = quadratic_drag_rate_3d(state.velocity - wind, drag_coefficient);
         state = particle_step_3d(state, gravity, wind, rate, dt);
 
-        // Test against the capsule where it was at the end of this substep. Cap the remaining
-        // lifetime on impact. Later hits cannot extend the splash.
+        // Check for impacts using the capsule position at the end of this substep.
+        // Limit the splash to `splash_time` seconds without extending it on later hits.
         let surface = obstacle_surface(scene, state.position, scene.dt - f32(i + 1u) * dt);
         if surface.distance <= drop_radius {
             time_left = min(time_left, splash_time);
