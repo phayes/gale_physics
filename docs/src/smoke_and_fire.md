@@ -1,80 +1,91 @@
 # Smoke and fire
 
-Gale draws small fires and wisps of smoke without simulating the air as a fluid. Each
-effect keeps a few numbers and works out the rest where you look. This page shows how the
-parts fit together.
+Use Gale to draw a candle, a smoking chimney or a campfire. You can sample the flame
+and the rising air at any point without storing a grid of air velocities. For a campfire,
+use the same wind to bend the flame and carry smoke and sparks downwind.
 
 ## Choose the parts
 
 | To make | Use | You store |
 |---|---|---|
-| Flames | [`effects::flame`](reference/effects/flame.md) | One small state per fire |
-| Embers, sparks and pops | [`effects::ember`](reference/effects/ember.md) | A particle and a temperature per ember |
+| Flames | [`effects::flame`](reference/effects/flame.md) | One `FlameState` per flame |
+| Embers, sparks and pops | [`effects::ember`][ember] | Particle state and temperature per ember |
 | Thin smoke | [`effects::smoke`](reference/effects/smoke.md) | A position and an age per puff |
-| Hot air that lifts all of these | [`fields::plume`](reference/fields/plume.md) | Nothing |
+| Rising hot air | [`fields::plume`](reference/fields/plume.md) | No history between steps |
 
-A candle needs only flames, and a chimney only smoke. A campfire uses the first three
-and the hot air.
+[ember]: reference/effects/ember.md
+
+A candle can use just the flame effect and a chimney just the smoke effect.
+The campfire below uses all four. Measure distances in metres, time in seconds and
+temperatures in kelvin. The y axis points up.
 
 ## Update a campfire
 
-In each frame, after advancing the wind:
+Start each flame with a zeroed `FlameState` so it stands upright. Advance the wind
+first, then update the fire once per simulation step.
 
-1. Sample the wind halfway up the flames and pass it to
-   [`flame_step`](reference/effects/flame.md#flame_step). If something moves through the
-   fire, add [`flame_push`](reference/effects/flame.md#flame_push).
-2. Build a [`Plume`](reference/fields/plume.md#plume) that leans like the flames: use the
-   position in `FlameState.lean` as its `lean`, and `rise_speed` as its `speed`.
-3. Draw the number of [pops](reference/effects/ember.md#pops) in this frame, and start a burst
-   of embers for each.
-4. Move the embers with
-   [`particle_step_3d`](reference/dynamics/particle.md#particle_step_3d). Pass the wind plus
-   [`plume_velocity`](reference/fields/plume.md#plume_velocity) as the velocity of the
-   medium, then cool them with [`ember_cool`](reference/effects/ember.md#ember_cool).
-5. Move the puffs of smoke by the same velocity. Smoke has no weight of its own.
+1. Sample the wind halfway up the flame. If an object moves through the fire, add
+   [`flame_push`](reference/effects/flame.md#flame_push) to that velocity. Pass the
+   result to [`flame_step`](reference/effects/flame.md#flame_step) and save the new state.
+2. Set up a [`Plume`](reference/fields/plume.md#plume), the column of hot air above the
+   fire. Use the updated `state.lean.position` for `lean` and the flame's `rise_speed`
+   for `speed`. Try the flame's radius for `radius` and 900 K for `heating`.
+3. Pick a random number of [pops](reference/effects/ember.md#pops) once for the whole fire.
+   Start a burst of embers for each pop.
+4. At each ember, add [`plume_velocity`](reference/fields/plume.md#plume_velocity) to the
+   local wind. Pass the sum as `medium_velocity` to
+   [`particle_step_3d`](reference/dynamics/particle.md#particle_step_3d). At the new position,
+   add [`plume_heating`](reference/fields/plume.md#plume_heating) to the surrounding air
+   temperature. Use that air temperature in [`ember_cool`](reference/effects/ember.md#ember_cool).
+5. Release smoke puffs at regular intervals. At each puff, add the wind and plume velocities
+   and move the puff by that sum times the step length. Increase its age by the step length.
 
-Because everything shares the wind, a gust bends the flames, the sparks and the smoke
-together. Leaves can use the plume too, and lift as they drift over the fire.
+For both plume functions, subtract the centre of the fire from the sample position.
+You can add the same upward velocity to the air that carries leaves over the fire.
 
 ## Draw flames
 
-Flames have no surface. Draw them after the solid parts of the scene:
+Draw solid objects first so you know which parts of the flame they hide.
 
 1. For each pixel, find where the view ray enters and leaves the box around the flame.
-   [`flame_bounds`](reference/effects/flame.md#flame_bounds) gives this box.
-2. Stop the ray at the first solid object. Read its distance from the depth buffer.
-3. Take samples along the ray and add up their light. The example for
-   [`effects::flame`](reference/effects/flame.md) shows the loop.
-4. Blend the result over the picture in linear colour.
+   [`flame_bounds`](reference/effects/flame.md#flame_bounds) gives the box relative to
+   the centre of the base. If you use `flame_part`, expand every side by `reach`.
+2. Convert the depth buffer value to distance along the ray. Stop at the first solid
+   object or the far side of the box, whichever comes first.
+3. Sample the gas at regular intervals. If the flame parts around an object, sample at
+   the point from `flame_part` and multiply the density by `share`. The
+   [flame example](reference/effects/flame.md) shows how to accumulate light along the ray.
+4. The example returns flame light in RGB and the fraction of background light that
+   passes through in alpha. In linear colour, use `flame.rgb + flame.a * background`.
 
-Half the resolution is enough, because flames are soft. When you enlarge the
-result, ignore neighbours that stopped at a different distance. Otherwise a rim of light
-appears around objects. The
+To save work, try drawing the flames at half resolution. When enlarging the result,
+give more weight to nearby samples that stopped at a similar depth. This helps avoid
+bright rims around objects. See the
 [volume example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/volume.wesl)
-does all of this.
+for both passes.
 
-Smoke puffs and embers are flat shapes that face the camera. Draw them with ordinary
-blending.
+Draw smoke puffs as soft ovals facing the camera and fast embers as short streaks.
+For these shapes, alpha is opacity. Blend with `src * alpha + dst * (1 - alpha)`.
 
 ## Choose colours and brightness
 
-Hot things glow in a colour that depends only on their temperature.
-[`blackbody_colour`](reference/effects/ember.md#blackbody_colour) returns that colour and
-[`blackbody_brightness`](reference/effects/ember.md#blackbody_brightness) how bright it is.
-For green or blue flames, replace the colour and keep the brightness.
+For a glow driven by temperature, multiply the linear RGB from
+[`blackbody_colour`](reference/effects/ember.md#blackbody_colour) by
+[`blackbody_brightness`](reference/effects/ember.md#blackbody_brightness). Choose a
+reference temperature from 800 to 6500 K where the brightness should be 1. For green
+or blue flames, replace the colour and keep the brightness.
 
-The brightness covers a huge range. Apply a tone map, or the middle of the fire turns into
-a flat patch. If orange turns yellow too early, compress the brightest channel and scale
-the other two with it.
+At 2000 K the glow is about 60 times as bright as at 1500 K. Use tone mapping to fit
+that range on screen without losing detail in the centre. If orange turns yellow too
+early, compress the brightest channel and scale the other two by the same factor.
 
 ## Light the scene
 
 [`flame_light`](reference/effects/flame.md#flame_light) describes the fire as a small round
-light that flickers and moves with the flames. Calculate it once per frame and give it to
-the lights of your engine. If your engine has shadows for such lights, they dance with the
-fire. Leave out the fire's own logs, which would block the light at its source.
-
-After a pop, brighten the light for a moment.
+light that flickers and moves with the flames. Calculate it once per frame. Add its
+`centre` to the world position of the flame's base, use its `radius` for soft shadows
+and multiply your chosen brightness by `strength`. After a pop, brighten it briefly.
+Exclude the fire's own logs from shadow casting so they don't block the light at its source.
 
 ## Cast shadows
 
@@ -83,7 +94,10 @@ have for collisions. Nibe's `light::soft_shadow` steps from a lit point towards 
 watches how closely it passes the objects. This gives soft edges that sharpen where an
 object touches the ground.
 
-Write a function that returns the distance to the nearest object, and call it in the loop:
+At each step, return the smallest signed distance to the objects that cast shadows.
+Distances are positive outside, zero on a surface and negative inside. In this example
+`fire` is the world position of the flame's base. The loop allows 48 steps. If you
+shorten it, any remaining path counts as clear, so a shadow can look too light.
 
 ```wesl
 import gale_physics::effects::flame::FlameLight;
@@ -116,17 +130,17 @@ fn fire_visibility(point: vec3f, fire: vec3f, light: FlameLight) -> f32 {
 - **Leave out the fire's logs and stones**, and the ground if it is flat.
 - **Only calculate shadows where the firelight is visible.** Skip them by day and far from
   the fire.
-- **Skip rays that hit nothing.** Most rays pass far from every object. Test them against a
-  box around each object first, extended by the light's radius, and only step through the
-  distances if one is hit.
+- **Skip rays that miss every object box.** Expand each box by the light's radius first.
+  An object just beside the ray can still hide part of the light.
 - **Work out one shadow per vertex for grass.** Many blades overlap on the screen, so one
   shadow per pixel costs much more.
 
 Grass, leaves and other things without a distance function receive shadows but don't cast
-them. Shadows of thin walls can be too light, above all where the steps are longer than the
-wall is thick. The
+them. If thin walls cast faint shadows, try shorter steps. A step longer than the wall
+is thick can skip it entirely. The
 [shadow example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/shadow.wesl)
-does all of this and includes a stored distance field.
+uses a stored distance field for the rock and computes distances to the pond walls
+and capsule directly.
 
 ## Keep it fast
 
@@ -137,6 +151,7 @@ does all of this and includes a stored distance field.
 
 ## What this can't do
 
-Smoke that billows, fireballs and flames taller than about 2 metres roll in ways that need
-a simulation of the air. Fire doesn't spread or burn anything. Flames and smoke move around
-objects, but the air behind an object doesn't swirl.
+These effects miss the rolling motion of billowing smoke, fireballs and flames taller
+than about 2 metres. Fire doesn't spread or burn objects. You can part flames with
+`flame_part` and slide smoke puffs along surfaces with `contact_project_3d`, but the
+air behind an object doesn't swirl.

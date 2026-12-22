@@ -1,8 +1,8 @@
 //! Draw flames over the finished scene in two passes.
 //!
-//! `march` renders at half resolution. It steps along each view ray until it meets a solid object
-//! and stores the light it collects. `blend` then lays the result over the full-size picture. Both
-//! draw three vertices with `screen_vertex`.
+//! Run `march` at half resolution to collect light along each ray through the flame, stopping
+//! at solid objects. Then run `blend` at full resolution to add the flames to the scene.
+//! Draw three vertices with `screen_vertex` in each pass.
 
 import gale_physics::effects::ember::{blackbody_brightness, blackbody_colour};
 import gale_physics::effects::flame::{flame_bounds, flame_part, flame_sample};
@@ -23,13 +23,14 @@ import package::scene::{Scene, capsule_surface};
 
 // Number of samples along each view ray.
 const flame_steps = 64u;
-// Extinction per metre of the thickest flames.
+// Optical depth per metre where the gas has density 1.
 const flame_thickness = 4.0;
 
 struct Gas {
-    // Linear light from the gas, then the share of the background that shows through.
+    // RGB holds the flame's light. Alpha is the fraction of background light that gets through.
     @location(0) light: vec4f,
-    // Distance along the view direction where the ray left the gas or met a solid object, in metres.
+    // Object depth in metres along the camera's forward axis, clamped to the flame's box.
+    // Zero marks a ray that misses the box.
     @location(1) distance: f32,
 }
 
@@ -50,8 +51,8 @@ fn march(@builtin(position) position: vec4f) -> Gas {
         return Gas(vec4f(0.0, 0.0, 0.0, 1.0), 0.0);
     }
 
-    // Stop at the nearest object in every other block, as on a chessboard, and at the farthest in the
-    // rest. Then `blend` finds a match both for thin objects, such as grass, and for what is behind.
+    // Alternate between the nearest and farthest depths in a checkerboard pattern.
+    // This gives `blend` samples for both thin blades of grass and the scene behind them.
     var range = vec2f(1.0, 0.0);
     for (var i = 0u; i < 4u; i++) {
         let depths = pixel_depths(block + vec2u(i & 1u, i >> 1u));
@@ -82,8 +83,8 @@ fn collect(ray: vec3f, span: vec2f, pixel: vec2u) -> vec4f {
     return vec4f(expose(4.5 * light), clear);
 }
 
-// Lay the gas over the scene. Draw to an sRGB view of the picture, so that light adds up in linear
-// colour, with a blend that keeps the share of the background given by alpha.
+// Draw to an sRGB view so blending happens in linear colour. Use source factor `one`
+// and destination factor `src-alpha` to keep the visible fraction of the background.
 @fragment
 fn blend(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let ray = view_ray(position.xy / vec2f(textureDimensions(scene_depth)));
@@ -92,7 +93,7 @@ fn blend(@builtin(position) position: vec4f) -> @location(0) vec4f {
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
 
-    // Load the four nearest blocks, with their shares by distance on the screen.
+    // Weight the four nearest blocks by how close they are to this pixel on screen.
     let place = position.xy * 0.5 - 0.5;
     let last = vec2i(textureDimensions(gas_light)) - 1;
     let share = fract(place);
@@ -132,8 +133,8 @@ fn blend(@builtin(position) position: vec4f) -> @location(0) vec4f {
         gas += mixed / dot(weights, vec4f(1.0));
     }
 
-    // Collect the light again for objects that no block stopped at, such as a single blade of grass.
-    // One distance per pixel is enough for them.
+    // A thin object may be missing from all four blocks. Trace one more ray for all
+    // unmatched samples in this pixel, stopping at the nearest unmatched depth.
     if unmatched > 0.0 {
         gas += unmatched * collect(ray, vec2f(span.x, min(span.y, unmatched_hit)), vec2u(position.xy));
     }
@@ -156,8 +157,7 @@ fn fire_span(ray: vec3f) -> vec2f {
     return box_ray_interval_3d(box, scene.camera - campfire_centre, ray, 0.0, 100.0);
 }
 
-// Returns linear light as a camera shows it. Very bright orange turns yellow, as in photographs of
-// fires.
+// Compress bright colours for display. Let bright orange turn yellow as in a photograph.
 fn expose(light: vec3f) -> vec3f {
     const spill = mat3x3f(
         0.930, 0.060, 0.020,
@@ -167,8 +167,9 @@ fn expose(light: vec3f) -> vec3f {
     return tone_map_aces_narkowicz_vec3f(spill * light);
 }
 
-// Returns the ray through a place in the picture, from (0, 0) at the top left to (1, 1). One unit
-// along it moves one metre in the view direction.
+// Return the ray through `place`, from (0, 0) at top left to (1, 1) at bottom right.
+// Each unit advances one metre along the camera's forward axis. Multiply by the ray's
+// length to convert a depth interval to metres travelled along the ray.
 fn view_ray(place: vec2f) -> vec3f {
     // The first, second and last rows of the matrix point right, up and forward.
     let rows = transpose(scene.view_projection);

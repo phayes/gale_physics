@@ -27,15 +27,15 @@ fn glow(temperature: f32) -> vec3f {
 
 ### Pops
 
-Burning wood pops at random moments and throws out a burst of embers. Draw the number of pops once
-per step for each fire, before updating its embers, and start a burst for each. You can also use
-the number to brighten the fire or play a sound.
+Before updating the embers, call `pops` once per fire per step. Start a burst of embers for
+each pop. You can use the same count to brighten the fire or play a crackling sound.
 
 ```wesl
 import nibe_gpu::hash::integer::hash_combine;
 import nibe_gpu::rand::distribution::poisson;
 
-// Pop twice a second on average, whatever the length of the step.
+// Expect two pops per second on average at both 30 and 240 steps per second.
+// The second argument to `poisson` is the mean count per step, capped at 64.
 fn pops(fire: u32, step: u32, dt: f32) -> u32 {
     return poisson(hash_combine(fire, step), 2.0 * dt);
 }
@@ -55,19 +55,20 @@ public fn ember_cool(
 ) -> f32
 ```
 
-Returns the temperature of a glowing object after `dt` seconds, in kelvin. It moves towards
-`air_temperature` and never passes it, however long the step.
+Returns the object's temperature in kelvin after `dt` seconds. The object cools or warms
+towards `air_temperature` without overshooting it.
 
-`cooling_rate` sets how quickly heat radiates away. An object at 1000 K in cold air loses
-`1000 * cooling_rate` kelvin per second. Hotter objects cool much faster and cooler ones much
-slower. Use about 0.7 for a charcoal ember 1 mm across and half that for one twice as wide.
+At 1000 K in very cold air, the object initially loses about `1000 * cooling_rate` kelvin
+per second. Hotter objects cool much faster. Try a `cooling_rate` of 0.7 per second for a
+charcoal ember 1 mm across and half that for one twice as wide.
 
 Both temperatures are in kelvin and must be from 0 to 100,000. `cooling_rate` must be from 0 to
 1,000 and `dt` from 0 to 100,000.
 
-Long steps cool hot objects too far and warm cold ones too little. At a rate of 0.7, an ember
-starting at 1800 K should reach 763 K after one second. At 60 steps per second it ends about
-5 K lower, and at 30 steps per second about 9 K lower.
+Use shorter steps for more accurate temperatures. Long steps cool hot objects too far and
+warm cold ones too little. In air at 300 K, an ember starting at 1800 K with a rate of 0.7
+should reach 763 K after one second. At 60 steps per second the result is about 5 K lower.
+At 30 steps per second it is about 9 K lower.
 
 ### `blackbody_colour`
 
@@ -77,15 +78,15 @@ public fn blackbody_colour(temperature: f32) -> vec3f
 ```
 
 Returns the colour of an object that glows from heat, in linear sRGB with a luminance of 1.
-Multiply it by the brightness you want.
+Channels can exceed 1. Multiply the colour by `blackbody_brightness` to make hotter
+objects glow more brightly.
 
 Pass the temperature in kelvin. Colours run from deep red at 800 K through orange near
 1500 K and yellow-white near 3000 K to nearly white at 6500 K. Temperatures outside 800 to
 6500 K return the colour of the nearest end of that range.
 
-Glowing objects below about 1900 K are more saturated than sRGB can show. Their colour is the
-closest one without blue, and below about 960 K without green. Each channel is accurate to
-about 0.01.
+Below about 1900 K the glow is more saturated than sRGB can show. The result has no blue
+there and no green below about 960 K. Each channel is accurate to about 0.01.
 
 ### `blackbody_brightness`
 
@@ -94,7 +95,8 @@ about 0.01.
 public fn blackbody_brightness(temperature: f32, reference: f32) -> f32
 ```
 
-Returns how bright an object glows compared with the same object at `reference` kelvin.
+Returns the brightness at `temperature` divided by the brightness at `reference`.
+Give both temperatures in kelvin.
 
 Brightness climbs steeply with temperature. An object at 2000 K is about 60 times as bright as
 one at 1500 K. Choose the temperature that should have brightness 1 as `reference`, from 800

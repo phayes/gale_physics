@@ -1,6 +1,6 @@
-// Expected values come from a separate double-precision calculation of the documented profile:
-// radius r(y) = 0.5 + 0.12 y, speed 3 (0.5 / r)^(1/3) and heating 900 (0.5 / r)^(5/3), both times
-// exp(-(distance from the centre line / r)^2).
+// A separate double-precision calculation uses radius r = 0.5 + 0.12 y at height y.
+// On the centre line, speed is 3 (0.5 / r)^(1/3) and heating is 900 (0.5 / r)^(5/3).
+// At horizontal distance d from that line, multiply both by exp(-(d / r)^2).
 
 import gale_physics::fields::plume::{Plume, plume_heating, plume_velocity};
 
@@ -30,14 +30,15 @@ fn test_plume_lean() -> vec2<bool> {
     );
 }
 
-// A centre line that is almost flat reaches 1 unit sideways at a height of 1e-7. There the column
-// has not widened yet, so it is still at full strength.
+// Use a lean of 1e7, beyond the supported range, to expose rounding near the base.
+// At height 1e-7 the centre has moved 1 unit sideways but the radius still rounds to 1.
 @expects(true)
 fn test_plume_small_height() -> bool {
     return abs(plume_heating(vec3f(1.0, 1e-7, 0.0), Plume(vec2f(1e7, 0.0), 1.0, 3.0, 900.0)) - 900.0) < 1e-2;
 }
 
-// Just above the base the column is at full strength. Just below it there is nothing.
+// Probe closer than the documented minimum distance. Just above the base the column
+// is nearly at full strength. Just below it both speed and heating are zero.
 @expects(vec4(true))
 fn test_plume_base() -> vec4<bool> {
     return vec4(
@@ -48,10 +49,10 @@ fn test_plume_base() -> vec4<bool> {
     );
 }
 
-// Follow a speck of air that drifts with a steady wind of 3 * (0.5, -0.2) = (1.5, -0.6) m/s. After
-// 3 seconds in small midpoint steps it should still ride the centre line, where the speed is
-// 3 (0.5 / r)^(1/3). Integrating that speed exactly puts it at height 7.3522743. Without the lean it
-// would have left the column.
+// Follow air in a steady wind of 3 * (0.5, -0.2) = (1.5, -0.6) m/s for 3 seconds.
+// Integrating the upward speed 3 (0.5 / r)^(1/3) along the centre line gives a height
+// of 7.3522743 m. The midpoint steps should follow that line to a point where an
+// upright column would add less than 0.01 m/s of upward speed.
 @expects(vec3(true))
 fn test_plume_centre_line_follows_wind() -> vec3<bool> {
     const wind = vec3f(1.5, 0.0, -0.6);

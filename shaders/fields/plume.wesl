@@ -1,7 +1,7 @@
 //! Lift smoke, embers and leaves in the column of hot air above a fire.
 //!
 //! The air rises fastest on the centre line. Higher up, the column widens, slows and cools as it
-//! mixes with the air around it. Its radius grows by 0.12 for each unit of height.
+//! mixes with the air around it. For every metre the air rises, the radius grows by 0.12 m.
 //!
 //! ```wesl
 //! import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
@@ -18,14 +18,13 @@
 //! The speeds and temperatures follow measurements of air well above a fire. Close to the
 //! flames they are only a rough estimate. The y axis points up.
 //!
-//! Keep the radius and the distances from the fire between 0.001 and 100,000 length units, or at
-//! zero for a distance. Keep `lean` below 1,000.
+//! Use a radius from 0.001 to 100,000 length units. Sample at the centre of the fire or at
+//! distances from 0.001 to 100,000 length units. Keep the length of `lean` below 1,000.
 
 /// The shape and strength of a column of hot air.
 public struct Plume {
-    /// Horizontal wind velocity (x, z) divided by `speed`. It makes the column lean, so that
-    /// air rising along the centre line and drifting with that wind stays on it. Use zero
-    /// for still air.
+    /// Divide the horizontal wind velocity (x, z) by `speed` to make the centre line follow
+    /// air rising in that steady wind. Use zero for still air.
     lean: vec2f,
     /// Radius of the column at the fire, in length units. Must be positive. At this distance from
     /// the centre line, speed and heating have dropped to 37% of their values on the line.
@@ -33,17 +32,17 @@ public struct Plume {
     /// Upward air speed at the centre of the fire, in length units per second. Must be positive.
     /// About 2 to 4 m/s suits a campfire.
     speed: f32,
-    /// How much hotter than the surrounding air the centre of the fire is, in kelvin. Must be
-    /// nonnegative. About 900 K suits a wood fire.
+    /// Temperature rise above the surrounding air at the centre of the fire, in kelvin.
+    /// Must be nonnegative. About 900 K suits a wood fire.
     heating: f32,
 }
 
-// Growth of the column's radius for each unit of height.
+// Increase in radius per unit of height.
 const widening = 0.12;
 
-/// Returns the velocity that the hot air adds to the wind, in length units per second. It always
-/// points straight up. Add it to the wind velocity and pass the sum to a particle step as
-/// `medium_velocity`.
+/// Returns the upward air velocity due to the fire, in length units per second. Even when
+/// the column leans, the wind supplies all sideways motion. Add the result to the wind
+/// velocity and pass the sum to a particle step as `medium_velocity`.
 ///
 /// Set `offset` to the particle's position minus the centre of the fire. Below the fire the
 /// result is zero.
@@ -53,8 +52,8 @@ public fn plume_velocity(offset: vec3f, plume: Plume) -> vec3f {
     return vec3f(0.0, plume.speed * pow(share.x, 1.0 / 3.0) * share.y, 0.0);
 }
 
-/// Returns how much hotter the air is than its surroundings, in kelvin. Add the temperature of the
-/// surrounding air to get the temperature of the air at `offset`.
+/// Returns the temperature rise due to the fire, in kelvin. Add it to the surrounding air
+/// temperature before calling `ember_cool`.
 ///
 /// Set `offset` to the position minus the centre of the fire. Below the fire the result is zero.
 @must_use
@@ -63,15 +62,15 @@ public fn plume_heating(offset: vec3f, plume: Plume) -> f32 {
     return plume.heating * pow(share.x, 5.0 / 3.0) * share.y;
 }
 
-// Returns the base radius divided by the radius at this height, then the fall-off away from the
-// centre line, which is 0 below the base.
+// The first component is the base radius divided by the local radius. The second is the
+// fraction of the centre line's speed and heating left here. It is zero below the base.
 fn column_share(offset: vec3f, plume: Plume) -> vec2f {
     let height = max(offset.y, 0.0);
     let radius = plume.radius + widening * height;
 
-    // Speed on the centre line falls as growth^(-1/3). Integrating the constant sideways wind
-    // over the time the air takes to rise gives a drift proportional to (growth^(4/3) - 1). Factor
-    // out the height, so that small drifts near the base stay accurate.
+    // As the radius grows by a factor g, the upward speed falls by a factor g^(1/3).
+    // A steady wind then carries the air sideways by a distance proportional to g^(4/3) - 1.
+    // Factor out height to avoid subtracting nearly equal values near the base.
     let u = pow(radius / plume.radius, 1.0 / 3.0);
     let drift = plume.lean * (0.75 * height * (u + 1.0 / (u * u + u + 1.0)));
     let away = (offset.xz - drift) / radius;

@@ -1,6 +1,5 @@
-// The noise has no closed form, so these tests check what a flame must do whatever its pattern.
-// Averages run over many moments. Lean, flicker and parting are checked against separately derived
-// values.
+// Sample many moments to check the average shape and motion of a flickering flame.
+// Check lean, flicker and parting against independently calculated values.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import gale_physics::effects::flame::{
@@ -58,14 +57,14 @@ fn test_flame_step_recovers_from_gust() -> vec3<bool> {
     return vec3(gust.lean.position.x > 1.0, lowest < -0.05, length(state.lean.position) < 1e-4);
 }
 
-// A storm from (-3, 4) can't lean the flame by more than 2, in the direction it blows.
+// The steady lean is capped at 2. In the wind direction (-3, 4) / 5, that gives (-1.2, 1.6).
 @expects(true)
 fn test_flame_step_limits_lean() -> bool {
     let state = blown(moment(vec2f(0.0), 0u), vec3f(-300.0, 0.0, 400.0), 200u);
     return all(abs(state.lean.position - vec2f(-1.2, 1.6)) < vec2f(1e-3));
 }
 
-// Counts the flickers of a flame in 10.2 seconds. Returns the count and the time at the end.
+// Return the number of complete flickers in 10.2 seconds and the final time in crossings.
 fn flickers(flame: Flame) -> vec2f {
     var state = FlameState(SpringState_vec2f(vec2f(0.0), vec2f(0.0)), 0.0, 0.0);
     var count = 0.0;
@@ -77,8 +76,9 @@ fn flickers(flame: Flame) -> vec2f {
     return vec2f(count, state.time);
 }
 
-// In 10.2 seconds, a fire 0.6 m across flickers 10.2 * 1.5 / sqrt(0.6) = 19.75 times, one 1 m across
-// 15.3 times and a candle 1 cm across 153 times. Gas crosses the campfire 28.3333 times.
+// In 10.2 seconds the 0.6 m fire flickers 10.2 * 1.5 / sqrt(0.6) = 19.75 times.
+// A fire 1 m across gives 15.3 flickers and a candle 1 cm across gives 153.
+// Gas crosses the campfire 10.2 / 0.36 = 28.3333 times.
 @expects(vec4(true))
 fn test_flame_step_flickers() -> vec4<bool> {
     let fire = flickers(campfire);
@@ -111,7 +111,7 @@ fn test_flame_step_wraps_smoothly() -> vec4<bool> {
     return vec4((ends[0].time < 0.01), (ends[1].phase < 0.01), (jump < 0.05), (light < 0.01));
 }
 
-// Points a hair above the box must hold no gas, whatever the rounding.
+// If rounding puts this point above the top of the box, its density must be zero.
 @expects(true)
 fn test_flame_bounds_at_top() -> bool {
     let flame = Flame(0.3, 1.29, 3.0, 2000.0, 284u);
@@ -159,7 +159,7 @@ fn test_flame_sample_shape() -> vec4<bool> {
 
 // What a flame looks like on average over 32 moments.
 struct Outline {
-    // Mean position of its gas.
+    // Mean sample position weighted by gas density.
     centre: vec3f,
     // Total density over all samples.
     total: f32,
@@ -167,8 +167,8 @@ struct Outline {
     outside: f32,
 }
 
-// Samples a grid of 10 by 10 by 10 points that reaches 0.3 m past the bounds on every side. The grid
-// shifts by part of a cell for each moment, so its spacing doesn't move the centre.
+// Divide the box into 10 by 10 by 10 cells after extending it by 0.3 m on every side.
+// Vary the sample position within each cell over time to reduce bias in the estimated centre.
 fn outline(lean: vec2f) -> Outline {
     var result = Outline(vec3f(0.0), 0.0, 0.0);
     for (var i = 0u; i < 32u; i++) {
@@ -203,8 +203,9 @@ fn test_flame_upright() -> vec3<bool> {
     );
 }
 
-// A flame that leans by (-1.2, 1.6), a slope of 2, keeps its length. Its gas is then sqrt(1 + 4) =
-// 2.236 times lower than upright. The axis lies sideways by 0.75 to 1 times the slope.
+// A lean of (-1.2, 1.6) has length 2, so the vertical height scales by 1 / sqrt(1 + 4),
+// or about 1 / 2.236. From the base to the nominal height, the sideways shift per unit
+// of height grows from 0.75 to 1 times the lean.
 @expects(vec4(true))
 fn test_flame_gets_lower_in_wind() -> vec4<bool> {
     let calm = outline(vec2f(0.0));
@@ -230,8 +231,9 @@ fn test_flame_bounds_reference() -> vec2<bool> {
     );
 }
 
-// Each flicker sends a bulge up the flame and brightens the light by 0.12 and then dims it as much.
-// The two halves of a flicker, at the same time, must differ by 0.24 and show different tongues.
+// Hold the noise pattern fixed and compare the peak and trough of a flicker.
+// The light changes from +0.12 to -0.12 around its baseline, a difference of 0.24.
+// The rising bulge should also change the gas density.
 @expects(vec2(true))
 fn test_flame_flicker_shows() -> vec2<bool> {
     var change = 0.0;
@@ -248,8 +250,8 @@ fn test_flame_flicker_shows() -> vec2<bool> {
     return vec2((change > 0.1), (strength < 1e-5));
 }
 
-// Returns how far the gas swings across the wind at 0.7 flame heights along the axis, as the root mean
-// square distance of its centre from the axis in metres. `lean` tilts the flame along x.
+// Tilt the flame along x and measure its swing along z at 0.7 flame heights along the axis.
+// Return the root mean square distance of the gas centre from the axis in metres.
 fn swing_across(lean: f32) -> f32 {
     let height = 0.7 * 0.9 / sqrt(1.0 + lean * lean);
     var sum = 0.0;
@@ -274,9 +276,9 @@ fn test_flame_is_restless_in_wind() -> bool {
     return swing_across(2.0) > 1.25 * swing_across(0.0);
 }
 
-// At 10 cm from a wall facing +x, with a reach of 30 cm, sample 0.8 * 0.3 * (1 - 1/3) = 0.16 m
-// closer. 1.5 cm away only half the density is left, inside none, and beyond the reach nothing
-// changes.
+// At 10 cm from a wall facing +x with a reach of 30 cm, shift the sample towards the wall
+// by 0.8 * 0.3 * (1 - 1/3) = 0.16 m. Density fades over the first 3 cm outside the wall,
+// so 1.5 cm gives half density. Inside, density is zero. Beyond the reach nothing changes.
 @expects(vec4(true))
 fn test_flame_part_reference() -> vec4<bool> {
     let point = vec3f(1.0, 2.0, 3.0);
@@ -292,8 +294,8 @@ fn test_flame_part_reference() -> vec4<bool> {
     );
 }
 
-// A post 35 cm in radius covers the whole flame. Without parting, almost nothing shows 4 cm outside
-// it. With parting, the flame wraps around it.
+// A post of radius 35 cm covers the flame's base. At 4 cm outside the post, little gas
+// should appear unless the flame parts around it.
 @expects(vec2(true))
 fn test_flame_wraps_around_object() -> vec2<bool> {
     var straight = 0.0;
@@ -322,9 +324,9 @@ fn test_flame_push() -> vec3<bool> {
     );
 }
 
-// The light flickers around a brightness of 1. With a lean of (1, 0), its centre lies at a height of
-// 0.4 * 0.9 / sqrt(2) = 0.2546 and at 0.85 times that sideways. It sways by up to two thirds of the
-// radius.
+// The light flickers around a brightness of 1. A lean of (1, 0) puts the light at
+// 0.4 * 0.9 / sqrt(2) = 0.2546 m above the base and 0.85 times that distance along x.
+// Allow sway of up to two thirds of the flame radius.
 @expects(vec4(true))
 fn test_flame_light() -> vec4<bool> {
     var mean = 0.0;

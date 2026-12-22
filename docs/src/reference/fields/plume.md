@@ -7,7 +7,7 @@
 Lift smoke, embers and leaves in the column of hot air above a fire.
 
 The air rises fastest on the centre line. Higher up, the column widens, slows and cools as it
-mixes with the air around it. Its radius grows by 0.12 for each unit of height.
+mixes with the air around it. For every metre the air rises, the radius grows by 0.12 m.
 
 ```wesl
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
@@ -24,8 +24,8 @@ fn drift(ember: ParticleState_3d, fire: vec3f, plume: Plume, wind: Wind, dt: f32
 The speeds and temperatures follow measurements of air well above a fire. Close to the
 flames they are only a rough estimate. The y axis points up.
 
-Keep the radius and the distances from the fire between 0.001 and 100,000 length units, or at
-zero for a distance. Keep `lean` below 1,000.
+Use a radius from 0.001 to 100,000 length units. Sample at the centre of the fire or at
+distances from 0.001 to 100,000 length units. Keep the length of `lean` below 1,000.
 
 ## Structs
 
@@ -42,9 +42,8 @@ public struct Plume {
 
 The shape and strength of a column of hot air.
 
-- `lean` Horizontal wind velocity (x, z) divided by `speed`. It makes the column lean, so that
-  air rising along the centre line and drifting with that wind stays on it. Use zero
-  for still air.
+- `lean` Divide the horizontal wind velocity (x, z) by `speed` to make the centre line follow
+  air rising in that steady wind. Use zero for still air.
 
 - `radius` Radius of the column at the fire, in length units. Must be positive. At this distance from
   the centre line, speed and heating have dropped to 37% of their values on the line.
@@ -52,8 +51,8 @@ The shape and strength of a column of hot air.
 - `speed` Upward air speed at the centre of the fire, in length units per second. Must be positive.
   About 2 to 4 m/s suits a campfire.
 
-- `heating` How much hotter than the surrounding air the centre of the fire is, in kelvin. Must be
-  nonnegative. About 900 K suits a wood fire.
+- `heating` Temperature rise above the surrounding air at the centre of the fire, in kelvin.
+  Must be nonnegative. About 900 K suits a wood fire.
 
 ## Functions
 
@@ -64,9 +63,9 @@ The shape and strength of a column of hot air.
 public fn plume_velocity(offset: vec3f, plume: Plume) -> vec3f
 ```
 
-Returns the velocity that the hot air adds to the wind, in length units per second. It always
-points straight up. Add it to the wind velocity and pass the sum to a particle step as
-`medium_velocity`.
+Returns the upward air velocity due to the fire, in length units per second. Even when
+the column leans, the wind supplies all sideways motion. Add the result to the wind
+velocity and pass the sum to a particle step as `medium_velocity`.
 
 Set `offset` to the particle's position minus the centre of the fire. Below the fire the
 result is zero.
@@ -78,7 +77,7 @@ result is zero.
 public fn plume_heating(offset: vec3f, plume: Plume) -> f32
 ```
 
-Returns how much hotter the air is than its surroundings, in kelvin. Add the temperature of the
-surrounding air to get the temperature of the air at `offset`.
+Returns the temperature rise due to the fire, in kelvin. Add it to the surrounding air
+temperature before calling `ember_cool`.
 
 Set `offset` to the position minus the centre of the fire. Below the fire the result is zero.

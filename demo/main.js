@@ -15,8 +15,8 @@ const message = document.querySelector('#message');
 //
 // `stepReads` and `drawReads` map other effects to the binding numbers used to read their
 // buffers during simulation and drawing. Update order matters. The tree reads the previous
-// rope positions, then the swing reads the new limb position. Set `control` to the name of the
-// effect's switch if it differs from the name of the effect.
+// rope positions, then the swing reads the new limb position. Set `control` when the switch
+// has a different name. For example, the campfire switch also controls smoke and embers.
 //
 // The grass draw call uses the meadow grid for distant blades. The meadow needs no separate
 // draw call. Set its count to the width times the height in `meadow_size` in `meadow.wesl`.
@@ -54,8 +54,8 @@ const GRID_READERS = { leaves: { pond: 2, snow: 11 }, smoke_trail: { snow: 11 },
 
 // Set `count` to the product of the three dimensions in `rock_grid_size` and match the
 // read binding in `rock.wesl`. Match `vertices` to the mesh in `rock_vertex` in `draw.wesl`.
-// List effects that sample the rock during simulation in `steps`. All drawings read it for its
-// shadow in the firelight.
+// List effects that sample the rock during simulation in `steps`. The scene shaders also
+// read the rock to cast its shadow in the firelight.
 const ROCK = {
   count: 33 ** 3,
   binding: 13,
@@ -63,9 +63,9 @@ const ROCK = {
   steps: ['grass', 'leaves', 'smoke_trail', 'embers', 'rain', 'ferns'],
 };
 
-// Set `bytes` to the size of `Campfire` in `campfire.wesl` and match its binding. Match
-// `vertices` and `parts` to `campfire_vertex` in `draw.wesl`. List the effects that read the fire
-// during simulation in `steps`. All drawings read it for the firelight.
+// Match `bytes` and the read binding to `campfire.wesl`. Use `campfire_vertex` in `draw.wesl`
+// to count vertices per part and the total number of parts. List simulation shaders that
+// read the fire in `steps`. Scene shaders also read it for lighting.
 const CAMPFIRE = { bytes: 64, binding: 14, vertices: 8 * 5 * 6, parts: 9 + 34 + 10, steps: ['leaves', 'smoke_trail', 'embers'] };
 
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
@@ -234,9 +234,9 @@ async function main() {
     multisample: { count: SAMPLES },
   });
 
-  // Draw flames in two passes over the finished scene. The first stores their light and the
-  // distance to solid objects at half resolution. The second blends the light over the picture. It
-  // draws to an sRGB view, so that light adds up in linear colour.
+  // Store flame light and the depth where sampling stopped at half resolution. Blend at
+  // full resolution using an sRGB view so the colours add in linear space. Source alpha
+  // gives the fraction of the scene still visible through the flame.
   const volumeModule = await loadShader(device, 'volume');
   const volumePipeline = (entryPoint, targets) => device.createRenderPipelineAsync({
     label: entryPoint,
@@ -320,8 +320,8 @@ async function main() {
   const steps = {};
   await Promise.all(supported.map(async (name) => { steps[name] = await stepPipeline(name); }));
 
-  // One buffer holds the state of the campfire. It starts with zeros. Its update
-  // writes it at binding 1. Other shaders read it at `CAMPFIRE.binding`.
+  // Share one zeroed buffer. `step_campfire` writes it at binding 1 and the other
+  // shaders read it at `CAMPFIRE.binding`.
   const campfireBuffer = device.createBuffer({ label: 'campfire', size: CAMPFIRE.bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const campfireEntry = { binding: CAMPFIRE.binding, resource: { buffer: campfireBuffer } };
   const campfireStep = await device.createComputePipelineAsync({
@@ -334,7 +334,7 @@ async function main() {
     entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, { binding: 1, resource: { buffer: campfireBuffer } }],
   });
 
-  // Every drawing reads the fire for its light and the rock for its shadow.
+  // Bind the fire and rock together so scene shaders can compute firelight and shadows.
   const rockBuffer = device.createBuffer({ label: 'rock', size: ROCK.count * 4, usage: GPUBufferUsage.STORAGE });
   const rockEntry = { binding: ROCK.binding, resource: { buffer: rockBuffer } };
   const drawEntries = [{ binding: 0, resource: { buffer: sceneBuffer } }, rockEntry, campfireEntry];
@@ -640,7 +640,7 @@ async function main() {
       }
     }
 
-    // Update the campfire before the embers and leaves that read it.
+    // Update the campfire before the embers, smoke and leaves sample its rising air.
     if (controls.campfire.checked) {
       physics.setPipeline(campfireStep);
       physics.setBindGroup(0, campfireStepGroup);

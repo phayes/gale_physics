@@ -8,8 +8,8 @@ use std::{error::Error, fs, path::Path};
 use workgroup::config::WorkgroupConfig;
 
 // Each effect has a simulation shader. The demo uses `bake_rock` once at startup and
-// `draw` and `volume` to render the scene. Only the benchmark uses `benchmark_water` and
-// `benchmark_ground`.
+// renders the scene with `draw`, then adds flames with `volume`. Only the benchmark uses
+// `benchmark_water` and `benchmark_ground`.
 const SHADERS: [&str; 19] = [
     "meadow",
     "grass",

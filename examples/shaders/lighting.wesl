@@ -27,8 +27,9 @@ public fn sky_colour(scene: Scene) -> vec3f {
     return mix(day_sky, night_sky, scene.night);
 }
 
-/// Returns the light from the fire that a surface at `point` reflects, as linear RGB for a white
-/// surface. Pass a zero `normal` for thin objects, such as grass, that catch light from all sides.
+/// Returns the firelight a white surface at `point` would reflect, in linear RGB before
+/// shadows. Pass a unit `normal`, or zero for thin objects such as grass that catch light
+/// from all sides.
 @must_use
 public fn firelight(scene: Scene, point: vec3f, normal: vec3f) -> vec3f {
     let to_fire = campfire.light_centre - point;
@@ -39,7 +40,7 @@ public fn firelight(scene: Scene, point: vec3f, normal: vec3f) -> vec3f {
     let direction = to_fire / sqrt(max(distance_squared, 1e-6));
     let facing = select(max(dot(normal, direction), 0.0), 0.6, all(normal == vec3f(0.0)));
 
-    // By day, the exposure for sunlight leaves little of it to see.
+    // Reduce the fire's contribution in daylight to account for the brighter surroundings.
     let fade = windowed_inverse_square_attenuation(distance_squared, firelight_range, 0.4);
     let exposure = mix(0.05, 1.0, scene.night);
 
@@ -48,9 +49,8 @@ public fn firelight(scene: Scene, point: vec3f, normal: vec3f) -> vec3f {
     return blackbody_colour(2300.0) * (campfire.light_strength * exposure * facing * fade);
 }
 
-/// Returns the colour to draw for a surface, in the same encoding as its inputs. `daylight` is its
-/// colour in sunlight and `colour` its colour without any shading. `fire` is the result of
-/// `firelight`.
+/// Returns the shaded surface colour in sRGB. Pass the sunlit `daylight` and unshaded
+/// `colour` in sRGB. For `fire`, use the linear RGB from `firelight` scaled by visibility.
 @must_use
 public fn lit_colour(scene: Scene, daylight: vec3f, colour: vec3f, fire: vec3f) -> vec3f {
     // Light adds up only in linear colour.

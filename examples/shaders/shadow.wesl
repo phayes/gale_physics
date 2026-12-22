@@ -15,12 +15,13 @@ import package::pond::{pond_low, pond_size, pond_spacing, pond_wall, pond_wall_t
 import package::rock::{rock_centre, rock_low, rock_surface};
 import package::scene::Scene;
 
-// Most steps along one ray, and the shortest step in metres.
+// Maximum steps per ray and minimum step length in metres.
 const shadow_steps = 64u;
 const shadow_step = 0.05;
 
-/// Returns how much of the firelight reaches `point`, from 0 in full shadow to 1 in full light. By
-/// day it is always 1, because the fire is too faint to cast a visible shadow.
+/// Returns the fraction of firelight visible at `point`, from 0 in full shadow to 1 in full
+/// light. Returns 1 without tracing a ray in daylight, beyond the light's range or when
+/// the fire is off.
 @must_use
 public fn fire_visibility(scene: Scene, point: vec3f) -> f32 {
     let light_distance = distance(point, campfire.light_centre);
@@ -34,8 +35,8 @@ public fn fire_visibility(scene: Scene, point: vec3f) -> f32 {
         return 1.0;
     }
 
-    // Step past the objects and watch how closely the ray passes them. Make the shortest step long
-    // enough to get past all of them, because a ray that runs out of steps would count as lit.
+    // Choose a minimum step long enough to cover all possible blockers in 64 steps.
+    // If the loop ends early, any blockers on the untested part of the ray go unnoticed.
     let start = max(blockers.start, shadow_step);
     var ray = soft_shadow_begin(
         point,
@@ -51,7 +52,7 @@ public fn fire_visibility(scene: Scene, point: vec3f) -> f32 {
     return soft_shadow_visibility(ray);
 }
 
-// The objects that a ray may touch, and the part of the ray that can come close to them.
+// Potential blockers and the interval from the first box entry to the last exit.
 struct Blockers {
     capsule: bool,
     rock: bool,
@@ -61,8 +62,8 @@ struct Blockers {
     end: f32,
 }
 
-// Returns the objects that could shade a ray from `point` to the fire. The wood and stones of the fire
-// are left out, because they would block the light at its source.
+// Find objects that could block light between `point` and the fire. Skip the fire's wood
+// and stones because they would block the light at its source.
 fn find_blockers(scene: Scene, point: vec3f, light_distance: f32) -> Blockers {
     const pond_edge = vec3f(pond_wall_thickness, 0.0, pond_wall_thickness);
     const pond_extent = pond_spacing * vec2f(pond_size);
@@ -73,7 +74,7 @@ fn find_blockers(scene: Scene, point: vec3f, light_distance: f32) -> Blockers {
     let capsule_box = Box_3d_f32(scene.capsule_a - scene.capsule_radius, scene.capsule_b + scene.capsule_radius);
     const rock_box = Box_3d_f32(rock_low, 2.0 * rock_centre - rock_low);
 
-    // Extend the boxes by the radius of the light, which is the greatest width of the light's cone.
+    // Expand each box by the light's radius to include objects that hide only part of the light.
     let room = vec3f(campfire.light_radius);
     let direction = (campfire.light_centre - point) / max(light_distance, 1e-6);
     let ray = prepare_box_ray_3d(point, direction);
@@ -119,8 +120,8 @@ fn blocker_distance(scene: Scene, blockers: Blockers, point: vec3f) -> f32 {
     return nearest;
 }
 
-// Returns the distance from `point` to the four walls of the pond, negative inside them. They count as
-// reaching down below the ground.
+// Return the signed distance to the pond walls, negative inside. Treat the walls as
+// extending indefinitely below ground.
 fn pond_walls_distance(point: vec3f) -> f32 {
     // Measure sideways to a frame around the water, then up to the top of the walls.
     const half_extent = 0.5 * pond_spacing * vec2f(pond_size);

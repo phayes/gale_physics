@@ -294,7 +294,7 @@ public fn ground_spread(
     let kept = max(1.0 - dot(leaving, vec4f(1.0)), 0.0);
     let received = dot(entering, arriving);
 
-    // Estimate the distance to an opening, in cells, from the four neighbours. Blend
+    // Use the four neighbours to estimate how many cells away an opening is. Blend
     // halfway towards the estimate so adjacent cells don't just exchange distances.
     var exit_distance = 0.0;
     if here.exit_distance > 0.0 {

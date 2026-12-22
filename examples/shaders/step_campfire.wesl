@@ -1,5 +1,5 @@
-//! Make the campfire crackle and lean with the wind. Run once per frame, before the effects that
-//! read the fire.
+//! Update the flames, pops and firelight. Dispatch one workgroup per frame before updating
+//! the embers, smoke and leaves.
 
 import gale_physics::effects::flame::{flame_light, flame_push, flame_step};
 import nibe_gpu::hash::integer::pcg;
@@ -22,7 +22,7 @@ fn step_campfire() {
     let air = campfire_wind(scene, middle) + flame_push(capsule_surface(scene, middle), campfire_reach);
     fire.flames = flame_step(fire.flames, campfire_flame, air, scene.dt);
 
-    // Light up the surroundings from the middle of the flames.
+    // Convert the light's offset from the fire bed to a world position for drawing.
     let light = flame_light(campfire_flame, fire.flames);
     fire.glow_time += scene.dt;
     fire.light_radius = light.radius;

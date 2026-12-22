@@ -38,7 +38,7 @@ public struct Scene {
     has_meadow: u32,
     /// 1 while the rock is switched on, otherwise 0.
     has_rock: u32,
-    /// How dark the sky is, from 0 for day to 1 for night.
+    /// Blend between daylight (0) and night lighting (1).
     night: f32,
     /// 1 while the campfire is switched on, otherwise 0.
     has_fire: u32,

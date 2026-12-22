@@ -1,4 +1,4 @@
-//! Find solid surfaces that leaves, embers and raindrops can hit.
+//! Find solid surfaces for collisions with leaves, embers, raindrops and smoke puffs.
 
 import gale_physics::collision::surface::{
     SurfaceSample_3d,
@@ -23,8 +23,8 @@ import package::snow::{
     snow_window_size
 };
 
-/// Current snow cells in the window around the capsule. To index the buffer, call
-/// `moving_grid_slot_2d` with `snow_window_size`.
+/// Snow cells stored around the capsule. Check that the cell lies in the current window
+/// before calling `moving_grid_slot_2d` with `snow_window_size` to find its buffer index.
 @group(0) @binding(11) var<storage> snow_cells: array<GroundCell>;
 
 /// Returns the snow height above the ground at `cell`, in metres. Beyond the patch, use

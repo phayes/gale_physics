@@ -88,9 +88,9 @@ public struct Wind {
 /// different part of the pattern.
 @must_use
 public fn wind_advance(wind: Wind, dt: f32) -> Wind {
-    // Remove whole periods before adding the drift, because adding a long movement could
-    // round away a small drift. Keep the sign of the remainder. Wrapping a small step
-    // backwards to almost a full period would lose precision on every step.
+    // Remove whole periods first so a large movement doesn't round away a small drift.
+    // Keep negative remainders negative. Adding almost a full period for each tiny
+    // backwards step would lose precision every time.
     let remainder = wrap_to_period_centred_vec3f(wind.velocity * dt, wind.period);
     var next = wind;
     next.drift = wrap_to_period_vec3f(wind.drift + remainder, wind.period);

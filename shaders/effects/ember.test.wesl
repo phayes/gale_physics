@@ -1,6 +1,7 @@
-// The expected temperatures come from integrating dT/dt = -700 ((T / 1000)^4 - (Ta / 1000)^4)
-// separately with 20,000 fourth-order steps. The expected colours and brightnesses come from adding
-// up Planck's law over the CIE 1931 standard observer table in steps of 10 nm.
+// For the reference temperatures, a separate calculation took 20,000 fourth-order steps
+// using dT/dt = -700 ((T / 1000)^4 - (Ta / 1000)^4), where Ta is the air temperature.
+// For colour and brightness, the reference calculation weighted Planck's spectrum by the
+// CIE 1931 standard observer table at 10 nm intervals.
 
 import gale_physics::effects::ember::{blackbody_brightness, blackbody_colour, ember_cool};
 import nibe_gpu::math::float::comparison::approx_eq_abs_vec3f;
@@ -30,8 +31,8 @@ fn test_ember_cool_in_hot_air() -> vec2<bool> {
     return vec2(warm > 1453.0 && warm < 1457.0, abs(cooled(400.0, 1500.0, 0.5, 480u) - 1457.828) < 0.4);
 }
 
-// Even an hour in one step must stop at the temperature of the air, from above and below. No time
-// and no cooling leave the ember as it was.
+// A single hour-long step brings both hot and cold embers to the air temperature.
+// A zero time step or a zero cooling rate leaves the temperature unchanged.
 @expects(vec4f(300.0, 1500.0, 1800.0, 1800.0))
 fn test_ember_cool_limits() -> vec4f {
     return vec4f(
@@ -42,9 +43,9 @@ fn test_ember_cool_limits() -> vec4f {
     );
 }
 
-// Rounding must not push the ember past the air. Without a limit, this step ends at 300.09998 K.
-// Tiny steps must still add up: 1000 steps of 1e-8 s from 0 K in air at 1000 K, at a rate of 1, warm
-// the ember by 0.01 K.
+// Without clamping, rounding can cool the ember to 300.09998 K in air at 300.1 K.
+// Starting at 0 K in air at 1000 K with a rate of 1, the ember gains about 1000 K/s.
+// Over 1000 steps of 1e-8 s each, that adds up to 0.01 K.
 @expects(vec2(true))
 fn test_ember_cool_rounding() -> vec2<bool> {
     var warming = 0.0;
@@ -76,7 +77,7 @@ fn test_blackbody_colour_range() -> vec4<bool> {
     );
 }
 
-// Compare with ratios to the brightness at 2000 K. The fit may be off by about 1.5%.
+// Allow 1.5% relative error in each brightness ratio with 2000 K as the reference.
 @expects(vec4(true))
 fn test_blackbody_brightness_reference() -> vec4<bool> {
     return vec4(

@@ -1,4 +1,4 @@
-// Sample the air velocity and extra heat above a fire at each point.
+// For each offset from the fire, store the added velocity in xyz and the temperature rise in w.
 
 import gale_physics::fields::plume::{Plume, plume_heating, plume_velocity};
 

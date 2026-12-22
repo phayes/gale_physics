@@ -1,4 +1,5 @@
-// Release smoke from a chimney, carry it past a moving ball and work out how much light it blocks.
+// Run `drift` to release smoke from a chimney and move it around a ball.
+// Then run `block_light` to find the optical depth at each puff's centre.
 
 import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::collision::surface::surface_from_grad_3d;
@@ -10,7 +11,7 @@ struct Trail {
     source: vec3f,
     dt: f32,
     air_velocity: vec3f,
-    // Index of the point to release in this step.
+    // Advance this index by one each step, wrapping to zero at the end of the buffer.
     newest: u32,
     ball: vec3f,
     ball_radius: f32,
@@ -49,7 +50,8 @@ fn block_light(@builtin(global_invocation_id) id: vec3u) {
     }
     let point = points[id.x];
 
-    // Stretch each point towards the one released after it, and the newest towards the chimney.
+    // Use the gap to the next puff to stretch this one. For the newest puff, use the
+    // distance to the chimney.
     let next = select(points[(id.x + 1u) % count].position, trail.source, id.x == trail.newest);
     let width = smoke_width(0.05, 0.01, point.age);
     let size = vec2f(smoke_length(width, distance(point.position, next)), width);

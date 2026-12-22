@@ -4,11 +4,11 @@
 //! a ring of waves. A moving object can leave a wake as the water rises ahead of it and dips
 //! behind it.
 //!
-//! Only the surface height changes. Water can't flow sideways, spill or splash. Short and long
-//! waves are meant to travel at the same speed, unlike in deep water, where long waves are
-//! faster. Short ripples lag behind if too few cells cover each ripple. Aim for at least eight
-//! cells per wavelength, measured from one crest to the next, for the shortest waves you want
-//! to see.
+//! Water moves up and down. It can't flow sideways, spill or splash. The model gives short
+//! and long waves the same speed. In deep water, long waves would travel faster.
+//!
+//! Short ripples lag behind on a coarse grid. For the shortest ripples you want to see,
+//! allow at least eight cells per wavelength (the distance from one crest to the next).
 //!
 //! Allocate two buffers, each with one `RippleCell` (12 bytes) per grid cell. Start with zeros
 //! for still water. Read from one buffer and write to the other, then swap them after every
@@ -57,10 +57,10 @@
 //!
 //! ### Add objects
 //!
-//! For each cell, measure the length of a vertical column that objects occupy below the resting
-//! surface. Sample the signed distance to the objects at evenly spaced depths and add up the
-//! lengths returned by `ripple_filled`. Combine overlapping objects into one signed distance
-//! first so you count each part only once.
+//! For each cell, measure how much of the water column below the resting surface lies inside
+//! objects. At evenly spaced depths, find the distance to each object's surface. Use negative
+//! distances inside objects. Pass the smallest signed distance at each depth to `ripple_filled`
+//! and add up the returned lengths. This counts overlapping objects only once.
 //!
 //! ```wesl
 //! import gale_physics::effects::ripples::ripple_filled;
@@ -91,10 +91,10 @@
 //!
 //! ### Drops, slopes and edges
 //!
-//! To make a raindrop, lower `height` slightly in the cell returned by `ripple_step`. Lowering
-//! only the input to that call leaves neighbours reading the old height and can make the water
-//! level drift upwards. Each drop on the output lowers the average level a little. Use damping
-//! during prolonged rain to draw the level back towards rest.
+//! To make a raindrop, lower `height` slightly in the cell returned by `ripple_step`. If you
+//! lower only that call's input, neighbours still read the old height and the water level can
+//! drift upwards. Each drop applied after the step lowers the average level a little. Use
+//! damping during prolonged rain to draw the level back towards rest.
 //!
 //! For drawing, get the slope of the surface from neighbouring heights with
 //! `nibe_gpu::diff::stencil::central_gradient_2d`. To let leaves land on the water, pass the
@@ -108,9 +108,9 @@ import nibe_gpu::diff::stencil::central_laplacian_2d;
 public struct RippleCell {
     /// Height of the surface above its resting level, in length units. Negative in a dip.
     height: f32,
-    /// Vertical wave velocity in length units per second, positive upwards. Damping scales this
-    /// value, but it omits the direct changes in height from displacement and damping. For the
-    /// full surface velocity, divide the change in `height` by `dt`.
+    /// Vertical wave velocity in length units per second, positive upwards. Damping reduces
+    /// this velocity. Displacement and damping also change the height directly. To include
+    /// those changes, divide the difference between the new and old `height` by `dt`.
     velocity: f32,
     /// Length of the column that was inside objects in the last step.
     filled: f32,
@@ -142,9 +142,9 @@ public fn ripple_wave_speed(speed: f32, spacing: f32, dt: f32) -> f32 {
 
 /// Returns the cell after one step of `dt` seconds. `dt` must be positive.
 ///
-/// Read all four neighbouring heights before the step. In `neighbours_x` and `neighbours_z`,
-/// put the lower coordinate first. To reflect waves at a wall, use this cell's own height for
-/// each missing neighbour.
+/// Read all four heights from the old grid. In `neighbours_x`, put the height at x − 1
+/// first and the height at x + 1 second. Use the same order along z for `neighbours_z`.
+/// To reflect waves at a wall, use this cell's own height for each missing neighbour.
 ///
 /// Pass the length of column occupied by objects now as `filled`, or 0 for an empty column. An
 /// increase raises the surface by the same amount before damping. A decrease lowers it.
@@ -186,11 +186,11 @@ public fn ripple_step(
     return RippleCell(height * kept, velocity * kept, filled);
 }
 
-/// Returns how much of one part of a water column is inside an object, from 0 to `part`.
+/// Returns the length of a column segment inside an object, from 0 to `part`.
 ///
-/// Divide the column into equal lengths `part`. At each midpoint, pass the signed `distance` to
-/// the object, negative inside. A midpoint on the surface counts for half the part. Add the
-/// results and pass the sum to `ripple_step` as `filled`.
+/// Divide the column into equal segments of length `part`. At each midpoint, pass the signed
+/// `distance` to the surface, negative inside. A midpoint on the surface counts as half a
+/// segment. Add the results and pass the sum to `ripple_step` as `filled`.
 ///
 /// `softness` is the positive width over which the result fades from full to empty at the
 /// object's surface. Use the grid spacing or `part`, whichever is larger. Smaller values make

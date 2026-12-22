@@ -1,4 +1,4 @@
-// Cool the embers of one fire and turn their temperature into light.
+// Update each ember's temperature and write its linear RGB glow, with brightness 1 at 1600 K.
 
 import gale_physics::effects::ember::{blackbody_brightness, blackbody_colour, ember_cool};
 

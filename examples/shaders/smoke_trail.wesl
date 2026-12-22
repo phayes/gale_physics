@@ -1,7 +1,7 @@
 //! Let thin trails of smoke rise from the tips of the campfire's flames. They follow the wind and
 //! the hot air, and slide around solid objects.
 //!
-//! Start with a zeroed buffer. Run after `step_campfire`.
+//! Start with a zeroed buffer of `puffs_per_trail` entries per trail. Run after `step_campfire`.
 
 import gale_physics::collision::contact::contact_project_3d;
 import package::campfire::{campfire, campfire_air, campfire_centre, campfire_flame};
@@ -36,8 +36,8 @@ fn step_smoke(@builtin(global_invocation_id) id: vec3u) {
     }
     var puff = puffs[id.x];
 
-    // In the first frame, let the puffs wait for their turn. They follow each other at equal
-    // intervals from then on.
+    // Stagger the first releases evenly over one lifetime. A negative age counts down
+    // the time until release.
     if puff.age == 0.0 {
         puff.age = -(f32(id.x % puffs_per_trail) + 0.5) * smoke_life / f32(puffs_per_trail);
     }
@@ -48,7 +48,8 @@ fn step_smoke(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
 
-    // Release a puff near the top of the flames, at the exact time within this frame.
+    // Move a newly released puff only for the time since release, with a minimum of
+    // 0.0001 s so zero remains the marker for an unused slot.
     var dt = scene.dt;
     if is_waiting || puff.age >= smoke_life {
         puff.age = max(select(puff.age - smoke_life, puff.age, is_waiting), 1e-4);
@@ -56,7 +57,7 @@ fn step_smoke(@builtin(global_invocation_id) id: vec3u) {
         dt = puff.age;
     }
 
-    // Smoke has no weight, so it moves with the air and slides along whatever it meets.
+    // Move at the local air velocity and slide along surfaces without friction.
     let moved = puff.position + campfire_air(scene, puff.position) * dt;
     let surface = obstacle_surface(scene, moved, 0.0);
     let resolved = contact_project_3d(moved, puff.position, contact_radius, surface, 0.0, 0.1, dt);
@@ -69,7 +70,7 @@ fn source(trail: u32) -> vec3f {
     let height = 0.8 * campfire_flame.height / sqrt(1.0 + dot(lean, lean));
     let place = random(trail, 0u, 26u);
 
-    // Turn a whole number of times before the flames' clock starts over at 100.
+    // Complete whole cycles in both directions so the source doesn't jump when time wraps at 100.
     let turns = vec2f(f32(13u + 5u * trail), f32(17u + 7u * trail)) * campfire.flames.time / 100.0;
     let wander = 0.12 * sin(6.2831853 * (turns + place.xy));
     return campfire_centre + vec3f(lean.x * height + wander.x, height, lean.y * height + wander.y);

@@ -1,4 +1,5 @@
-// Update one flame that a moving ball drags along, then add up its light along view rays.
+// Run `step_fire` once to update the flame and its light as a ball passes through it.
+// Then run `draw` to write the flame's opacity along each view ray.
 
 import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_grad_3d};
 import gale_physics::effects::flame::{

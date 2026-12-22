@@ -4,12 +4,12 @@
 
 [Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/flame.wesl)
 
-Draw the flames of candles, torches and campfires that flicker, lean with the wind and part
-around objects.
+Draw flickering flames that lean with the wind and part around objects.
 
-A flame is a cloud of glowing gas. `flame_sample` returns how hot and how dense it is at one
-point. To draw it, step along each view ray through the box from `flame_bounds` and add up the
-light. Keep one `FlameState` for each flame and update it once per step.
+For each candle, torch or campfire, keep a `FlameState` and update it with `flame_step`.
+To draw the flame, trace a ray from the camera through each pixel. Inside the box from
+`flame_bounds`, call `flame_sample` at regular intervals. Add up the light from the hot
+gas, allowing for how much light the gas in front blocks.
 
 Measure lengths in metres and time in seconds. The y axis points up.
 
@@ -42,15 +42,17 @@ fn draw_flame(eye: vec3f, direction: vec3f, hit: f32, base: vec3f, flame: Flame,
 
 ### Wind
 
-Pass the air velocity at the flame to `flame_step`. Gusts tilt the flame and it swings back when
-they pass. As it leans, it gets lower, thinner and more ragged.
+Pass the wind halfway up the flame to `flame_step`. A gust makes the flame lean, lowers
+its tip and roughens its edges. The flame swings back when the gust passes.
 
 ### Objects
 
-Flames flow around objects but don't push them. Call `flame_part` for each sample, so the flame
-never shows inside the object and bulges out beside it. Add `flame_push` to the air velocity, so
-a moving object drags the flame along. Use the surface of the moving object alone. The ground
-beneath the fire would otherwise count as the nearest object.
+Call `flame_part` at each sample to hide gas inside an object and make the flame bulge
+around it. To let a moving object drag the flame along, add `flame_push` to the wind
+before calling `flame_step`. Neither function moves the object.
+
+Sample only the object's surface. If you include the ground under the fire, it may be
+closer than the object and mask its effect.
 
 ```wesl
 import gale_physics::collision::surface::SurfaceSample_3d;
@@ -68,13 +70,12 @@ fn sample_around(point: vec3f, base: vec3f, surface: SurfaceSample_3d, flame: Fl
 
 ### Limits
 
-The motion is made from noise and not simulated. The noise repeats after 100 times
-`height / rise_speed` seconds, about 40 seconds for flames 1 m high. The flicker has its own
-rhythm, so the picture as a whole hardly ever repeats. Flames taller than about 2 m billow and
-roll in ways this doesn't show.
+The flame pattern repeats every `100 * height / rise_speed` seconds, about 40 seconds for
+a typical 1 m flame. The flicker has its own rhythm, so the whole image rarely repeats.
+This effect misses the rolling motion of flames taller than about 2 m.
 
-Keep the size and rise speed of a flame between 0.001 and 10,000, and wind and distances below
-10,000.
+Keep the radius and height between 0.001 and 10,000 m and the rise speed between 0.001
+and 10,000 m/s. Keep wind speed below 10,000 m/s and distances below 10,000 m.
 
 ## Structs
 
@@ -90,12 +91,12 @@ public struct Flame {
 }
 ```
 
-The size and speed of a flame.
+The flame's size, rise speed, temperature and pattern.
 
 - `radius` Radius of the burning area, in metres. Must be positive.
 
-- `height` Typical height of the flames in still air, in metres. Must be positive. Single tongues reach
-  up to 1.6 times as high.
+- `height` Typical height in still air, in metres. Must be positive. Individual tongues of flame
+  can reach up to 1.6 times this height.
 
 - `rise_speed` Average speed at which the hot gas rises, in metres per second. Must be positive. Use about
   2.6 times the square root of `height`.
@@ -117,12 +118,12 @@ public struct FlameState {
 
 The motion of one flame. Start with zeros for an upright flame.
 
-- `lean` Sideways distance (x, z) that the flame covers for each unit of height, and how fast that
-  changes.
+- `lean` `position` gives the sideways shift (x, z) per unit of height.
+  `velocity` gives the change in that lean per second.
 
-- `time` Time since the pattern last repeated, in units of `height / rise_speed`.
+- `time` Time in units of `height / rise_speed` seconds. The pattern starts over at 100.
 
-- `phase` Place in the current flicker, from 0 up to 1.
+- `phase` Fraction of the current flicker completed, from 0 up to 1.
 
 ### `FlameGas`
 
@@ -137,8 +138,9 @@ The gas at one point of a flame.
 
 - `temperature` Temperature in kelvin. Only meaningful where the density is above 0.
 
-- `density` Share of the densest gas, from 0 to 1. Multiply it by an extinction per metre to draw it.
-  About 4 per metre suits a campfire.
+- `density` Relative density, from 0 for empty space to 1 for the densest gas. For a campfire,
+  multiply by about 4 per metre and the step length in metres to get the optical depth
+  to pass to `beer_lambert`.
 
 ### `FlamePart`
 
@@ -153,7 +155,8 @@ Where to sample a flame that parts around an object.
 
 - `point` The point to sample instead of the original.
 
-- `share` Factor for the density, from 0 inside the object to 1 away from it.
+- `share` Multiply the sampled density by this factor. It rises from 0 inside the object to
+  1 at a distance of `0.1 * reach` outside it.
 
 ### `FlameLight`
 
@@ -170,8 +173,7 @@ A flame as a light source.
 - `centre` Centre of the light relative to the centre of the flame's base, in metres. It sways with the
   flame, so shadows dance.
 
-- `radius` Radius of a ball about as wide as the bright part of the flame, in metres. Use it for soft
-  shadows.
+- `radius` Radius of the light source in metres. Use it to set the softness of shadows.
 
 - `strength` Flickering brightness, about 1 on average. Multiply it by the brightness you want.
 
@@ -189,13 +191,15 @@ public fn flame_step(
 ) -> FlameState
 ```
 
-Returns the state after `dt` seconds in air that moves at `air_velocity` metres per second. `dt`
-must be 0, or from a millionth to 1,000 times `height / rise_speed`.
+Returns the flame's motion and flicker after `dt` seconds. Gas takes `height / rise_speed`
+seconds to cross the flame. Use zero or a step from one millionth to 1,000 times this
+crossing time. Very small steps can round away as the pattern time approaches 100.
 
-Sample the wind about halfway up the flame, without the hot air of the fire itself. In steady
-wind the flame settles where it leans sideways by the wind speed divided by
-`flame.rise_speed`, but at most by 2 (about 63 degrees). Only the horizontal part of the
-velocity counts.
+For `air_velocity`, sample the wind in metres per second halfway up the flame. Exclude
+the fire's own rising air. Only horizontal motion affects the flame.
+
+In steady wind, the lean settles at the horizontal wind speed divided by `flame.rise_speed`,
+up to 2 metres sideways per metre of height (about 63 degrees from vertical).
 
 Wide flames flicker more slowly. One 10 cm across flickers about 5 times a second and one 1 m
 across about 1.5 times.
@@ -207,7 +211,8 @@ across about 1.5 times.
 public fn flame_sample(offset: vec3f, flame: Flame, state: FlameState) -> FlameGas
 ```
 
-Returns the gas at a point. Set `offset` to the point minus the centre of the flame's base.
+Returns gas temperature and density at a point. For `offset`, subtract the centre of the
+flame's base from the point, in metres.
 
 The density is 0 below the base and outside `flame_bounds`.
 
@@ -218,7 +223,8 @@ The density is 0 below the base and outside `flame_bounds`.
 public fn flame_bounds(flame: Flame, state: FlameState) -> Box_3d_f32
 ```
 
-Returns a box that contains the whole flame, relative to the centre of its base.
+Returns a box enclosing the flame in its current state. Both corners are in metres
+relative to the centre of the base.
 
 If you use `flame_part`, grow the box by its `reach` on every side.
 
@@ -229,13 +235,15 @@ If you use `flame_part`, grow the box by its `reach` on every side.
 public fn flame_part(point: vec3f, surface: SurfaceSample_3d, reach: f32) -> FlamePart
 ```
 
-Returns where to sample a flame at `point` so that it parts around an object.
+Returns a new sample point and a density multiplier to make a flame part around an object.
 
-`surface` is the object's surface as seen from `point`, in the same coordinates. The flame moves
-aside within `reach` metres of the object, which must be positive. About the radius of the
-object works well. Multiply the density at the returned point by `share`.
+Sample the object's `surface` at `point` in the same coordinate system. Set `reach` to
+the distance in metres over which the flame moves aside. It must be positive. Try the
+object's radius.
 
-If the surface has no normal, the flame doesn't move aside but still doesn't show inside the object.
+Subtract the centre of the flame's base from the returned point before calling
+`flame_sample`. Multiply the resulting density by `share`. If the surface has no normal,
+the point stays put, but `share` still hides the flame inside the object.
 
 ### `flame_push`
 
@@ -247,8 +255,8 @@ public fn flame_push(surface: SurfaceSample_3d, reach: f32) -> vec3f
 Returns the air velocity that a moving object adds near a flame, in metres per second. Add it to
 the wind before `flame_step`.
 
-`surface` is the object's surface as seen from a point about halfway up the flame. The effect is
-strongest at the object and ends `reach` metres away from it. `reach` must be positive.
+Sample the object's `surface` halfway up the flame. The result equals the object's velocity
+on or inside it and falls linearly to zero over `reach` metres outside. Use a positive `reach`.
 
 ### `flame_light`
 
@@ -257,4 +265,5 @@ strongest at the object and ends `reach` metres away from it. `reach` must be po
 public fn flame_light(flame: Flame, state: FlameState) -> FlameLight
 ```
 
-Returns the flame as a flickering light. Add the centre of the flame's base to its `centre`.
+Returns a flickering light that moves with the flame. To place it in world space, add
+`centre` to the world position of the centre of the flame's base.

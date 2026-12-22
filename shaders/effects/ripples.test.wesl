@@ -1,9 +1,9 @@
-// At a crest of a standing wave, both neighbours along each axis have the cell's height times
-// cos(k * spacing), where k is the wave number along that axis. This lets one cell stand in for
-// the whole grid.
+// A standing wave oscillates in place, so we can follow a single cell at a crest.
+// Along each axis the two neighbours have the same height, the crest height times
+// cos(k * spacing). Here k is the phase change in radians per unit distance along that axis.
 //
-// Let s^2 = sin^2(kx * spacing / 2) + sin^2(kz * spacing / 2) and a = 4 * (speed * dt /
-// spacing)^2 * s^2. Eliminating velocity from the two update equations gives
+// Let s^2 = sin^2(kx * spacing / 2) + sin^2(kz * spacing / 2).
+// Set a = 4 * (speed * dt / spacing)^2 * s^2. Without damping, eliminating velocity gives
 // height(n + 1) - (2 - a) * height(n) + height(n - 1) = 0.
 // Starting at height 1 with zero velocity gives cos((n + 1/2) * p) / cos(p / 2), where cos(p) =
 // 1 - a / 2.
@@ -36,8 +36,9 @@ fn standing(factors: vec2f, material: RippleMaterial, steps: u32) -> RippleCell 
     return cell;
 }
 
-// A phase difference of 90 degrees along both axes puts all neighbours at height 0. Then s^2 =
-// 1, a = 1 and p = 60 degrees. The sequence 1, 0, -1, -1, 0, 1, 1 repeats after 6 steps.
+// With a phase change of 90 degrees per cell on both axes, all neighbours have height 0.
+// Then s^2 = 1, a = 1 and p = 60 degrees. The heights repeat every 6 steps,
+// starting with 1, 0, -1, -1, 0, 1 and returning to 1.
 @expects(vec4(true))
 fn test_ripple_step_repeats_every_six_steps() -> vec4<bool> {
     let still = RippleMaterial(speed, 0.0);
@@ -69,9 +70,9 @@ fn test_ripple_step_velocity() -> bool {
     return abs(standing(vec2f(0.0), RippleMaterial(speed, 0.0), 1u).velocity + 33.3333333) < 1e-4;
 }
 
-// Damping of ln(2) / 0.03 per second halves both height and velocity each step without changing
-// the period. After 6 steps the undamped height returns to 1, so the damped height is 1 times
-// 1/64.
+// Damping of ln(2) / 0.03 per second halves the undamped result for both height and velocity
+// at each step without changing the period. After 6 steps the undamped height returns to 1,
+// so the damped height is (1/2)^6 = 1/64.
 @expects(vec2(true))
 fn test_ripple_step_damping() -> vec2<bool> {
     let material = RippleMaterial(speed, 23.1049060);
@@ -297,10 +298,10 @@ struct Packet {
 const normal_packet = Packet(speed, 0.25955, 0.4870);
 const limited_packet = Packet(40.0, 0.36437, 0.6875);
 
-// Send a group of waves from cell 40 down the channel. After about 55 cells of travel, measure
-// the largest absolute height from cell 80 up to but excluding 104. After about 146 cells,
-// repeat from the start of the channel up to 104. Reflection at the boundary at 128 puts the
-// centre near cell 70, well before it reaches the starting wall.
+// Send a group of waves from cell 40 down the channel. After about 55 cells of travel,
+// measure the largest absolute height in cells 80 through 103. After about 146 cells of
+// travel, measure again in cells 0 through 103. Reflection at the boundary at 128 puts
+// the centre near cell 70, well before it reaches the starting wall.
 fn send_packet(packet: Packet, band: f32) -> vec2f {
     for (var x = 0; x < 128; x++) {
         let now = packet_height(packet, f32(x) + 0.5, 0.0);

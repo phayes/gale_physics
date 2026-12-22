@@ -1,9 +1,9 @@
-//! Draw the flames of candles, torches and campfires that flicker, lean with the wind and part
-//! around objects.
+//! Draw flickering flames that lean with the wind and part around objects.
 //!
-//! A flame is a cloud of glowing gas. `flame_sample` returns how hot and how dense it is at one
-//! point. To draw it, step along each view ray through the box from `flame_bounds` and add up the
-//! light. Keep one `FlameState` for each flame and update it once per step.
+//! For each candle, torch or campfire, keep a `FlameState` and update it with `flame_step`.
+//! To draw the flame, trace a ray from the camera through each pixel. Inside the box from
+//! `flame_bounds`, call `flame_sample` at regular intervals. Add up the light from the hot
+//! gas, allowing for how much light the gas in front blocks.
 //!
 //! Measure lengths in metres and time in seconds. The y axis points up.
 //!
@@ -36,15 +36,17 @@
 //!
 //! ### Wind
 //!
-//! Pass the air velocity at the flame to `flame_step`. Gusts tilt the flame and it swings back when
-//! they pass. As it leans, it gets lower, thinner and more ragged.
+//! Pass the wind halfway up the flame to `flame_step`. A gust makes the flame lean, lowers
+//! its tip and roughens its edges. The flame swings back when the gust passes.
 //!
 //! ### Objects
 //!
-//! Flames flow around objects but don't push them. Call `flame_part` for each sample, so the flame
-//! never shows inside the object and bulges out beside it. Add `flame_push` to the air velocity, so
-//! a moving object drags the flame along. Use the surface of the moving object alone. The ground
-//! beneath the fire would otherwise count as the nearest object.
+//! Call `flame_part` at each sample to hide gas inside an object and make the flame bulge
+//! around it. To let a moving object drag the flame along, add `flame_push` to the wind
+//! before calling `flame_step`. Neither function moves the object.
+//!
+//! Sample only the object's surface. If you include the ground under the fire, it may be
+//! closer than the object and mask its effect.
 //!
 //! ```wesl
 //! import gale_physics::collision::surface::SurfaceSample_3d;
@@ -62,13 +64,12 @@
 //!
 //! ### Limits
 //!
-//! The motion is made from noise and not simulated. The noise repeats after 100 times
-//! `height / rise_speed` seconds, about 40 seconds for flames 1 m high. The flicker has its own
-//! rhythm, so the picture as a whole hardly ever repeats. Flames taller than about 2 m billow and
-//! roll in ways this doesn't show.
+//! The flame pattern repeats every `100 * height / rise_speed` seconds, about 40 seconds for
+//! a typical 1 m flame. The flicker has its own rhythm, so the whole image rarely repeats.
+//! This effect misses the rolling motion of flames taller than about 2 m.
 //!
-//! Keep the size and rise speed of a flame between 0.001 and 10,000, and wind and distances below
-//! 10,000.
+//! Keep the radius and height between 0.001 and 10,000 m and the rise speed between 0.001
+//! and 10,000 m/s. Keep wind speed below 10,000 m/s and distances below 10,000 m.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import nibe_gpu::animation::spring::{SpringState_vec2f, damped_spring_vec2f};
@@ -77,12 +78,12 @@ import nibe_gpu::math::consts::tau;
 import nibe_gpu::math::float::periodic::wrap_to_period_f32;
 import nibe_gpu::noise::gradient::gradient_noise_periodic_3d;
 
-/// The size and speed of a flame.
+/// The flame's size, rise speed, temperature and pattern.
 public struct Flame {
     /// Radius of the burning area, in metres. Must be positive.
     radius: f32,
-    /// Typical height of the flames in still air, in metres. Must be positive. Single tongues reach
-    /// up to 1.6 times as high.
+    /// Typical height in still air, in metres. Must be positive. Individual tongues of flame
+    /// can reach up to 1.6 times this height.
     height: f32,
     /// Average speed at which the hot gas rises, in metres per second. Must be positive. Use about
     /// 2.6 times the square root of `height`.
@@ -96,12 +97,12 @@ public struct Flame {
 
 /// The motion of one flame. Start with zeros for an upright flame.
 public struct FlameState {
-    /// Sideways distance (x, z) that the flame covers for each unit of height, and how fast that
-    /// changes.
+    /// `position` gives the sideways shift (x, z) per unit of height.
+    /// `velocity` gives the change in that lean per second.
     lean: SpringState_vec2f,
-    /// Time since the pattern last repeated, in units of `height / rise_speed`.
+    /// Time in units of `height / rise_speed` seconds. The pattern starts over at 100.
     time: f32,
-    /// Place in the current flicker, from 0 up to 1.
+    /// Fraction of the current flicker completed, from 0 up to 1.
     phase: f32,
 }
 
@@ -109,8 +110,9 @@ public struct FlameState {
 public struct FlameGas {
     /// Temperature in kelvin. Only meaningful where the density is above 0.
     temperature: f32,
-    /// Share of the densest gas, from 0 to 1. Multiply it by an extinction per metre to draw it.
-    /// About 4 per metre suits a campfire.
+    /// Relative density, from 0 for empty space to 1 for the densest gas. For a campfire,
+    /// multiply by about 4 per metre and the step length in metres to get the optical depth
+    /// to pass to `beer_lambert`.
     density: f32,
 }
 
@@ -118,7 +120,8 @@ public struct FlameGas {
 public struct FlamePart {
     /// The point to sample instead of the original.
     point: vec3f,
-    /// Factor for the density, from 0 inside the object to 1 away from it.
+    /// Multiply the sampled density by this factor. It rises from 0 inside the object to
+    /// 1 at a distance of `0.1 * reach` outside it.
     share: f32,
 }
 
@@ -127,33 +130,34 @@ public struct FlameLight {
     /// Centre of the light relative to the centre of the flame's base, in metres. It sways with the
     /// flame, so shadows dance.
     centre: vec3f,
-    /// Radius of a ball about as wide as the bright part of the flame, in metres. Use it for soft
-    /// shadows.
+    /// Radius of the light source in metres. Use it to set the softness of shadows.
     radius: f32,
     /// Flickering brightness, about 1 on average. Multiply it by the brightness you want.
     strength: f32,
 }
 
-// Number of times the gas crosses the height of the flame before the pattern repeats. All the
-// counts of noise cells below are whole numbers for this period.
+// Gas takes one crossing to rise by the flame's height. Each noise layer spans a whole
+// number of cells over this many crossings, so it repeats smoothly.
 const pattern_period = 100.0;
 // Sideways repeat distance of the noise in cells, far beyond the edge of any flame.
 const sideways_period = 4096;
 // Steepest lean that the wind can hold, as sideways distance per height (about 63 degrees).
 const steepest_wind_lean = 2.0;
-// Steepest lean while the flame swings.
+// Limit the lean used for drawing when the flame swings past its steady angle.
 const steepest_lean = 2.5;
 // Greatest distance from the leaning axis in radii, and from the base in heights.
 const widest = 2.4;
 const highest = 1.6;
 
-/// Returns the state after `dt` seconds in air that moves at `air_velocity` metres per second. `dt`
-/// must be 0, or from a millionth to 1,000 times `height / rise_speed`.
+/// Returns the flame's motion and flicker after `dt` seconds. Gas takes `height / rise_speed`
+/// seconds to cross the flame. Use zero or a step from one millionth to 1,000 times this
+/// crossing time. Very small steps can round away as the pattern time approaches 100.
 ///
-/// Sample the wind about halfway up the flame, without the hot air of the fire itself. In steady
-/// wind the flame settles where it leans sideways by the wind speed divided by
-/// `flame.rise_speed`, but at most by 2 (about 63 degrees). Only the horizontal part of the
-/// velocity counts.
+/// For `air_velocity`, sample the wind in metres per second halfway up the flame. Exclude
+/// the fire's own rising air. Only horizontal motion affects the flame.
+///
+/// In steady wind, the lean settles at the horizontal wind speed divided by `flame.rise_speed`,
+/// up to 2 metres sideways per metre of height (about 63 degrees from vertical).
 ///
 /// Wide flames flicker more slowly. One 10 cm across flickers about 5 times a second and one 1 m
 /// across about 1.5 times.
@@ -172,13 +176,14 @@ public fn flame_step(state: FlameState, flame: Flame, air_velocity: vec3f, dt: f
     return FlameState(lean, time, wrap_to_period_f32(state.phase + flicker, 1.0));
 }
 
-/// Returns the gas at a point. Set `offset` to the point minus the centre of the flame's base.
+/// Returns gas temperature and density at a point. For `offset`, subtract the centre of the
+/// flame's base from the point, in metres.
 ///
 /// The density is 0 below the base and outside `flame_bounds`.
 @must_use
 public fn flame_sample(offset: vec3f, flame: Flame, state: FlameState) -> FlameGas {
-    // Slide level slices sideways, so the base stays flat. Measure height along the leaning flame,
-    // which keeps its length and so gets lower.
+    // Shift horizontal slices sideways to keep the base flat. Measuring distance along the
+    // tilt lowers the tip as the flame leans.
     let lean = limited_lean(state);
     let along = offset.y * sqrt(1.0 + dot(lean, lean)) / flame.height;
     let axis = lean * (offset.y * axis_bend(along));
@@ -187,7 +192,7 @@ public fn flame_sample(offset: vec3f, flame: Flame, state: FlameState) -> FlameG
         return FlameGas(0.0, 0.0);
     }
 
-    // Write patterns in the time the gas took to rise this far.
+    // Subtract elapsed time from travel time so the pattern rises with the gas.
     let age = rise_time(along);
     let rising = age - state.time;
     let grow = min(along, 1.0);
@@ -224,12 +229,13 @@ public fn flame_sample(offset: vec3f, flame: Flame, state: FlameState) -> FlameG
     return FlameGas(temperature, pow(min(2.2 * body, 1.0), 1.3));
 }
 
-/// Returns a box that contains the whole flame, relative to the centre of its base.
+/// Returns a box enclosing the flame in its current state. Both corners are in metres
+/// relative to the centre of the base.
 ///
 /// If you use `flame_part`, grow the box by its `reach` on every side.
 @must_use
 public fn flame_bounds(flame: Flame, state: FlameState) -> Box_3d_f32 {
-    // Add a hair of room for rounding.
+    // Pad the box so rounding cannot cut off the tip or sides.
     const room = 1.00001;
     let lean = limited_lean(state);
     let top = room * highest * flame.height / sqrt(1.0 + dot(lean, lean));
@@ -240,13 +246,15 @@ public fn flame_bounds(flame: Flame, state: FlameState) -> Box_3d_f32 {
     return Box_3d_f32(vec3f(low.x, 0.0, low.y), vec3f(high.x, top, high.y));
 }
 
-/// Returns where to sample a flame at `point` so that it parts around an object.
+/// Returns a new sample point and a density multiplier to make a flame part around an object.
 ///
-/// `surface` is the object's surface as seen from `point`, in the same coordinates. The flame moves
-/// aside within `reach` metres of the object, which must be positive. About the radius of the
-/// object works well. Multiply the density at the returned point by `share`.
+/// Sample the object's `surface` at `point` in the same coordinate system. Set `reach` to
+/// the distance in metres over which the flame moves aside. It must be positive. Try the
+/// object's radius.
 ///
-/// If the surface has no normal, the flame doesn't move aside but still doesn't show inside the object.
+/// Subtract the centre of the flame's base from the returned point before calling
+/// `flame_sample`. Multiply the resulting density by `share`. If the surface has no normal,
+/// the point stays put, but `share` still hides the flame inside the object.
 @must_use
 public fn flame_part(point: vec3f, surface: SurfaceSample_3d, reach: f32) -> FlamePart {
     // Show gas from inside the object just outside it, as if squeezed out.
@@ -258,14 +266,15 @@ public fn flame_part(point: vec3f, surface: SurfaceSample_3d, reach: f32) -> Fla
 /// Returns the air velocity that a moving object adds near a flame, in metres per second. Add it to
 /// the wind before `flame_step`.
 ///
-/// `surface` is the object's surface as seen from a point about halfway up the flame. The effect is
-/// strongest at the object and ends `reach` metres away from it. `reach` must be positive.
+/// Sample the object's `surface` halfway up the flame. The result equals the object's velocity
+/// on or inside it and falls linearly to zero over `reach` metres outside. Use a positive `reach`.
 @must_use
 public fn flame_push(surface: SurfaceSample_3d, reach: f32) -> vec3f {
     return surface.velocity * clamp(1.0 - surface.distance / reach, 0.0, 1.0);
 }
 
-/// Returns the flame as a flickering light. Add the centre of the flame's base to its `centre`.
+/// Returns a flickering light that moves with the flame. To place it in world space, add
+/// `centre` to the world position of the centre of the flame's base.
 @must_use
 public fn flame_light(flame: Flame, state: FlameState) -> FlameLight {
     // Place the light in the bright lower half of the flame, on its axis.
@@ -273,8 +282,7 @@ public fn flame_light(flame: Flame, state: FlameState) -> FlameLight {
     let height = 0.4 * flame.height / sqrt(1.0 + dot(lean, lean));
     let ragged = min(length(lean) / steepest_wind_lean, 1.0);
 
-    // Swing with the gas at this height. `flame_sample` moves the sample, which moves the gas the
-    // other way.
+    // Move the light with the gas, opposite to the sample shift in `flame_sample`.
     let sway = swing(vec2f(0.0), rise_time(0.4) - state.time, flame.seed) * (1.07 + 0.54 * ragged) * 0.4;
     let place = lean * (height * axis_bend(0.4)) - flame.radius * sway;
 
@@ -287,26 +295,25 @@ public fn flame_light(flame: Flame, state: FlameState) -> FlameLight {
     );
 }
 
-// Returns the lean, limited in case the flame swings far past the wind or the state was set by hand.
+// Cap the lean for drawing, including when a caller sets the state directly.
 fn limited_lean(state: FlameState) -> vec2f {
     let lean = state.lean.position;
     return lean * min(1.0, steepest_lean / max(length(lean), 1e-6));
 }
 
-// Returns the share of the full lean that the axis has reached. The flame starts steeper than it
-// ends.
+// Scale the lean from 0.75 at the base to 1 at the nominal height and 1.15 at the highest tip.
 fn axis_bend(along: f32) -> f32 {
     return 0.75 + 0.25 * along;
 }
 
-// Returns the time gas takes to rise a share `along` of the flame's height, as a share of the time
-// for the whole height. The gas speeds up as it rises.
+// Convert distance in flame heights to time in crossings. Gas speeds up as it rises,
+// so it takes more than half a crossing to reach halfway.
 fn rise_time(along: f32) -> f32 {
     return (sqrt(along + 0.05) - sqrt(0.05)) / (sqrt(1.05) - sqrt(0.05));
 }
 
-// Returns how the flame swings sideways, as two values around zero. `place` counts radii from the
-// axis and `rising` crossings of the flame's height.
+// Return two sideways offsets that vary around zero. Measure `place` in radii from the
+// flame's axis and `rising` in crossings.
 fn swing(place: vec2f, rising: f32, seed: u32) -> vec2f {
     let at = vec3f(0.7 * place.x, rising, 0.7 * place.y);
     return vec2f(
@@ -315,14 +322,14 @@ fn swing(place: vec2f, rising: f32, seed: u32) -> vec2f {
     );
 }
 
-// Returns the number of flickers per second. Measurements of fires from candles to large pools of
-// burning fuel give about 1.5 / sqrt(diameter).
+// Estimate flickers per second as 1.5 / sqrt(diameter), with the diameter in metres.
+// This follows measurements from candles to large pools of burning fuel.
 fn flicker_rate(flame: Flame) -> f32 {
     return 1.5 / sqrt(2.0 * flame.radius);
 }
 
-// Returns noise with a root mean square of about 0.3. `place.y` counts crossings of the flame's
-// height, with `per_crossing` cells of noise in each. The noise repeats with the pattern.
+// Return repeating noise with a root mean square of about 0.3. Convert `place.y` from
+// crossings to noise cells using `per_crossing`.
 fn layer(place: vec3f, shift: vec3f, per_crossing: f32, seed: u32) -> f32 {
     let cells = vec3f(place.x, place.y * per_crossing, place.z) + shift;
     let period = vec3i(sideways_period, i32(round(pattern_period * per_crossing)), sideways_period);

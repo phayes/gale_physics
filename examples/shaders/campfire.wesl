@@ -1,4 +1,5 @@
-//! Share one campfire between its flames, embers and smoke, the leaves and the light in the scene.
+//! Share the campfire's motion and light across the scene. Embers, smoke and leaves all
+//! sample the same rising air.
 
 import gale_physics::effects::flame::{Flame, FlameState};
 import gale_physics::fields::plume::{Plume, plume_velocity};
@@ -19,8 +20,8 @@ public struct Campfire {
     glow_time: f32,
     /// Radius of the firelight in metres.
     light_radius: f32,
-    /// Radius of the capsule in metres for its shadow. It shrinks to below zero as the capsule steps
-    /// into the flames, because they burn around it and light the scene on all sides.
+    /// Capsule radius in metres used only for shadows. It shrinks as the capsule enters
+    /// the flames. At `-light_radius` the capsule casts no shadow.
     shadow_radius: f32,
     /// Centre of the firelight in world space, in metres.
     light_centre: vec3f,
@@ -38,7 +39,7 @@ public const campfire_centre = vec3f(-1.95, 0.05, 4.5);
 /// Radius of the fire bed in metres. The logs and stones scale with it.
 public const campfire_radius = 0.33;
 
-/// The flames of the fire.
+/// Size, rise speed, temperature and pattern of the campfire's flames.
 public const campfire_flame = Flame(campfire_radius, 1.1, 2.7, 2080.0, 3u);
 
 /// Distance in metres from the capsule within which the flames part and follow it.
@@ -47,8 +48,8 @@ public const campfire_reach = 0.3;
 // Radius of the ring of stones in metres, measured to their outer edge.
 const ring_radius = 2.25 * campfire_radius;
 
-/// Returns the wind velocity at `position`, slowed near the ground, plus the hot air above the fire
-/// while it burns.
+/// Returns the air velocity in metres per second at a world position. Wind slows near
+/// the ground. While the fire burns, rising hot air adds an upward velocity.
 @must_use
 public fn campfire_air(scene: Scene, position: vec3f) -> vec3f {
     let wind = campfire_wind(scene, position);

@@ -175,8 +175,8 @@ fn test_wind_advance_wraps_rounded_quotients() -> vec3f {
     return wind_advance(wind, 1.0).drift;
 }
 
-// Take 512 steps backwards from x = 1, each of 2^-10 + 2^-20. Every sum fits in an f32, so the
-// drift must end at exactly 1 - 512 * (2^-10 + 2^-20) = 0.49951171875.
+// Starting at x = 1, subtract 2^-10 + 2^-20 exactly 512 times. Each intermediate value
+// is exactly representable in f32, so the result must be 1 - 512 * (2^-10 + 2^-20) = 0.49951171875.
 @expects(vec3f(0.49951171875, 2.0, 0.5))
 fn test_wind_advance_keeps_small_steps_backwards() -> vec3f {
     var wind = sample_wind(2.0, 1.5);

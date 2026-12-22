@@ -62,15 +62,15 @@ import package::tree::{TreePoint, first_leafy_point, tree_parent, tree_radius};
 
 struct Vertex {
     @builtin(position) position: vec4f,
-    // Colour in daylight, and opacity.
+    // Daylight colour in sRGB and opacity in alpha.
     @location(0) daylight: vec4f,
     // Position in world space, for haze and firelight.
     @location(1) point: vec3f,
-    // Colour without any light or shadow on it.
+    // Unshaded surface colour in sRGB.
     @location(2) colour: vec3f,
     // Surface normal for firelight, or zero to catch it from all sides.
     @location(3) normal: vec3f,
-    // 1 for things that give off their own light, otherwise 0.
+    // Fraction of the colour that comes from the object's own glow, from 0 to 1.
     @location(4) glow: f32,
     // Share of the firelight that reaches this vertex, or -1 to find it for each pixel.
     @location(5) firelit: f32,
@@ -83,13 +83,13 @@ fn vertex(point: vec3f, colour: vec3f, alpha: f32) -> Vertex {
     return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour, alpha), point, colour, vec3f(0.0), 0.0, firelit);
 }
 
-// Returns a vertex of an opaque surface. Multiply its colour by `light` to get the colour in daylight.
-// With a zero normal it catches firelight from all sides.
+// Return an opaque vertex with daylight colour `colour * light`. A zero normal lets
+// the surface catch firelight from all sides.
 fn surface_vertex(point: vec3f, normal: vec3f, colour: vec3f, light: f32) -> Vertex {
     return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour * light, 1.0), point, colour, normal, 0.0, -1.0);
 }
 
-// Returns a vertex of a flat sheet that looks the same from both sides.
+// Face the normal towards the fire so both sides of a thin sheet receive the same light.
 fn sheet_vertex(point: vec3f, normal: vec3f, colour: vec3f, light: f32) -> Vertex {
     let faces_fire = dot(normal, campfire.light_centre - point) >= 0.0;
     return surface_vertex(point, select(-normal, normal, faces_fire), colour, light);
@@ -150,7 +150,7 @@ fn meadow_bend(shape: GrassShape) -> vec2f {
 // single point at the tip.
 @vertex
 fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blade: u32) -> Vertex {
-    // Hide blades that would grow through the pool, the snow, the rock or the campfire.
+    // Hide blades whose roots lie under the pond, its walls, the snow, the rock or the fire bed.
     let shape = blade_shape(blade);
     if is_covered(shape.root.xz) {
         return Vertex();
@@ -198,8 +198,8 @@ fn streak(index: u32, position: vec3f, velocity: vec3f, seconds: f32, half_width
     return position + tail + across * (half_width * place.x);
 }
 
-// Show 20 ms of travel, or a short dash for a slow ember. Colour it by its temperature and fade it
-// out as it goes dark.
+// Draw 20 ms of travel as a streak, at least 0.012 m long even for slow embers.
+// Use temperature to set its colour and fade it out as it cools.
 @vertex
 fn ember_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
     let ember = ember_states[id];
@@ -217,9 +217,9 @@ fn ember_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: 
 const log_count = 9u;
 const lump_count = 34u;
 
-// Draw the campfire as a dense heap of charred logs and lumps, then ten stones around it. Every part
-// wraps a grid of 8 by 5 squares around an axis, which starts at one end of the log or at the bottom
-// of the lump or stone.
+// Draw one log, lump of charcoal or stone per instance. Wrap an 8 by 5 grid of squares
+// along each log or from bottom to top around each lump or stone. The last ten instances
+// form the ring of stones.
 @vertex
 fn campfire_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) part: u32) -> Vertex {
     let square = index / 6u;
@@ -239,8 +239,7 @@ fn campfire_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) p
         let side = normalize(cross(axis, vec3f(0.0, 1.0, 0.0)));
         let radial = cos(around) * side + sin(around) * cross(axis, side);
 
-        // Close both ends with a flat disc and collapse the last row. Burn the ends thinner than the
-        // middle.
+        // Taper the burnt ends and cap each with a flat disc. Collapse the unused last row.
         const along = array<f32, 6>(-1.0, -1.0, 0.0, 1.0, 1.0, 1.0);
         const width = array<f32, 6>(0.0, 0.7, 1.0, 0.75, 0.0, 0.0);
         let row = u32(place.y);
@@ -272,13 +271,13 @@ fn campfire_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) p
     return surface_vertex(centre + normal * size, normal, grey, 0.45 + 0.55 * max(dot(normal, sun), 0.0));
 }
 
-// Returns a vertex of sooty wood in the fire. Patches of it glow, mostly deep inside the heap, and
-// slowly brighten and dim. `ash` makes it paler, from 0 to 1.
+// Shade charred wood with slowly glowing patches. Increase `ash` from 0 to 1 to make
+// upward-facing surfaces paler.
 fn charred_vertex(point: vec3f, normal: vec3f, ash: f32) -> Vertex {
     let soot = mix(vec3f(0.07, 0.065, 0.06), vec3f(0.17, 0.16, 0.15), ash * ash * max(normal.y, 0.0));
     var result = surface_vertex(point, normal, soot, 0.5 + 0.5 * max(dot(normal, sun), 0.0));
 
-    // Glow where a slowly drifting noise is high. Less air reaches the outside, so it stays dark.
+    // Let the brightest patches drift over the wood and fade towards the outside of the pile.
     let offset = (point - campfire_centre) / campfire_radius;
     let patches = gradient_noise_3d(5.0 * offset + vec3f(0.0, 0.25 * campfire.glow_time, 0.0), 11u);
     let inside = 1.0 - smoothstep(0.4, 1.2, length(offset));
@@ -364,7 +363,7 @@ fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond
     let stem = frond_stem(frond);
     let base = frond_base(frond);
 
-    // Hide ferns that would grow through the pool, the snow, the rock or the campfire.
+    // Hide fronds whose bases lie under the pond, its walls, the snow, the rock or the fire bed.
     if is_covered(base.xz) {
         return Vertex();
     }
@@ -396,8 +395,8 @@ fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) point
     let pose = tree_points[point].pose;
     if index < 6u {
         let widths = vec2f(min(tree_radius(parent), 2.0 * tree_radius(point)), tree_radius(point));
-        let point = strip(index, start, pose.translation, widths);
-        return surface_vertex(point, vec3f(0.0), vec3f(0.36, 0.26, 0.17) * round_light(index), 1.0);
+        let edge = strip(index, start, pose.translation, widths);
+        return surface_vertex(edge,vec3f(0.0), vec3f(0.36, 0.26, 0.17) * round_light(index), 1.0);
     }
 
     // Rotate the leaves with the branch. On bare wood, shrink each leaf to a point.
@@ -467,7 +466,7 @@ fn pond_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let deep = vec3f(0.05, 0.20, 0.24);
     let daylight = mix(deep * (0.6 + 0.5 * dot(normal, sun)), day_sky, mirror) + 0.6 * glint;
 
-    // Water mirrors a fire as a bright glint and otherwise shows little of its light.
+    // Brighten the reflection where the water surface tilts to reflect firelight at the camera.
     let to_fire = normalize(campfire.light_centre - point);
     let fire_glint = pow(max(dot(normal, normalize(view + to_fire)), 0.0), 60.0);
     var result = surface_vertex(point, vec3f(0.0), deep + 0.9 * fire_glint, 1.0);
@@ -565,8 +564,8 @@ fn smoke_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: 
         return Vertex();
     }
 
-    // Find the direction of the trail from the puffs released before and after this one. At its two
-    // ends only one of them exists.
+    // Use the neighbouring puffs to find the trail direction. Substitute this puff for
+    // any missing neighbour, so the oldest and newest never connect across the buffer wrap.
     var before = smoke_puffs[smoke_neighbour(id, puffs_per_trail - 1u)];
     var after = smoke_puffs[smoke_neighbour(id, 1u)];
     let is_oldest = before.age <= puff.age;
@@ -578,8 +577,8 @@ fn smoke_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: 
         after = puff;
     }
 
-    // Turn the oval along the trail as the camera sees it. Any direction will do where the trail
-    // points straight at the camera, because the puff is then round.
+    // Project the trail onto the plane facing the camera. When the visible gap is tiny,
+    // the puff is nearly round, so use a sideways direction instead.
     let view = normalize(scene.camera - puff.position);
     let trail = before.position - after.position;
     let seen = trail - dot(trail, view) * view;
@@ -600,7 +599,7 @@ fn smoke_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: 
     return vertex(puff.position + along * offset.x + across * offset.y, vec3f(0.62, 0.63, 0.65), opacity);
 }
 
-// Returns the index of the puff released `steps` places later in the same trail.
+// Advance `steps` slots, wrapping within this trail. Check ages to tell which puffs are newer.
 fn smoke_neighbour(id: u32, steps: u32) -> u32 {
     let first = id - id % puffs_per_trail;
     return first + (id % puffs_per_trail + steps) % puffs_per_trail;
@@ -614,7 +613,8 @@ fn is_covered(place: vec2f) -> bool {
         || campfire_covers(scene, place);
 }
 
-// Light every object in the scene and apply the same distance haze.
+// Use the interpolated shadow if available. Otherwise trace a shadow ray only where
+// firelight is bright enough to see. Blend in the object's own glow before applying haze.
 @fragment
 fn paint(input: Vertex) -> @location(0) vec4f {
     let normal = normalize_or_zero_vec3f(input.normal);

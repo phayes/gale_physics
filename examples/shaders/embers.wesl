@@ -1,5 +1,5 @@
-//! Lift glowing embers out of the campfire, and throw a burst of them out with every pop. They ride
-//! the wind and the hot air, cool down and bounce off the scene.
+//! Send a steady stream of glowing embers up from the campfire and a burst with each pop.
+//! Embers drift with the air, cool down and bounce off solid objects.
 //!
 //! Start with a zeroed buffer. Run after `step_campfire`.
 
@@ -29,7 +29,7 @@ public struct Ember {
 /// Temperature in kelvin below which an ember no longer glows.
 public const coldest_ember = 850.0;
 
-// The first embers rise from the fire all the time. The rest form groups, one for each pop.
+// Reserve the first 40 slots for rising embers. Cycle through 10 groups of 8 for bursts.
 const rising_embers = 40u;
 const burst_size = 8u;
 const burst_count = 10u;
@@ -59,7 +59,7 @@ fn step_embers(@builtin(global_invocation_id) id: vec3u) {
     var ember = embers[id.x];
     let chance = random(id.x, scene.frame, 22u);
     if id.x < rising_embers {
-        // Let each cold ember rise again after about a second, at a random moment.
+        // Wait a random time before reusing a cold ember, about one second on average.
         if ember.temperature < coldest_ember {
             if chance.x < 1.0 - exp(-scene.dt) {
                 embers[id.x] = new_ember(id.x, vec3f(0.0, 1.0, 0.0), 1.0);
@@ -81,7 +81,7 @@ fn step_embers(@builtin(global_invocation_id) id: vec3u) {
         }
     }
 
-    // Give each ember its own size. Small ones slow down and cool faster.
+    // Use the same size each frame for drag and cooling. Smaller embers slow and cool faster.
     let size = random(id.x, 0u, 24u);
     let dt = scene.dt / f32(substeps);
     var state = ParticleState_3d(ember.position, ember.velocity);
