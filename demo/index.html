@@ -25,10 +25,25 @@
   dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
   #message:empty, #notice:empty { display: none; }
   #message, #notice { margin: 0 0 8px; overflow-wrap: anywhere; }
+
+  /* Centre the spinner and text beyond the 248px taken up by the controls and margin. */
+  #loading { position: absolute; inset: 0 0 0 248px; display: grid; place-items: center; pointer-events: none; }
+  #loading span {
+    display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+    border-radius: 10px; color: #f1f4ec; background: rgb(24 32 22 / 0.86);
+  }
+  #loading span::before {
+    content: ""; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%;
+    border: 3px solid rgb(255 255 255 / 0.25); border-top-color: #b8d46a;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { #loading span::before { animation-duration: 6s; } }
 </style>
 </head>
 <body>
 <canvas id="view" tabindex="0" role="application" aria-label="A field of grass in the wind, with a moving capsule and the effects that are switched on. Drag, or use the arrow keys, to move the capsule."></canvas>
+<div id="loading" role="status"><span>Loading</span></div>
 <form id="controls">
   <h1>Gale</h1>
   <p id="message" role="alert"></p>

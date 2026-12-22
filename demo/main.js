@@ -4,6 +4,7 @@
 const canvas = document.querySelector('#view');
 const controls = document.querySelector('#controls');
 const message = document.querySelector('#message');
+const loading = document.querySelector('#loading');
 
 // Each effect updates one buffer. Set `entry` to the compute entry point and `stride` to the
 // size in bytes of one array element. For effects drawn directly, `binding` selects the buffer
@@ -198,6 +199,7 @@ async function main() {
   let lost = false;
   device.lost.then((info) => {
     lost = true;
+    loading.remove();
     message.textContent = `The graphics device was lost. Reload the page to restart. ${info.message}`;
   });
   device.addEventListener('uncapturederror', (event) => {
@@ -716,6 +718,9 @@ async function main() {
     device.queue.submit([encoder.finish()]);
     timer?.collect();
 
+    // Hide the spinner once the GPU finishes drawing the first frame.
+    if (frame === 0) device.queue.onSubmittedWorkDone().then(() => loading.remove());
+
     // Refresh the displayed frame rate and pass timings about twice per second.
     frame++;
     frames++;
@@ -734,6 +739,7 @@ async function main() {
 }
 
 main().catch((error) => {
+  loading.remove();
   message.textContent ||= error.message;
   console.error(error);
 });
