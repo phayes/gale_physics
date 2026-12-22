@@ -404,9 +404,8 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "naga"
-version = "31.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17ba9a16a6cd50901d4f029de1ad351bd014bcc23d883c66f1911b0f27b7f508"
+version = "31.0.0"
+source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -429,9 +428,8 @@ dependencies = [
 
 [[package]]
 name = "naga-types"
-version = "31.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2428c828d90a9e4a88a0ad1a1e963136a5ae7e852c3bd9c120d6e0cdafa80cc3"
+version = "31.0.0"
+source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
 dependencies = [
  "bytemuck",
  "hashbrown",

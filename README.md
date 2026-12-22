@@ -42,8 +42,9 @@ Then import functions by module path:
 import gale_physics::dynamics::spring::spring_from_stiffness;
 ```
 
-Every function takes and returns plain values, so Gale works with released
-versions of wgpu and with browsers that support WebGPU.
+Gale is tested with a [fork of wgpu](https://github.com/phayes/wgpu), at the commit
+pinned in [`Cargo.toml`](Cargo.toml), and in Chrome. Released versions of wgpu are
+not tested.
 
 ## See it move
 

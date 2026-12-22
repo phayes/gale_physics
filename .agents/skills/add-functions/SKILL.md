@@ -119,8 +119,9 @@ begin and review the resulting diff as usual.
 ## Review each commit as it arrives
 
 1. At the first hash, ask the worker to research prior art while you review.
-   Request ideas for algorithms, edge cases, contracts and tests with sources
-   and licenses. No copying or editing during this pass.
+   Request ideas for algorithms, edge cases, contracts and tests. Reusing an
+   algorithm is fine; transliterating code is not. Sources and licenses need
+   not be recorded. No editing during this pass.
 2. Read `git show <hash>` yourself, including tests. Derive the physics and
    the expected test values independently.
    Verify scope and a single commit over the recorded worker base. Recover

@@ -22,5 +22,6 @@ workgroup = "0.1"
 
 [dev-dependencies]
 wesl = "=0.6.0"
-# A released Naga, so the tests show that applications need no compiler fork.
-naga = { version = "31.0.1", features = ["wgsl-in"] }
+# The wgpu fork that niffer and Pecania also pin. It adds the pointer support that
+# `workgroup::scratch` needs. Use the same commit in all three.
+naga = { git = "https://github.com/phayes/wgpu", rev = "ba116ff27b49ae2f2a50069fc5096b26d9cca651", features = ["wgsl-in"] }

@@ -17,6 +17,7 @@ With the usual side-by-side checkouts, the same files are in
 
 - **No templates.** Write WESL directly in `shaders/`, with tests beside it in
   `*.test.wesl`. Write out 2D and 3D versions by hand and keep them together.
+  Constraints, solvers and islands are 3D only for now.
 - **No documentation tags.** Leave out Nibe's `@family` and `@variant` lines.
 - **Links in comments** use a plain code span, such as `particle_step_3d`.
 
@@ -30,7 +31,8 @@ lacks, add it to Nibe first.
 Gale functions:
 
 - take and return plain values. They never take pointers and never declare
-  buffers, textures or workgroup memory;
+  buffers, textures or workgroup memory. Only modules in `islands/` use shared
+  memory, and only by borrowing it from `workgroup::scratch`;
 - take the time step as `dt`, in seconds;
 - document the units of each parameter, and the range of inputs they support;
 - return the state unchanged when an input gives no usable direction, such as
@@ -77,6 +79,11 @@ committed reference is out of date.
 `niffer test` needs a GPU. To run one module's tests, pass its path, such as
 `niffer test dynamics::spring`. Read the totals: skipped tests are not passes.
 Report checks that could not run.
+
+On Apple Silicon, a correct test occasionally fails, most often while another
+program uses the GPU. Run one GPU test process at a time and follow
+[Nibe's guidance on intermittent wrong results](https://github.com/phayes/nibe/blob/master/docs/known_issues.md#intermittent-wrong-results-on-apple-silicon).
+Never weaken a test to hide such a failure.
 
 ## Work on Nibe at the same time
 

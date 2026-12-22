@@ -146,9 +146,9 @@ this with SendMessage, so it works while you review:
 
 > Your commit is under review. Now look up how other implementations handle
 > these functions, and note any ideas that would improve yours: better
-> algorithms, edge cases you missed, sharper contracts, more useful tests. Use
-> what you find for ideas only. Do not copy code, and do not edit anything yet.
-> Report the ideas with their sources and each source's licence.
+> algorithms, edge cases you missed, sharper contracts, more useful tests. You
+> may reuse an algorithm, but do not transliterate code. Do not edit anything
+> yet. Report the ideas. You need not record sources or licences.
 
 **Review.** Three independent reviews cover each commit:
 
