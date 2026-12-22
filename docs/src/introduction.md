@@ -1,0 +1,58 @@
+# Gale
+
+Gale is a library of shader functions for effects that respond physically to a
+scene: grass that bends around a character, leaves in the wind, sparks and rain
+that bounce. You import its functions into your own
+[WESL](https://wesl-lang.dev/) compute shaders. Your application keeps control
+of the buffers, the dispatches and the rendering.
+
+Every function takes plain values and returns plain values. A step takes a state
+and a time step, and returns the new state. You decide how to store it.
+
+## Make a ball bounce
+
+This shader moves balls through the air and bounces them off the ground:
+
+```wesl
+import gale_physics::collision::contact::{ContactMaterial, contact_resolve_3d};
+import gale_physics::collision::surface::SurfaceSample_3d;
+import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
+
+@group(0) @binding(0) var<uniform> dt: f32;
+@group(0) @binding(1) var<storage, read_write> balls: array<ParticleState_3d>;
+
+@compute @workgroup_size(64)
+fn step_balls(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= arrayLength(&balls) {
+        return;
+    }
+
+    // Fall through still air, with a little drag.
+    let moved = particle_step_3d(balls[id.x], vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.1, dt);
+
+    // Bounce off flat ground at height 0. Each ball has a radius of 0.1.
+    let ground = SurfaceSample_3d(moved.position.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
+    balls[id.x] = contact_resolve_3d(moved, 0.1, ground, ContactMaterial(0.7, 0.5, 0.6, 0.1));
+}
+```
+
+## Find what you need
+
+| To make | Start with |
+|---|---|
+| Something that swings back to its place | [`dynamics::spring`](reference/dynamics/spring.md) |
+| Particles, dust, falling leaves | [`dynamics::particle`](reference/dynamics/particle.md) |
+| Fast objects slowed by the air | [`dynamics::drag`](reference/dynamics/drag.md) |
+| Wind with gusts | [`fields::wind`](reference/fields/wind.md) |
+| Explosions, magnets, whirlwinds | [`fields::force`](reference/fields/force.md) |
+| Collisions with shapes | [`collision::surface`](reference/collision/surface.md), then [`collision::contact`](reference/collision/contact.md) |
+| Grass | [`strands::blade`](reference/strands/blade.md) |
+
+[Building a frame](building_a_frame.md) explains units, the order of the steps in
+a frame, and what limits the length of a step. The
+[example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders)
+put everything together: grass, leaves, sparks and rain that react to one moving
+shape.
+
+Effects react to your scene, but never push back on it. For gameplay physics, use
+an engine such as Rapier or Jolt.

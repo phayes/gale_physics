@@ -1,0 +1,20 @@
+[book]
+title = "Gale"
+description = "Composable GPU visual physics for WESL shaders"
+src = "src"
+
+[build]
+build-dir = "../target/book"
+create-missing = false
+
+[output.html]
+default-theme = "coal"
+preferred-dark-theme = "coal"
+additional-css = ["theme/machlit.css", "theme/gale.css"]
+additional-js = ["theme/wesl.js"]
+git-repository-url = "https://github.com/phayes/gale_physics"
+no-section-label = true
+
+[output.html.fold]
+enable = true
+level = 0

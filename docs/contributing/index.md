@@ -63,7 +63,12 @@ cargo test --locked
 cargo doc --locked --all-features --no-deps
 niffer check
 niffer test
+rust-script docs/scripts/build_docs.rs
+mdbook build docs
 ```
+
+The last two update the reference in `docs/src/reference/` from the comments in
+`shaders/`. Commit the result. They need `cargo install rust-script mdbook`.
 
 `niffer test` needs a GPU. To run one module's tests, pass its path, such as
 `niffer test dynamics::spring`. Read the totals: skipped tests are not passes.
