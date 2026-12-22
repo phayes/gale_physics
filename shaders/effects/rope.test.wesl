@@ -2,6 +2,7 @@
 // without checking a rope that does not fit. Only
 // larger groups cover those cases.
 
+import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
 import gale_physics::effects::rope::{
     RopeMaterial,
     rope_begin,
@@ -211,8 +212,8 @@ fn hang_chain(start: vec3f, drag: f32, bend_compliance: f32, steps: u32, dt: f32
     return move_chain(ChainState(start, vec3f(0.0), start.x), drag, bend_compliance, steps, dt, ctx);
 }
 
-// Let a chain that may already be moving continue for `steps` steps. `furthest_left` covers
-// only these steps.
+// Advance the chain by `steps` steps. Reset `furthest_left` to each point's
+// starting x so earlier swings do not count.
 fn move_chain(before: ChainState, drag: f32, bend_compliance: f32, steps: u32, dt: f32, ctx: WorkgroupContext) -> ChainState {
     let material = RopeMaterial(chain_spacing, chain_compliance, bend_compliance);
     let pinned = ctx.index == 0u;
@@ -222,7 +223,8 @@ fn move_chain(before: ChainState, drag: f32, bend_compliance: f32, steps: u32, d
     for (var i = 0u; i < steps; i++) {
         // Predict the position using the end-of-step velocity. Correct the
         // rope's shape, then recompute velocity from the displacement.
-        let velocity = (state.velocity + vec3f(0.0, -9.8, 0.0) * dt) * exp(-drag * dt);
+        let particle = ParticleState_3d(state.position, state.velocity);
+        let velocity = particle_step_3d(particle, vec3f(0.0, -9.8, 0.0), vec3f(0.0), drag, dt).velocity;
         let predicted = select(state.position + velocity * dt, state.position, pinned);
         rope_store(rope, ctx.index, predicted);
         rope_relax_xpbd(rope, masses, material, dt, ctx);
@@ -286,20 +288,27 @@ fn test_rope_swings_and_settles(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// Return how far left the last point swings between 4 and 5.4 seconds, divided by how far
-// it swings in the first 1.4 seconds. Each span holds one full swing. The chain starts
-// straight, 0.15 radians from vertical.
+// Release the straight chain 0.15 radians from vertical. Compare two intervals
+// long enough for a full swing each. Return the point's greatest distance left
+// of vertical from 4 to 5.4 seconds divided by that distance in the first
+// 1.4 seconds. Return -1 if the point never swings left in the first interval.
 fn swing_left_after_4_seconds(drag: f32, ctx: WorkgroupContext) -> f32 {
     let along = chain_spacing * f32(ctx.index);
     let first = hang_chain(along * vec3f(sin(0.15), -cos(0.15), 0.0), drag, 1e3, 336u, 1.0 / 240.0, ctx);
     let between = move_chain(first, drag, 1e3, 624u, 1.0 / 240.0, ctx);
     let last = move_chain(between, drag, 1e3, 336u, 1.0 / 240.0, ctx);
+    if first.furthest_left >= 0.0 {
+        return -1.0;
+    }
     return last.furthest_left / first.furthest_left;
 }
 
-// A drag rate of 0.5 should leave exp(-0.5 * 4 / 2) = 0.37 of the swing and no drag all of
-// it. The solver takes a little more at 240 Hz, where a double-precision CPU model gives
-// 0.297 and 0.818. At 960 Hz the same model gives 0.349 and 0.955.
+// After 4 seconds, drag alone should leave exp(-0.5 * 4 / 2) ≈ 0.37 of the
+// swing at a rate of 0.5 per second. Without drag, the full swing should remain.
+// The solver also removes energy. In a double-precision CPU model,
+// 0.297 remains with drag and 0.818 without it at 240 Hz. At 960 Hz, the
+// fractions rise to 0.348 and 0.955 as the shorter steps lose less energy.
+// The tolerances allow for rounding but catch a drag rate a fifth too low.
 @expects(vec2(true))
 fn test_rope_swing_fades_with_drag(ctx: WorkgroupContext) -> vec2<bool> {
     let dragged = swing_left_after_4_seconds(0.5, ctx);

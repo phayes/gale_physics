@@ -63,6 +63,10 @@ const swing_pull = 300.0;
 const wood_stiffness = 5e8;
 const wood_density = 700.0;
 
+// At 0, branches keep swaying after a gust. At 1, they return to rest without
+// swaying. The rope still tugs on its branch as long as it swings.
+const damping_ratio = 0.12;
+
 // World position of the base of the trunk, in metres.
 const tree_root = vec3f(5.6, 0.0, -3.9);
 
@@ -137,7 +141,7 @@ fn describe_point(point: u32) -> RiggedTreePoint {
     // Add 0.05 kg per segment to allow for foliage.
     let compliance = bone_length * bone_length * bone_length / (2.36 * wood_stiffness * pow(radius, 4.0));
     let mass = wood_density * 3.14 * radius * radius * bone_length + 0.05;
-    return RiggedTreePoint(offset, tree_parent(point), mass, compliance, 0.12, 0.7);
+    return RiggedTreePoint(offset, tree_parent(point), mass, compliance, damping_ratio, 0.7);
 }
 
 // Update one tree per workgroup, with one point per invocation.

@@ -62,6 +62,23 @@ much again.
 | 32 | 0.4% | 0.1% |
 | 64 | 0.85% | 0.2% |
 
+### Make a swinging rope settle
+
+Set `drag_rate` in `gale_physics::dynamics::particle::particle_step_3d`
+to control how quickly the swing fades. In still air, light drag shrinks the swing to
+about a third of its size every `2 / drag_rate` seconds. At 0.5 per second, that takes
+4 seconds.
+
+For the quickest return, try a rate of about `12 / period`, where `period` is the time
+in seconds for one full swing back and forth without drag. Above that rate, the rope
+returns without swinging and takes longer as you increase the drag.
+
+More drag also makes the rope lean farther in a steady crosswind. The tangent of its
+angle from vertical is `drag_rate * wind_speed / gravity`.
+
+Check the swing at your chosen time step. The solver also removes some
+energy, so the swing fades faster, especially with long steps and very light drag.
+
 ### Rules for calling
 
 `rope_begin`, `rope_share_masses`, `rope_relax_xpbd` and `rope_end` are collective. Every
