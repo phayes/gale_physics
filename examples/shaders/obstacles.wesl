@@ -23,8 +23,8 @@ import package::snow::{
     snow_window_size
 };
 
-/// Current snow cells in the window around the capsule. Use `moving_grid_slot_2d` to index
-/// the buffer.
+/// Current snow cells in the window around the capsule. To index the buffer, call
+/// `moving_grid_slot_2d` with `snow_window_size`.
 @group(0) @binding(11) var<storage> snow_cells: array<GroundCell>;
 
 /// Returns the snow height above the ground at `cell`, in metres. Beyond the patch, use
