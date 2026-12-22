@@ -8,9 +8,21 @@ use std::{error::Error, fs, path::Path};
 use workgroup::config::WorkgroupConfig;
 
 // Each effect has its own simulation shader. The shared `draw` shader renders them all.
-const SHADERS: [&str; 13] = [
-    "meadow", "grass", "leaves", "sparks", "rain", "ropes", "hair", "ferns", "trees", "flag",
-    "pond", "snow", "draw",
+const SHADERS: [&str; 14] = [
+    "meadow",
+    "grass",
+    "leaves",
+    "sparks",
+    "rain",
+    "ropes",
+    "hair",
+    "ferns",
+    "trees",
+    "flag",
+    "pond",
+    "snow",
+    "bake_rock",
+    "draw",
 ];
 
 // Each entry gives the effect name, invocations per workgroup and 32-bit words of

@@ -46,8 +46,14 @@ const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 // Map each effect that reads a grid to the grid bindings in its compute shader.
 const GRID_READERS = { leaves: { pond: 2, snow: 3 } };
 
+// Describe the rock's stored distances. Match `rock_grid_size` and the binding in `rock.wesl`.
+// `steps` and `drawings` list the effects whose shaders read them.
+const ROCK = {
+  count: 33 ** 3, binding: 13, vertices: 48 * 24 * 6, steps: ['grass', 'leaves', 'rain'], drawings: ['grass', 'ferns'],
+};
+
 const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
-const SCENE_BYTES = 224;
+const SCENE_BYTES = 240;
 const SAMPLES = 4;
 const MAX_FRAME_DT = 1 / 30;
 
@@ -234,10 +240,11 @@ async function main() {
     })));
   }));
 
-  const [ground, capsule, pondWall, pond, snow, stand, grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag] = await Promise.all([
+  const [ground, capsule, pondWall, rock, pond, snow, stand, grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag] = await Promise.all([
     drawPipeline('ground_vertex'),
     drawPipeline('capsule_vertex'),
     drawPipeline('pond_wall_vertex'),
+    drawPipeline('rock_vertex'),
     drawPipeline('pond_vertex'),
     drawPipeline('snow_vertex'),
     drawPipeline('stand_vertex'),
@@ -274,6 +281,29 @@ async function main() {
   const capsuleGroup = sceneGroup(capsule);
   const standGroup = sceneGroup(stand);
   const pondWallGroup = sceneGroup(pondWall);
+
+  // Calculate the rock's distances once. They never change afterwards.
+  const rockBuffer = device.createBuffer({ label: 'rock', size: ROCK.count * 4, usage: GPUBufferUsage.STORAGE });
+  const rockEntry = { binding: ROCK.binding, resource: { buffer: rockBuffer } };
+  const bake = await device.createComputePipelineAsync({
+    label: 'bake_rock',
+    layout: 'auto',
+    compute: { module: await loadShader(device, 'bake_rock'), entryPoint: 'bake_rock' },
+  });
+  const bakeEncoder = device.createCommandEncoder();
+  const bakePass = bakeEncoder.beginComputePass();
+  bakePass.setPipeline(bake);
+  bakePass.setBindGroup(0, device.createBindGroup({
+    layout: bake.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: rockBuffer } }],
+  }));
+  bakePass.dispatchWorkgroups(Math.ceil(ROCK.count / 64));
+  bakePass.end();
+  device.queue.submit([bakeEncoder.finish()]);
+  const rockGroup = device.createBindGroup({
+    layout: rock.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, rockEntry],
+  });
 
   // Each grid starts with two zeroed buffers for still water or untouched snow. After each
   // pass, `newest` identifies the buffer to read next.
@@ -314,19 +344,20 @@ async function main() {
     states[name]?.buffer.destroy();
     const items = count();
     const buffer = device.createBuffer({ label: name, size: items * stride, usage: GPUBufferUsage.STORAGE });
-    const group = (pipeline, slot, reads = {}) => device.createBindGroup({
+    const group = (pipeline, slot, readsRock, reads = {}) => device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: sceneBuffer } },
         { binding: slot, resource: { buffer } },
+        ...(readsRock ? [rockEntry] : []),
         ...Object.entries(reads).map(([other, at]) => ({ binding: at, resource: { buffer: states[other].buffer } })),
       ],
     });
 
     // Build the compute group for grid readers after the grid passes, once the latest buffer
     // for each grid is known.
-    const step = GRID_READERS[name] ? null : group(steps[name], 1);
-    const drawGroup = () => drawings[name] && group(drawings[name], binding, drawReads);
+    const step = GRID_READERS[name] ? null : group(steps[name], 1, ROCK.steps.includes(name));
+    const drawGroup = () => drawings[name] && group(drawings[name], binding, ROCK.drawings.includes(name), drawReads);
     states[name] = { items, buffer, step, drawGroup, draw: drawGroup() };
   }
   supported.forEach(resize);
@@ -335,6 +366,7 @@ async function main() {
     entries: [
       { binding: 0, resource: { buffer: sceneBuffer } },
       { binding: 1, resource: { buffer: states[name].buffer } },
+      ...(ROCK.steps.includes(name) ? [rockEntry] : []),
       ...Object.entries(GRID_READERS[name]).map(([grid, binding]) => (
         { binding, resource: { buffer: grids[grid].copies[grids[grid].newest] } }
       )),
@@ -347,7 +379,8 @@ async function main() {
     // Restart a re-enabled effect at the capsule's current position to avoid resuming stale
     // motion.
     const { name, checked } = event.target;
-    if (checked) (GRIDS[name] ? resetGrid : resize)(name);
+    if (checked && GRIDS[name]) resetGrid(name);
+    if (checked && EFFECTS[name]) resize(name);
 
     if (name === 'blades') resize('grass');
 
@@ -426,6 +459,7 @@ async function main() {
     signed.set(snowWindow, 52);
     integers[54] = Number(controls.snow.checked);
     integers[55] = Number(controls.meadow.checked);
+    integers[56] = Number(controls.rock.checked);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -545,6 +579,7 @@ async function main() {
     };
     draw(ground, groundGroup, 6);
     draw(capsule, capsuleGroup, 24 * 17 * 6);
+    if (controls.rock.checked) draw(rock, rockGroup, ROCK.vertices);
     if (activeGrids.includes('pond')) draw(pondWall, pondWallGroup, 36, 4);
     for (const name of activeGrids) draw(drawings[name], grids[name].draw[grids[name].newest], GRIDS[name].vertices);
 

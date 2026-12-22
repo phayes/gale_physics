@@ -13,6 +13,7 @@ import nibe_gpu::memory::index::flatten_2d;
 import nibe_gpu::rand::sample::sphere_direction;
 import nibe_gpu::transforms::quaternion::{quat_apply_rotation_vector, quat_rotate};
 import package::pond::{pond_covers, pond_grid_place, pond_level, pond_size, pond_spacing};
+import package::rock::rock_surface;
 import package::scene::{Scene, field_size, gravity, random, scene_surface};
 import package::snow::{snow_covers, snow_is_stored, snow_level, snow_nearest_cell, snow_slot, snow_spacing};
 
@@ -126,9 +127,12 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     var state = ParticleState_3d(leaf.position, leaf.velocity);
     state = plate_step(state, gravity, wind, normal, flat_drag_rate, edge_drag_rate, scene.dt);
 
-    // Test the new position against the ground, capsule and any water or snow here. Start
+    // Test the new position against the ground, capsule, rock and any water or snow here. Start
     // turning the leaf flat within two leaf radii of the nearest surface.
     var surface = scene_surface(scene, state.position);
+    if scene.has_rock != 0u {
+        surface = surface_nearest_3d(surface, rock_surface(state.position));
+    }
     if pond_covers(scene, state.position.xz, 0.0) {
         surface = surface_nearest_3d(water_surface(state.position), surface);
     } else if snow_covers(scene, state.position.xz) {

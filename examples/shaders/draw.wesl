@@ -30,6 +30,7 @@ import package::pond::{
     pond_wall_thickness
 };
 import package::rain::Drop;
+import package::rock::{rock_centre, rock_covers, rock_surface};
 import package::ropes::{points_per_rope, rope_anchor, rope_radius};
 import package::scene::{Scene, meadow_share, random};
 import package::snow::{
@@ -443,9 +444,27 @@ fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return vertex(point, mix(vec3f(0.42, 0.50, 0.64), vec3f(0.95, 0.96, 0.98), light), 1.0);
 }
 
-// Return whether the enabled pond, its walls or the enabled snow covers this position.
+// Wrap 48 columns and 24 rows of triangles around the rock. Find each vertex by walking from
+// outside the rock towards its centre, each time as far as the stored distance allows.
+@vertex
+fn rock_vertex(@builtin(vertex_index) index: u32) -> Vertex {
+    let square = index / 6u;
+    let place = 0.5 * (corner(index % 6u) + 1.0) + vec2f(f32(square % 48u), f32(square / 48u));
+    let around = 6.2831853 * place.x / 48.0;
+    let up = 3.1415927 * (place.y / 24.0 - 0.5);
+    let direction = vec3f(cos(up) * cos(around), sin(up), cos(up) * sin(around));
+    var point = rock_centre + direction;
+    for (var i = 0u; i < 16u; i++) {
+        point -= direction * rock_surface(point).distance;
+    }
+
+    let light = 0.35 + 0.65 * max(dot(rock_surface(point).normal, sun), 0.0);
+    return vertex(point, vec3f(0.50, 0.49, 0.47) * light, 1.0);
+}
+
+// Return whether an enabled pond, its walls, snow or rock covers this position.
 fn is_covered(place: vec2f) -> bool {
-    return pond_covers(scene, place, pond_wall_thickness) || snow_covers(scene, place);
+    return pond_covers(scene, place, pond_wall_thickness) || snow_covers(scene, place) || rock_covers(scene, place);
 }
 
 // Apply the same distance haze to every object in the scene.

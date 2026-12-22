@@ -5,9 +5,11 @@
 //! spawns on the first update.
 
 import gale_physics::collision::contact::{ContactMaterial, contact_resolve_3d};
+import gale_physics::collision::surface::surface_nearest_3d;
 import gale_physics::dynamics::drag::quadratic_drag_rate_3d;
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
 import gale_physics::fields::wind::wind_velocity;
+import package::rock::rock_surface;
 import package::scene::{Scene, field_size, gravity, random, scene_surface};
 
 /// One raindrop or splash. Each array element occupies 32 bytes.
@@ -71,7 +73,10 @@ fn step_rain(@builtin(global_invocation_id) id: vec3u) {
         now.capsule_b -= scene.capsule_velocity * remaining;
 
         // Cap the remaining lifetime on impact. Later hits cannot extend the splash.
-        let surface = scene_surface(now, state.position);
+        var surface = scene_surface(now, state.position);
+        if scene.has_rock != 0u {
+            surface = surface_nearest_3d(surface, rock_surface(state.position));
+        }
         if surface.distance <= drop_radius {
             time_left = min(time_left, splash_time);
         }

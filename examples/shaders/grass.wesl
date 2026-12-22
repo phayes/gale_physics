@@ -3,11 +3,13 @@
 //! Allocate 16 bytes per blade and start the buffer at zero for upright, stationary
 //! grass. Both simulation and drawing recover each blade's shape from its index.
 
+import gale_physics::collision::surface::surface_nearest_3d;
 import gale_physics::dynamics::spring::{SpringParams, spring_from_stiffness};
 import gale_physics::effects::grass::{GrassContactLimits, GrassShape, grass_contact, grass_curve, grass_step};
 import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::animation::spring::SpringState_vec2f;
 import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
+import package::rock::rock_surface;
 import package::scene::{Scene, capsule_surface, field_size, meadow_share, random};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -68,15 +70,19 @@ fn step_grass(@builtin(global_invocation_id) id: vec3u) {
     var blade = grass_step(shape, blades[id.x], pull, grass_spring(), scene.dt);
 
     // Resolve contact at t = 0.6 first, since it can move the tip before the second test.
-    blade = touch_capsule(shape, blade, 0.6);
-    blade = touch_capsule(shape, blade, 1.0);
+    blade = touch_objects(shape, blade, 0.6);
+    blade = touch_objects(shape, blade, 1.0);
     blades[id.x] = blade;
 }
 
-// Tests the point at `t` against the capsule and returns the updated blade state.
-fn touch_capsule(shape: GrassShape, blade: SpringState_vec2f, t: f32) -> SpringState_vec2f {
+// Tests the point at `t` against the capsule and the rock and returns the updated blade state.
+fn touch_objects(shape: GrassShape, blade: SpringState_vec2f, t: f32) -> SpringState_vec2f {
     // Rebuild the curve after each contact so the next sample uses the new bend.
     let point = quadratic_bezier_point_vec3f(grass_curve(shape, blade.position), t);
+    var surface = capsule_surface(scene, point);
+    if scene.has_rock != 0u {
+        surface = surface_nearest_3d(surface, rock_surface(point));
+    }
     let limits = GrassContactLimits(0.2 * shape.length, 8.0);
-    return grass_contact(shape, blade, t, blade_radius, capsule_surface(scene, point), limits);
+    return grass_contact(shape, blade, t, blade_radius, surface, limits);
 }
