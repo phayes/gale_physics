@@ -35,7 +35,7 @@ fn sky(direction: vec3f) -> vec3f {
     let disc = smoothstep(0.99985, 0.99992, dot(direction, sun)) * (1.0 - scene.storm);
 
     // Project the clouds onto a flat layer that drifts with the wind.
-    let place = direction.xz / max(direction.y + 0.06, 0.02) * 1.3 - scene.wind * scene.time * 0.0012;
+    let place = direction.xz / max(direction.y + 0.06, 0.02) * 1.3 - scene.cloud_drift;
     var cloud = 0.0;
     var size = 1.0;
     for (var i = 0u; i < 5u; i++) {

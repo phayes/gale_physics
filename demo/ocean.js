@@ -12,7 +12,7 @@ const POINTS = 256;
 const TILES = 3;
 const REPEAT_TIME = 1200;
 const FOAM_CELLS = 512;
-const SCENE_BYTES = 48;
+const SCENE_BYTES = 64;
 const VIEW_BYTES = 144;
 
 // Match the rings of patches in `ocean_draw.wesl`. The outermost ring reaches 33 km.
@@ -195,6 +195,7 @@ async function main() {
   const integers = new Uint32Array(scene);
   let time = 0;
   let wind = Number(controls.wind.value);
+  let cloudDrift = 0;
   function writeScene(dt, frame) {
     const t = limit((wind - 8) / 18, 0, 1);
     const storm = t * t * (3 - 2 * t);
@@ -202,6 +203,7 @@ async function main() {
     floats.set([look.yaw, look.pitch, look.distance, canvas.width / canvas.height], 4);
     floats.set([1.15 + 0.25 * storm, storm], 8);
     integers.set([Number(controls.foam.checked), frame], 10);
+    floats.set([cloudDrift * WIND_DIRECTION[0], cloudDrift * WIND_DIRECTION[1]], 12);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -247,6 +249,7 @@ async function main() {
     const goal = Number(controls.wind.value);
     const windChanges = wind !== goal || frame === 0;
     wind += limit(goal - wind, -4 * dt, 4 * dt);
+    cloudDrift += 0.0012 * wind * dt;
     writeScene(dt, frame);
 
     const encoder = device.createCommandEncoder();

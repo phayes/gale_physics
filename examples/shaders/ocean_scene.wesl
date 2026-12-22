@@ -24,6 +24,8 @@ public struct OceanScene {
     has_foam: u32,
     /// Frames since the page loaded or the demo was reset.
     frame: u32,
+    /// How far the wind has carried the clouds, in units of the cloud pattern.
+    cloud_drift: vec2f,
 }
 
 /// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.

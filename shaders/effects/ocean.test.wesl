@@ -56,15 +56,37 @@ fn test_ocean_spectrum_other_seas() -> vec4<bool> {
 }
 
 // Between these two winds, the peak moves past the wave. Its strength across the wind may only
-// change a little. Directly against the wind there are no waves.
+// change a little. Directly against the wind, a 3 m wave has less than a millionth of the strength
+// that it has with the wind.
 @expects(vec3(true))
 fn test_ocean_spectrum_smooth_at_peak() -> vec3<bool> {
     let wave = vec2f(0.0, 0.0942477796);
     return vec3(
         close(ocean_spectrum(wave, OceanSea(vec2f(7.950, 0.0), 3e5, 9.81)), 3.039628e-01),
         close(ocean_spectrum(wave, OceanSea(vec2f(7.951, 0.0), 3e5, 9.81)), 3.034793e-01),
-        ocean_spectrum(vec2f(-2.0, 0.0), OceanSea(vec2f(8.0, 0.0), 3e5, 9.81)) == 0.0,
+        ocean_spectrum(vec2f(-2.0, 0.0), OceanSea(vec2f(8.0, 0.0), 3e5, 9.81)) < 1e-6 * 7.112814e-05,
     );
+}
+
+// Short ripples spread almost evenly, so those directly against the wind keep nearly the strength of
+// those across it. The strength may not depend on how the directions round, so try many winds.
+@expects(vec3(true))
+fn test_ocean_spectrum_against_any_wind() -> vec3<bool> {
+    var steady = vec3(true);
+    for (var i = 0; i < 200; i++) {
+        let direction = vec2f(cos(0.1 * f32(i)), sin(0.1 * f32(i)));
+        let sea = OceanSea((18.0 + 0.03 * f32(i)) * direction, 3e5, 9.81);
+        let against = ocean_spectrum(-24.0 * direction, sea);
+        let across = ocean_spectrum(24.0 * vec2f(-direction.y, direction.x), sea);
+        steady &= vec3(against > 0.8 * across, across > against, across > 0.0);
+    }
+    return steady;
+}
+
+// After 1 m of open water, a strong wind has raised mostly ripples of 6 cm. This wave is 0.2 m long.
+@expects(true)
+fn test_ocean_spectrum_young_sea() -> bool {
+    return close(ocean_spectrum(vec2f(30.0, 0.0), OceanSea(vec2f(30.0, 0.0), 1.0, 9.81)), 3.632868e-15);
 }
 
 // No wind, no wave and waves far longer than any wind can raise.
@@ -168,6 +190,22 @@ fn test_ocean_start_shared_edge() -> vec4<bool> {
         any(other_longer != vec4f(0.0)),
         any(other_shorter != vec4f(0.0)),
     );
+}
+
+// The same for limits whose squares don't fit into 32 bits. Entry `i` of a tile of `i` times the
+// limit is always exactly at the limit. Counts the tiles that hold the wave.
+@expects(vec2u(253u, 0u))
+fn test_ocean_start_rounded_edge() -> vec2u {
+    let sea = OceanSea(vec2f(8.0, 0.0), 3e5, 9.81);
+    var held = vec2u(0u);
+    for (var i = 3u; i < 256u; i++) {
+        let edge = 4.0 + f32(i) / 256.0;
+        let size = f32(i) * edge;
+        let longer = ocean_start(vec2u(i, 0u), OceanTile(size, 512u, edge, 100.0, 1u), sea);
+        let shorter = ocean_start(vec2u(i, 0u), OceanTile(size, 512u, 1.0, edge, 1u), sea);
+        held += vec2u(u32(any(longer != vec4f(0.0))), u32(any(shorter != vec4f(0.0))));
+    }
+    return held;
 }
 
 // The direct sum for one wave and its opposite on a 50 m tile. With turns = cycles * time /

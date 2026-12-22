@@ -33,9 +33,9 @@ public fn displacement_at(displacement: texture_2d_array<f32>, rest: vec2f, spac
         let level = clamp(log2(max(texels, 1e-6)), 0.0, 8.0);
         let lower = u32(level);
 
-        // The smallest copies are almost flat, so skip them.
+        // The smallest copies are almost flat, so fade them out.
         if level < 6.0 {
-            total += mix(
+            total += min(6.0 - level, 1.0) * mix(
                 load_smoothly(displacement, rest, tile, lower),
                 load_smoothly(displacement, rest, tile, lower + 1u),
                 fract(level),

@@ -39,5 +39,5 @@ fn place_camera() {
     view.eye = eye;
 
     view.old_foam_first = view.foam_first;
-    view.foam_first = vec2i(floor(target_point.xz / foam_spacing)) - foam_cells / 2;
+    view.foam_first = vec2i(floor(eye.xz / foam_spacing)) - foam_cells / 2;
 }

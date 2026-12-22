@@ -242,10 +242,15 @@ public fn ocean_spectrum(wavevector: vec2f, sea: OceanSea) -> f32 {
     // fits below and above the peak don't meet there. Taking the smaller one joins them just
     // above the peak, so the waves don't jump when the wind changes.
     let above_peak = -2.33 - 1.45 * (peak_frequency - 1.17);
-    let narrowness = min(6.97 * pow(frequency_ratio, 4.06), 9.77 * pow(frequency_ratio, above_peak));
+    let narrowness = min(
+        6.97 * pow(frequency_ratio, 4.06),
+        9.77 * pow(max(frequency_ratio, 1.0), above_peak),
+    );
+
+    // Directly against the wind, the first factor is 0 give or take rounding. A lower limit keeps
+    // short waves, which spread in all directions, from switching on and off there.
     let halfway = 0.5 * (wavevector / wavenumber + sea.wind / sqrt(speed_squared));
-    let along = dot(halfway, halfway);
-    let facing = select(0.0, pow(along, narrowness), along > 0.0);
+    let facing = pow(max(dot(halfway, halfway), 1e-10), narrowness);
 
     // Scale the directions to add up to 1. This stands in for a ratio of gamma functions
     // to within 0.3%.
@@ -269,13 +274,13 @@ public fn ocean_spectrum(wavevector: vec2f, sea: OceanSea) -> f32 {
 public fn ocean_start(index: vec2u, tile: OceanTile, sea: OceanSea) -> vec4f {
     let wavevector = ocean_wavevector(index, tile);
 
-    // Compare whole numbers of waves, not rounded wavelengths. Then two tiles of different sizes
-    // agree on which of them holds a wave exactly at their shared limit.
+    // Count a wave as exactly at a limit if it is within rounding of it. Then two tiles of different
+    // sizes agree on which of them holds a wave at their shared limit.
     let waves = waves_per_tile(index, tile);
     let count_squared = dot(waves, waves);
-    let size_squared = tile.size * tile.size;
-    let in_range = count_squared * tile.shortest * tile.shortest <= size_squared
-        && count_squared * tile.longest * tile.longest > size_squared;
+    let limit = tile.size * tile.size * (1.0 + 1e-6);
+    let in_range = count_squared * tile.shortest * tile.shortest <= limit
+        && count_squared * tile.longest * tile.longest > limit;
     if !in_range || any(index == vec2u(tile.points / 2u)) {
         return vec4f(0.0);
     }
