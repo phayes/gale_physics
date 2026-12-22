@@ -1,0 +1,398 @@
+// The reference heights in the footprint tests come from a separate model in Python.
+
+import gale_physics::effects::soft_ground::{
+    GroundCell,
+    GroundMaterial,
+    ground_open,
+    ground_press,
+    ground_refill,
+    ground_slump,
+    ground_spread
+};
+import nibe_gpu::hash::float::hash_to_unit_vec3f;
+import nibe_gpu::hash::integer::pcg3d;
+
+// Two copies of a square grid. Each pass reads one and writes the other.
+@group(1) @binding(0) var<storage, read_write> cells: array<GroundCell>;
+
+const material = GroundMaterial(0.2, 0.25, 0.5, 10.0);
+
+// Pressing from 0.1 to -0.1 displaces 0.2. A quarter packs down and 0.15 joins the 0.01
+// that was already loose.
+@expects(vec4(true))
+fn test_ground_press() -> vec4<bool> {
+    let cell = ground_press(GroundCell(0.1, 0.01, ground_open, 3.0), -0.1, material);
+    return vec4(cell.height == -0.1, abs(cell.loose - 0.16) < 1e-6, cell.ceiling == -0.1, cell.exit_distance == 3.0);
+}
+
+// The ground stops at its full depth of 0.2, which displaces 0.2 * 0.75 = 0.15. An object
+// above the surface only sets the ceiling. When it leaves, the ceiling opens.
+@expects(vec4(true))
+fn test_ground_press_limits() -> vec4<bool> {
+    let deep = ground_press(GroundCell(0.0, 0.0, ground_open, 0.0), -5.0, material);
+    let above = ground_press(GroundCell(0.0, 0.0, ground_open, 0.0), 0.3, material);
+    let left = ground_press(deep, ground_open, material);
+    return vec4(
+        deep.height == -0.2 && deep.ceiling == -0.2,
+        abs(deep.loose - 0.15) < 1e-6,
+        above.height == 0.0 && above.loose == 0.0 && above.ceiling == 0.3,
+        left.height == -0.2 && left.ceiling == ground_open,
+    );
+}
+
+// Loose material fills the room below the object first: 0.05 of the 0.08 fits. In the open
+// everything settles.
+@expects(vec2(true))
+fn test_ground_spread_settles() -> vec2<bool> {
+    let below = GroundCell(-0.1, 0.08, -0.05, 2.0);
+    let covered = ground_spread(below, below, below, below, below);
+    let open = GroundCell(-0.1, 0.08, ground_open, 2.0);
+    let uncovered = ground_spread(open, open, open, open, open);
+    return vec2(
+        covered.height == -0.05 && abs(covered.loose - 0.03) < 1e-6,
+        abs(uncovered.height + 0.02) < 1e-6 && uncovered.loose == 0.0 && uncovered.exit_distance == 0.0,
+    );
+}
+
+// A full cell 1.5 cells from an exit gives each closer neighbour a quarter of its loose
+// material times the difference in distance: 1.5 - 0.7071 along x and 1.5 - 1 along z. It
+// takes a quarter of the 0.4 from the neighbour that is over a cell further away.
+//
+// Its closest neighbours are 0.7071 cells from an exit along x and 1 along z. The distance u
+// measured in a straight line solves (u - 0.7071)^2 + (u - 1)^2 = 1. The new distance lies
+// halfway between the old one and u.
+@expects(vec3(true))
+fn test_ground_spread_moves_towards_exit() -> vec3<bool> {
+    let here = GroundCell(0.0, 0.8, 0.0, 1.5);
+    let cell = ground_spread(
+        here,
+        GroundCell(0.0, 0.0, 0.0, 0.70710678),
+        GroundCell(0.0, 0.4, 0.0, 3.0),
+        GroundCell(0.0, 0.0, 0.0, 1.0),
+        here,
+    );
+    let kept = 0.8 * (1.0 - 0.25 * (1.5 - 0.70710678) - 0.125) + 0.1;
+    let estimate = 0.5 * (1.70710678 + sqrt(2.0 - 0.29289322 * 0.29289322));
+    return vec3(
+        cell.height == 0.0,
+        abs(cell.loose - kept) < 1e-6,
+        abs(cell.exit_distance - 0.5 * (1.5 + estimate)) < 1e-6,
+    );
+}
+
+// A covered cell next to four open ones gives each a quarter of 0.70710678 of its loose
+// material in the first pass.
+@expects(vec2(true))
+fn test_ground_spread_first_pass() -> vec2<bool> {
+    let full = GroundCell(-0.1, 0.4, -0.1, 0.0);
+    let open = GroundCell(0.0, 0.0, ground_open, 0.0);
+    let centre = ground_spread(full, open, open, open, open);
+    let side = ground_spread(open, open, full, open, open);
+    return vec2(abs(centre.loose - 0.11715729) < 1e-6, abs(side.loose - 0.070710678) < 1e-6);
+}
+
+// At a rate of 10 for 0.0693 s, half of the excess slides, an eighth of it to each
+// neighbour. With a slope of 0.5 and cells of 0.1, 0.05 stays in place along the sides and
+// 0.0707 across corners. The 0.4 high cell loses (0.35 + 0.3292893) / 16 to two lower cells.
+@expects(vec3(true))
+fn test_ground_slump_flows() -> vec3<bool> {
+    let open = vec4f(ground_open);
+    let dt = 0.069314718;
+    let high = ground_slump(GroundCell(0.4, 0.0, ground_open, 0.0), vec4f(0.0, 0.4, 0.4, 0.4), open, vec4f(0.4, 0.4, 0.0, 0.4), open, 0.1, material, dt);
+    let low = ground_slump(GroundCell(0.0, 0.0, ground_open, 0.0), vec4f(0.0, 0.4, 0.0, 0.0), open, vec4f(0.0), open, 0.1, material, dt);
+    let gentle = ground_slump(GroundCell(0.04, 0.0, ground_open, 0.0), vec4f(0.0), open, vec4f(0.0), open, 0.1, material, dt);
+    return vec3(
+        abs(high.height - 0.35754442) < 1e-6,
+        abs(low.height - 0.021875) < 1e-6,
+        gentle.height == 0.04,
+    );
+}
+
+// Two neighbours want to add 0.0219 each to a cell with room for 0.016. Each may fill an
+// eighth of the room, 0.002. Seen from the other side, the giver loses the same 0.002.
+@expects(vec2(true))
+fn test_ground_slump_stops_at_object() -> vec2<bool> {
+    let open = vec4f(ground_open);
+    let dt = 0.069314718;
+    let covered = GroundCell(0.0, 0.0, 0.016, 0.0);
+    let filled = ground_slump(covered, vec4f(0.4, 0.4, 0.0, 0.0), open, vec4f(0.0), open, 0.1, material, dt);
+    let giver = ground_slump(GroundCell(0.4, 0.0, ground_open, 0.0), vec4f(0.0, 0.4, 0.4, 0.4), vec4f(0.016, open.yzw), vec4f(0.4), open, 0.1, material, dt);
+    return vec2(abs(filled.height - 0.004) < 1e-6, abs(giver.height - 0.398) < 1e-6);
+}
+
+// A rate of 2 for 0.34657 s halves both marks and rims. An object that rests on the mark
+// keeps it down.
+@expects(vec3(true))
+fn test_ground_refill() -> vec3<bool> {
+    let dt = 0.34657359;
+    return vec3(
+        abs(ground_refill(GroundCell(-0.1, 0.0, ground_open, 0.0), 2.0, dt).height + 0.05) < 1e-6,
+        abs(ground_refill(GroundCell(0.1, 0.0, ground_open, 0.0), 2.0, dt).height - 0.05) < 1e-6,
+        ground_refill(GroundCell(-0.1, 0.0, -0.08, 0.0), 2.0, dt).height == -0.08,
+    );
+}
+
+fn at(copy: u32, p: vec2i, size: i32) -> u32 {
+    return u32((i32(copy) * size + p.y) * size + p.x);
+}
+
+// Returns a neighbour, or the cell itself at the edge of the grid.
+fn neighbour(copy: u32, p: vec2i, offset: vec2i, size: i32) -> GroundCell {
+    let other = p + offset;
+    let inside = all(other >= vec2i(0)) && all(other < vec2i(size));
+    return cells[at(copy, select(p, other, inside), size)];
+}
+
+fn slumped(copy: u32, p: vec2i, size: i32, spacing: f32, ground: GroundMaterial, dt: f32) -> GroundCell {
+    let a = neighbour(copy, p, vec2i(-1, 0), size);
+    let b = neighbour(copy, p, vec2i(1, 0), size);
+    let c = neighbour(copy, p, vec2i(0, -1), size);
+    let d = neighbour(copy, p, vec2i(0, 1), size);
+    let e = neighbour(copy, p, vec2i(-1, -1), size);
+    let f = neighbour(copy, p, vec2i(1, -1), size);
+    let g = neighbour(copy, p, vec2i(-1, 1), size);
+    let h = neighbour(copy, p, vec2i(1, 1), size);
+    return ground_slump(
+        cells[at(copy, p, size)],
+        vec4f(a.height, b.height, c.height, d.height),
+        vec4f(a.ceiling, b.ceiling, c.ceiling, d.ceiling),
+        vec4f(e.height, f.height, g.height, h.height),
+        vec4f(e.ceiling, f.ceiling, g.ceiling, h.ceiling),
+        spacing,
+        ground,
+        dt,
+    );
+}
+
+fn spread_all(copy: u32, size: i32) {
+    for (var y = 0; y < size; y++) {
+        for (var x = 0; x < size; x++) {
+            let p = vec2i(x, y);
+            cells[at(1u - copy, p, size)] = ground_spread(
+                cells[at(copy, p, size)],
+                neighbour(copy, p, vec2i(-1, 0), size),
+                neighbour(copy, p, vec2i(1, 0), size),
+                neighbour(copy, p, vec2i(0, -1), size),
+                neighbour(copy, p, vec2i(0, 1), size),
+            );
+        }
+    }
+}
+
+// Returns the total volume, in cells, of the first copy: (settled, loose).
+fn volume(size: i32) -> vec2f {
+    var total = vec2f(0.0);
+    for (var i = 0u; i < u32(size * size); i++) {
+        total += vec2f(cells[i].height, cells[i].loose);
+    }
+    return total;
+}
+
+const foot = GroundMaterial(0.2, 0.3, 0.7, 10.0);
+
+// Distance from the centre of a flat, round foot with a radius of 4 cells. It lies off the
+// centre of the grid, by different amounts along the two axes.
+fn foot_distance(p: vec2i) -> f32 {
+    return length(vec2f(p) - vec2f(10.3, 12.2));
+}
+
+// Presses the foot 0.05 deep for `steps` steps at 120 steps per second.
+fn stamp(steps: u32) {
+    for (var y = 0; y < 24; y++) {
+        for (var x = 0; x < 24; x++) {
+            cells[at(0u, vec2i(x, y), 24)] = GroundCell(0.0, 0.0, ground_open, 0.0);
+        }
+    }
+    for (var i = 0u; i < steps; i++) {
+        for (var y = 0; y < 24; y++) {
+            for (var x = 0; x < 24; x++) {
+                let p = vec2i(x, y);
+                let underside = select(ground_open, -0.05, foot_distance(p) < 4.0);
+                cells[at(1u, p, 24)] = ground_press(slumped(0u, p, 24, 0.025, foot, 1.0 / 120.0), underside, foot);
+            }
+        }
+        spread_all(1u, 24);
+    }
+}
+
+// The foot covers 51 cells, so it removes 51 * 0.05 = 2.55, of which 70% (1.785) must end up
+// around it. After 6 steps most is still on its way. After 48 steps, 0.4 s, it is all out.
+@buffer(cells, 4608u, 0u)
+@expects(vec4(true))
+fn test_ground_footprint_volume() -> vec4<bool> {
+    stamp(6u);
+    let early = volume(24);
+    stamp(48u);
+    let late = volume(24);
+    return vec4(
+        early.y > 0.9 && early.y < 1.3,
+        abs(early.x + early.y + 0.765) < 1e-4,
+        late.y < 0.001,
+        abs(late.x + 0.765) < 1e-4,
+    );
+}
+
+// Everything under the foot stays at its depth. The rim matches the reference model on
+// several sides, and the far corner is untouched.
+@buffer(cells, 4608u, 0u)
+@expects(vec4(true))
+fn test_ground_footprint_rim() -> vec4<bool> {
+    stamp(48u);
+    var flat = true;
+    for (var y = 0; y < 24; y++) {
+        for (var x = 0; x < 24; x++) {
+            let p = vec2i(x, y);
+            flat = flat && (foot_distance(p) >= 4.0 || cells[at(0u, p, 24)].height == -0.05);
+        }
+    }
+    return vec4(
+        flat,
+        abs(cells[at(0u, vec2i(15, 12), 24)].height - 0.0358239) < 1e-4
+            && abs(cells[at(0u, vec2i(10, 17), 24)].height - 0.0359430) < 1e-4,
+        abs(cells[at(0u, vec2i(14, 15), 24)].height - 0.0401228) < 1e-4,
+        cells[at(0u, vec2i(23, 0), 24)].height == 0.0,
+    );
+}
+
+// Slides a 4 x 4 block 0.8 high on a 16 x 16 grid with cells of 0.1. It must collapse until
+// no slope exceeds 0.5 in any of the eight directions, without losing its 12.8 of volume.
+@buffer(cells, 2048u, 0u)
+@expects(vec4(true))
+fn test_ground_slump_pile() -> vec4<bool> {
+    let ground = GroundMaterial(0.3, 0.0, 0.5, 1000.0);
+    for (var y = 0; y < 16; y++) {
+        for (var x = 0; x < 16; x++) {
+            let inside = x >= 6 && x < 10 && y >= 6 && y < 10;
+            cells[at(0u, vec2i(x, y), 16)] = GroundCell(select(0.0, 0.8, inside), 0.0, ground_open, 0.0);
+        }
+    }
+    for (var i = 0u; i < 400u; i++) {
+        for (var y = 0; y < 16; y++) {
+            for (var x = 0; x < 16; x++) {
+                let p = vec2i(x, y);
+                cells[at(1u - i % 2u, p, 16)] = slumped(i % 2u, p, 16, 0.1, ground, 1.0);
+            }
+        }
+    }
+    var highest = 0.0;
+    var side = 0.0;
+    var corner = 0.0;
+    for (var y = 0; y < 15; y++) {
+        for (var x = 0; x < 15; x++) {
+            let here = cells[at(0u, vec2i(x, y), 16)].height;
+            let right = cells[at(0u, vec2i(x + 1, y), 16)].height;
+            let up = cells[at(0u, vec2i(x, y + 1), 16)].height;
+            let across = cells[at(0u, vec2i(x + 1, y + 1), 16)].height;
+            highest = max(highest, here);
+            side = max(side, max(abs(right - here), abs(up - here)) / 0.1);
+            corner = max(corner, max(abs(across - here), abs(up - right)) / 0.141421356);
+        }
+    }
+    return vec4(
+        highest > 0.2 && highest < 0.35,
+        side < 0.505,
+        corner < 0.505,
+        abs(volume(16).x - 12.8) < 1e-3,
+    );
+}
+
+// At a slope of 0 and any rate, stripes and single cells fade and never swap sides.
+@buffer(cells, 512u, 0u)
+@expects(vec2(true))
+fn test_ground_slump_never_flips() -> vec2<bool> {
+    let ground = GroundMaterial(1.0, 0.0, 0.0, 1e6);
+    var stripes_ordered = true;
+    var dot_ordered = true;
+    for (var pattern = 0; pattern < 2; pattern++) {
+        for (var y = 0; y < 8; y++) {
+            for (var x = 0; x < 8; x++) {
+                let raised = select(x == 4 && y == 4, x % 2 == 0, pattern == 0);
+                cells[at(0u, vec2i(x, y), 8)] = GroundCell(select(0.0, 0.25, raised), 0.0, ground_open, 0.0);
+            }
+        }
+        for (var i = 0u; i < 6u; i++) {
+            for (var y = 0; y < 8; y++) {
+                for (var x = 0; x < 8; x++) {
+                    let p = vec2i(x, y);
+                    cells[at(1u - i % 2u, p, 8)] = slumped(i % 2u, p, 8, 0.1, ground, 1.0);
+                }
+            }
+            let copy = 1u - i % 2u;
+            let step = cells[at(copy, vec2i(4, 4), 8)].height - cells[at(copy, vec2i(5, 4), 8)].height;
+            if pattern == 0 {
+                stripes_ordered = stripes_ordered && step > -1e-6 && step < 0.25;
+            } else {
+                dot_ordered = dot_ordered && step > 0.0 && step < 0.25;
+            }
+        }
+    }
+    return vec2(stripes_ordered, dot_ordered);
+}
+
+// Objects appear and vanish at random over uneven ground. Nothing may pass the object or the
+// lowest depth, and loose material may not become negative. With no packing the volume stays
+// the same, although a good part of it moves.
+@buffer(cells, 512u, 0u)
+@expects(vec4(true))
+fn test_ground_random_objects() -> vec4<bool> {
+    let ground = GroundMaterial(0.2, 0.0, 0.3, 50.0);
+    for (var y = 0; y < 8; y++) {
+        for (var x = 0; x < 8; x++) {
+            let random = hash_to_unit_vec3f(pcg3d(vec3u(u32(x), u32(y), 99u)));
+            cells[at(0u, vec2i(x, y), 8)] = GroundCell(0.7 * random.x - 0.2, 0.3 * random.y, ground_open, 9.0 * random.z);
+        }
+    }
+    let before = volume(8);
+    var within = true;
+    var positive = true;
+    var most_loose = 0.0;
+    for (var i = 0u; i < 60u; i++) {
+        for (var y = 0; y < 8; y++) {
+            for (var x = 0; x < 8; x++) {
+                let p = vec2i(x, y);
+                let random = hash_to_unit_vec3f(pcg3d(vec3u(u32(x), u32(y), i)));
+                let underside = select(ground_open, 0.8 * random.y - 0.3, random.x < 0.4);
+                cells[at(1u, p, 8)] = ground_press(slumped(0u, p, 8, 0.1, ground, 0.1), underside, ground);
+            }
+        }
+        spread_all(1u, 8);
+        for (var j = 0u; j < 64u; j++) {
+            within = within && cells[j].height >= -0.2 && cells[j].height <= cells[j].ceiling;
+            positive = positive && cells[j].loose >= 0.0;
+        }
+        most_loose = max(most_loose, volume(8).y);
+    }
+    let after = volume(8);
+    return vec4(within, positive, abs(after.x + after.y - before.x - before.y) < 1e-3, most_loose > 1.0);
+}
+
+// Contact that flickers in a checkerboard and never presses the ground, followed by a flat
+// object over the whole grid, must not leave a pattern when it lifts.
+@buffer(cells, 512u, 0u)
+@expects(vec2(true))
+fn test_ground_flicker_leaves_no_pattern() -> vec2<bool> {
+    let ground = GroundMaterial(0.2, 0.0, 0.0, 50.0);
+    var most_loose = 0.0;
+    for (var j = 0u; j < 64u; j++) {
+        cells[j] = GroundCell(0.0, 0.0, ground_open, 0.0);
+    }
+    for (var i = 0u; i < 12u; i++) {
+        for (var y = 0; y < 8; y++) {
+            for (var x = 0; x < 8; x++) {
+                let p = vec2i(x, y);
+                var underside = select(ground_open, 0.0, (x + y) % 2 == 0);
+                if i > 0u {
+                    underside = select(ground_open, -0.05, i < 11u);
+                }
+                cells[at(1u, p, 8)] = ground_press(slumped(0u, p, 8, 0.1, ground, 0.01), underside, ground);
+            }
+        }
+        spread_all(1u, 8);
+        most_loose = max(most_loose, volume(8).y);
+    }
+    var roughest = 0.0;
+    for (var j = 0u; j < 64u; j++) {
+        roughest = max(roughest, abs(cells[j].height));
+    }
+    return vec2(most_loose > 3.0, roughest < 1e-5);
+}
