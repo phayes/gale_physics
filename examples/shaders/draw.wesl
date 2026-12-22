@@ -444,8 +444,9 @@ fn snow_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return vertex(point, mix(vec3f(0.42, 0.50, 0.64), vec3f(0.95, 0.96, 0.98), light), 1.0);
 }
 
-// Wrap 48 columns and 24 rows of triangles around the rock. Find each vertex by walking from
-// outside the rock towards its centre, each time as far as the stored distance allows.
+// Build a mesh with 48 columns and 24 rows. Start each vertex one metre from the centre.
+// Step towards the centre by the estimated distance to the surface. A negative distance
+// moves the vertex back out if it crossed the surface.
 @vertex
 fn rock_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let square = index / 6u;

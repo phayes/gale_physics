@@ -127,8 +127,9 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     var state = ParticleState_3d(leaf.position, leaf.velocity);
     state = plate_step(state, gravity, wind, normal, flat_drag_rate, edge_drag_rate, scene.dt);
 
-    // Test the new position against the ground, capsule, rock and any water or snow here. Start
-    // turning the leaf flat within two leaf radii of the nearest surface.
+    // At the new position, choose the smallest signed distance among the ground, capsule
+    // and any enabled rock, water or snow here. Within two leaf radii, start turning the
+    // leaf flat against that surface.
     var surface = scene_surface(scene, state.position);
     if scene.has_rock != 0u {
         surface = surface_nearest_3d(surface, rock_surface(state.position));

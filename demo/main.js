@@ -46,8 +46,9 @@ const SNOW = { spacing: 0.04, first: [30, -40], size: [200, 160] };
 // Map each effect that reads a grid to the grid bindings in its compute shader.
 const GRID_READERS = { leaves: { pond: 2, snow: 3 } };
 
-// Describe the rock's stored distances. Match `rock_grid_size` and the binding in `rock.wesl`.
-// `steps` and `drawings` list the effects whose shaders read them.
+// Set `count` to the product of the three dimensions in `rock_grid_size` and match the
+// read binding in `rock.wesl`. List effects that sample the rock during simulation in
+// `steps` and those that sample it while drawing in `drawings`.
 const ROCK = {
   count: 33 ** 3, binding: 13, vertices: 48 * 24 * 6, steps: ['grass', 'leaves', 'rain'], drawings: ['grass', 'ferns'],
 };
@@ -282,7 +283,8 @@ async function main() {
   const standGroup = sceneGroup(stand);
   const pondWallGroup = sceneGroup(pondWall);
 
-  // Calculate the rock's distances once. They never change afterwards.
+  // Bake the stationary rock once before the first frame. The bake shader writes the grid
+  // at binding 0. Simulation and drawing read the same buffer at `ROCK.binding`.
   const rockBuffer = device.createBuffer({ label: 'rock', size: ROCK.count * 4, usage: GPUBufferUsage.STORAGE });
   const rockEntry = { binding: ROCK.binding, resource: { buffer: rockBuffer } };
   const bake = await device.createComputePipelineAsync({

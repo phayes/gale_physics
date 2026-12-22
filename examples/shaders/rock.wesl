@@ -1,8 +1,7 @@
-//! A half-buried rock whose shape is stored as a grid of distances.
+//! Draw a half-buried rock and test for contact using the same grid of signed distances.
 //!
-//! Collisions with a complicated shape are cheaper when its distances are calculated once and
-//! stored. `bake_rock` fills the grid before the first frame. Effects then blend the eight
-//! stored distances around a point, however complicated the shape is.
+//! Run `bake_rock` once before the first frame. Each sample then blends the distances at
+//! eight grid points instead of repeating all the cuts that shape the rock.
 
 import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_grad_3d};
 import nibe_gpu::math::interpolation::trilinear_grad;
@@ -24,16 +23,19 @@ public const rock_centre = vec3f(0.0, 0.1, 4.4);
 /// Position of the first grid point, in metres.
 public const rock_low = rock_centre - 0.5 * rock_spacing * vec3f(rock_grid_size - 1u);
 
-/// Returns the signed distance and outward direction from the rock at `point`, in metres. The
-/// rock is stationary. Away from the surface the distance is an estimate, usually too short.
+/// Returns a contact sample for the stationary rock at world position `point`, in metres.
+/// The estimated distance is negative inside the rock and can fall short of the true
+/// distance far from the surface. The normal points outwards or is zero if the sample
+/// gives no usable direction.
 @must_use
 public fn rock_surface(point: vec3f) -> SurfaceSample_3d {
-    // Find the nearest place inside the grid, counted in grid points from the first.
+    // Clamp the sample to the grid. At the last grid point, use the cell just before it
+    // so all eight corners are available.
     let place = (point - rock_low) / rock_spacing;
     let nearest = clamp(place, vec3f(0.0), vec3f(rock_grid_size - 1u));
     let low = min(vec3u(nearest), rock_grid_size - 2u);
 
-    // Blend the eight distances around it.
+    // Blend the eight corner distances and find the direction of increasing distance.
     let sample = trilinear_grad(
         stored(low, vec3u(0u, 0u, 0u)),
         stored(low, vec3u(1u, 0u, 0u)),
@@ -47,7 +49,7 @@ public fn rock_surface(point: vec3f) -> SurfaceSample_3d {
         vec3f(rock_spacing),
     );
 
-    // Add the way to the grid for points outside it.
+    // Outside the grid, combine the boundary sample with the offset from the boundary.
     return surface_from_grad_3d(sdf_extend_grad_3d(sample, (place - nearest) * rock_spacing), vec3f(0.0));
 }
 
@@ -55,8 +57,8 @@ fn stored(low: vec3u, corner: vec3u) -> f32 {
     return rock_distances[flatten_3d(low + corner, rock_grid_size)];
 }
 
-/// Returns whether the rock is switched on and covers a place on the ground, given as x and z
-/// in metres.
+/// Returns whether the rock is enabled and the ground point at `place` lies inside it.
+/// Pass the x and z coordinates in metres. A point exactly on the surface counts as outside.
 @must_use
 public fn rock_covers(scene: Scene, place: vec2f) -> bool {
     return scene.has_rock != 0u && rock_surface(vec3f(place.x, 0.0, place.y)).distance < 0.0;

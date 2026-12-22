@@ -1,4 +1,4 @@
-//! Calculate the rock's distances once, before the first frame.
+//! Fill the rock's grid before the first frame, one signed distance per invocation.
 
 import nibe_gpu::memory::index::unflatten_3d;
 import nibe_gpu::rand::sample::sphere_direction;
@@ -9,11 +9,12 @@ import package::scene::random;
 
 @group(0) @binding(0) var<storage, read_write> distances: array<f32>;
 
-// Number of flat cuts that shape the rock.
+// Number of randomly oriented cuts before the final cut across the top.
 const cuts = 18u;
 
-// Return the signed distance to the rock at a point measured from its centre. Start with a ball
-// and cut it with planes in random directions. Smooth the edges over a few centimetres.
+// Estimate the signed distance at a point measured in metres from the rock's centre.
+// Slice faces off a ball and round the edges over a few centimetres. Reuse the same
+// random cuts at every grid point so all samples describe the same rock.
 fn rock_distance(point: vec3f) -> f32 {
     var distance = sdf_sphere(point, 0.8);
     for (var i = 0u; i < cuts; i++) {

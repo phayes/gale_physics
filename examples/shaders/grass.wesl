@@ -75,7 +75,8 @@ fn step_grass(@builtin(global_invocation_id) id: vec3u) {
     blades[id.x] = blade;
 }
 
-// Tests the point at `t` against the capsule and the rock and returns the updated blade state.
+// Update the blade at curve position `t`. If the rock is enabled, use whichever surface
+// has the smaller signed distance. The capsule wins a tie.
 fn touch_objects(shape: GrassShape, blade: SpringState_vec2f, t: f32) -> SpringState_vec2f {
     // Rebuild the curve after each contact so the next sample uses the new bend.
     let point = quadratic_bezier_point_vec3f(grass_curve(shape, blade.position), t);
