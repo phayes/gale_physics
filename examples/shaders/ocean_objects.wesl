@@ -22,7 +22,7 @@ import package::ocean_sky::{clear_sky, exposed, in_haze, sun, sunlight};
 @group(0) @binding(1) var<storage, read> view: View;
 @group(0) @binding(2) var<storage, read> objects: array<FloatingState>;
 
-// Match `SHEET_VERTICES` and `BOAT_SHEETS` in `demo/ocean.js`.
+// Match `SHEET_VERTICES` and `BOAT_INSTANCES` in `demo/ocean.js`.
 const sheet_size = vec2u(48u, 16u);
 
 const white = vec3f(0.80, 0.79, 0.74);

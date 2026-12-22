@@ -66,7 +66,7 @@ fn test_floating_box_on_its_side() -> vec3<bool> {
 @expects(vec2(true))
 fn test_floating_tilted_box_rights_itself() -> vec2<bool> {
     let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
-    let load =floating_part_load(at_rest(vec3f(0.0, 0.29963, 0.0), tilted(0.05)), part, still, 1000.0, 9.81);
+    let load = floating_part_load(at_rest(vec3f(0.0, 0.29963, 0.0), tilted(0.05)), part, still, 1000.0, 9.81);
     return vec2(
         approx_eq_rel_f32(load.force.y, 11772.0, 0.01),
         approx_eq_rel_f32(load.torque.z / load.force.y, -0.0634, 0.1),
@@ -77,7 +77,7 @@ fn test_floating_tilted_box_rights_itself() -> vec2<bool> {
 // one tilt and height to another.
 fn buoyancy_work(start: vec2f, end: vec2f) -> f32 {
     let part = FloatingPart(vec3f(0.0), vec3f(2.0, 1.0, 3.0), vec3f(1.0), vec3f(1.0));
-    let step =(end - start) / 200.0;
+    let step = (end - start) / 200.0;
     var work = 0.0;
     for (var i = 0; i < 200; i++) {
         let place = start + (f32(i) + 0.5) * step;

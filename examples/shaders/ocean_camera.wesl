@@ -28,8 +28,15 @@ fn ease(seconds: f32) -> f32 {
 
 @compute @workgroup_size(1)
 fn place_camera() {
-    // Follow the boat closely, but ride out its pitching and quick turns.
+    // Start again behind the boat when the demo is reset.
     let boat = objects[0];
+    if scene.frame == 0u {
+        view.ahead = vec2f(0.0, -1.0);
+        view.look_at = boat.position;
+        view.lift = 0.0;
+    }
+
+    // Follow the boat closely, but ride out its pitching and quick turns.
     let bow = quat_rotate(boat.orientation, vec3f(0.0, 0.0, -1.0)).xz;
     if length(bow) > 0.3 {
         view.ahead = normalize(mix(view.ahead, normalize(bow), ease(1.5)) + 1e-6);

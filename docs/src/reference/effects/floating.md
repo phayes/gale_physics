@@ -225,9 +225,9 @@ and the acceleration of `gravity` in m/s², 9.81 on Earth. A box above the water
 
 The surface counts as level across the box. Buoyancy is exact for a box with its sides
 upright. For a tilted, partly submerged box it is an estimate, off by up to 5% of the lift of the
-whole box. A single box that is half under water can right itself almost twice as strongly as it
-should, and stay upright where a real one would tip over. Build an object from several boxes
-across its width to avoid this.
+whole box. A single box that is half under water also rights itself too strongly: by half for a
+box several times wider than tall, and by more for a narrower one, which can stay upright where a
+real one would tip over. Build an object from several boxes across its width to avoid this.
 
 ### `floating_step`
 

@@ -12,7 +12,7 @@ const POINTS = 256;
 const TILES = 3;
 const REPEAT_TIME = 1200;
 const FOAM_CELLS = 512;
-const SCENE_BYTES = 80;
+const SCENE_BYTES = 64;
 const VIEW_BYTES = 176;
 
 // Match `ocean_hull.wesl` and `ocean_objects.wesl`. The boat consists of 5 sheets and 9 boxes.
@@ -240,8 +240,8 @@ async function main() {
   const held = new Set();
   const helm = { throttle: 0, rudder: 0, idleSeconds: Infinity };
   addEventListener('keydown', (event) => {
-    const isControl = event.target instanceof HTMLInputElement && event.target.type === 'range';
-    if (!STEERING[event.code] || isControl || event.ctrlKey || event.metaKey || event.altKey) return;
+    const movesSlider = event.target === controls.wind && event.code.startsWith('Arrow');
+    if (!STEERING[event.code] || movesSlider || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
     held.add(event.code);
   });
@@ -274,7 +274,6 @@ async function main() {
     floats.set([1.15 + 0.25 * storm, storm], 8);
     integers.set([Number(controls.foam.checked), frame], 10);
     floats.set([cloudDrift * WIND_DIRECTION[0], cloudDrift * WIND_DIRECTION[1], helm.throttle, helm.rudder], 12);
-    integers[16] = Number(controls.barrels.checked);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -298,7 +297,7 @@ async function main() {
   // Frame 0 puts everything back to its start.
   let frame = 0;
   let isFirst = true;
-  controls.reset.addEventListener('click', () => { frame = 0; });
+  controls.restart.addEventListener('click', () => { frame = 0; });
   let last = performance.now();
   let shown = last;
   let frames = 0;

@@ -31,8 +31,6 @@ public struct OceanScene {
     throttle: f32,
     /// Angle of the propeller in radians. Positive values turn the boat to the right.
     rudder: f32,
-    /// 1 to draw barrels, otherwise 0.
-    has_barrels: u32,
 }
 
 /// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.

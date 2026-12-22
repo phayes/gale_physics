@@ -157,9 +157,9 @@ public fn floating_load_add(a: FloatingLoad, b: FloatingLoad) -> FloatingLoad {
 ///
 /// The surface counts as level across the box. Buoyancy is exact for a box with its sides
 /// upright. For a tilted, partly submerged box it is an estimate, off by up to 5% of the lift of the
-/// whole box. A single box that is half under water can right itself almost twice as strongly as it
-/// should, and stay upright where a real one would tip over. Build an object from several boxes
-/// across its width to avoid this.
+/// whole box. A single box that is half under water also rights itself too strongly: by half for a
+/// box several times wider than tall, and by more for a narrower one, which can stay upright where a
+/// real one would tip over. Build an object from several boxes across its width to avoid this.
 @must_use
 public fn floating_part_load(
     state: FloatingState,
