@@ -28,19 +28,20 @@
 //!     // Bend the plants away from the ball.
 //!     let tip = quadratic_bezier_point_vec3f(grass_curve(shape, next.sway.position), 1.0);
 //!     let surface = surface_from_grad_3d(sdf_sphere_grad(tip - ball, 0.3), ball_velocity);
-//!     let radius = contact_radius(surface.normal);
+//!     let radius = contact_radius(tip, ball, surface.normal);
 //!     next.sway = grass_contact(shape, next.sway, 1.0, radius, surface, GrassContactLimits(0.1, 5.0));
 //!
 //!     // Leave a path. Skip this for plants that spring back fully.
 //!     let rest = quadratic_bezier_point_vec3f(grass_curve(shape, next.lean), 1.0);
 //!     let rest_surface = surface_from_grad_3d(sdf_sphere_grad(rest - ball, 0.3), ball_velocity);
-//!     let rest_radius = contact_radius(rest_surface.normal);
+//!     let rest_radius = contact_radius(rest, ball, rest_surface.normal);
 //!     return vegetation_trample(shape, next, 1.0, rest_radius, rest_surface, 4.0, dt);
 //! }
 //!
 //! // Widen the ball beside the plants, but not above them. The normal points away from it.
-//! fn contact_radius(normal: vec3f) -> f32 {
-//!     return 0.71 * 0.25 * max(length(normal.xz) + min(normal.y, 0.0), 0.0);
+//! fn contact_radius(point: vec3f, ball: vec3f, normal: vec3f) -> f32 {
+//!     let beside = max(length(normal.xz) + min(normal.y, 0.0), 0.0);
+//!     return select(0.0, 0.71 * 0.25 * beside, ball.y - 0.3 < point.y);
 //! }
 //! ```
 //!
