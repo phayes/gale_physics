@@ -1,22 +1,33 @@
 //! Draw the ground, capsule and simulated objects from the latest state buffers. The
 //! vertex shaders build the geometry without advancing the simulation.
 
+import gale_physics::dynamics::particle::ParticleState_3d;
 import gale_physics::effects::grass::grass_curve;
-import nibe_gpu::animation::spring::SpringState_vec2f;
+import nibe_gpu::animation::spring::{SpringState_vec2f, SpringState_vec3f};
 import nibe_gpu::curve::bezier::{quadratic_bezier_point_vec3f, quadratic_bezier_tangent_vec3f};
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
-import nibe_gpu::transforms::quaternion::quat_rotate;
+import nibe_gpu::transforms::quaternion::{quat_from_rotation_vector, quat_rotate};
+import package::ferns::{frond_base, frond_stem};
+import package::flag::{flag_columns, flag_corner, flag_rows};
 import package::grass::blade_shape;
+import package::hair::points_per_strand;
 import package::leaves::Leaf;
 import package::rain::Drop;
+import package::ropes::{points_per_rope, rope_anchor, rope_radius};
 import package::scene::{Scene, random};
 import package::sparks::Spark;
+import package::trees::{TreePoint, points_per_tree, tree_parent, tree_radius};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage> blade_states: array<SpringState_vec2f>;
 @group(0) @binding(2) var<storage> leaf_states: array<Leaf>;
 @group(0) @binding(3) var<storage> spark_states: array<Spark>;
 @group(0) @binding(4) var<storage> drop_states: array<Drop>;
+@group(0) @binding(5) var<storage> rope_points: array<ParticleState_3d>;
+@group(0) @binding(6) var<storage> hair_points: array<ParticleState_3d>;
+@group(0) @binding(7) var<storage> frond_bends: array<SpringState_vec3f>;
+@group(0) @binding(8) var<storage> tree_points: array<TreePoint>;
+@group(0) @binding(9) var<storage> flag_points: array<ParticleState_3d>;
 
 // Keep the world position for haze and the projected position for rasterization.
 struct Vertex {
@@ -128,6 +139,127 @@ fn rain_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u
     let drop = drop_states[id];
     let point = streak(index, drop.position, drop.velocity, 0.02, 0.004);
     return vertex(point, vec3f(0.85, 0.92, 1.0), select(0.0, 0.5, drop.time_left > 0.0));
+}
+
+// Returns a vertex of a flat strip from `a` to `b` that faces the camera, for drawing round
+// things such as ropes and branches. `radii` holds half the width at each end.
+fn strip(index: u32, a: vec3f, b: vec3f, radii: vec2f) -> vec3f {
+    let place = corner(index);
+    let t = 0.5 * place.y + 0.5;
+    let point = mix(a, b, t);
+    let across = normalize_or_zero_vec3f(cross(b - a, scene.camera - point));
+    return point + across * (place.x * mix(radii.x, radii.y, t));
+}
+
+// Shades a round strip from one edge to the other, so that it does not look flat.
+fn round_light(index: u32) -> f32 {
+    return 0.8 + 0.25 * corner(index).x;
+}
+
+// Draw the flagpole, then the two posts and the beam that carry the ropes.
+@vertex
+fn stand_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) part: u32) -> Vertex {
+    let left = rope_anchor(0u) - vec3f(0.3, 0.0, 0.0);
+    let right = rope_anchor(16u) + vec3f(0.3, 0.0, 0.0);
+    var ends = array<vec3f, 2>(left, right);
+    if part == 0u {
+        ends = array<vec3f, 2>(vec3f(flag_corner.x, 0.0, flag_corner.z), flag_corner + vec3f(0.0, 0.1, 0.0));
+    } else if part < 3u {
+        let top = select(left, right, part == 2u);
+        ends = array<vec3f, 2>(vec3f(top.x, 0.0, top.z), top);
+    }
+    let point = strip(index, ends[0], ends[1], vec2f(0.035));
+    return vertex(point, vec3f(0.42, 0.33, 0.24) * round_light(index), 1.0);
+}
+
+// Draw one link of a rope. The last point of each rope has no link.
+@vertex
+fn rope_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
+    let next = id + select(1u, 0u, id % points_per_rope == points_per_rope - 1u);
+    let anchor = rope_anchor(id / points_per_rope);
+    let point = strip(index, anchor + rope_points[id].position, anchor + rope_points[next].position, vec2f(rope_radius));
+    return vertex(point, vec3f(0.72, 0.58, 0.36) * round_light(index), 1.0);
+}
+
+// Draw one link of a hair, narrowing towards the tip. The last point has no link.
+@vertex
+fn hair_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
+    let along = id % points_per_strand;
+    let next = id + select(1u, 0u, along == points_per_strand - 1u);
+    let widths = 0.006 * (1.0 - vec2f(f32(along), f32(along) + 1.0) / f32(points_per_strand));
+    let point = strip(index, scene.capsule_b + hair_points[id].position, scene.capsule_b + hair_points[next].position, widths);
+    let tint = random(id / points_per_strand, 0u, 16u);
+    return vertex(point, mix(vec3f(0.16, 0.08, 0.04), vec3f(0.42, 0.24, 0.12), tint.x), 1.0);
+}
+
+// Draw a frond as a stalk with leaflets on both sides, longest in the middle.
+@vertex
+fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond: u32) -> Vertex {
+    let stem = frond_stem(frond);
+    let base = frond_base(frond);
+    let turn = quat_from_rotation_vector(frond_bends[frond].position);
+    let tip = base + quat_rotate(turn, stem.direction) * stem.length;
+    let tint = random(frond, 0u, 17u);
+    let green = mix(vec3f(0.12, 0.34, 0.10), vec3f(0.26, 0.48, 0.14), tint.x);
+    let part = index / 6u;
+    if part == 0u {
+        return vertex(strip(index, base, tip, vec2f(0.010, 0.003)), green * 0.7, 1.0);
+    }
+
+    // Each of the seven leaflet pairs is two triangles that point away from the stalk.
+    let t = f32(part) / 7.5;
+    let level = normalize_or_zero_vec3f(cross(stem.direction, vec3f(0.0, 1.0, 0.0)));
+    let side = quat_rotate(turn, level) * (stem.length * 0.75 * t * (1.05 - t));
+    let centre = mix(base, tip, t);
+    let outer = index % 3u == 2u;
+    let out = select(-1.0, 1.0, index % 6u >= 3u) * select(0.0, 1.0, outer);
+    let along = (tip - base) * select(0.035 * (2.0 * f32(index % 3u) - 1.0), 0.03, outer);
+    return vertex(centre + side * out + along, green * (0.8 + 0.3 * t), 1.0);
+}
+
+// Draw the bone that ends at a point, and eight leaves along it if it belongs to a branch.
+@vertex
+fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
+    let point = id % points_per_tree;
+    let parent = tree_parent(point);
+    let start = tree_points[id - point + parent].pose.translation;
+    let pose = tree_points[id].pose;
+    if index < 6u {
+        let widths = vec2f(min(tree_radius(parent), 2.0 * tree_radius(point)), tree_radius(point));
+        return vertex(strip(index, start, pose.translation, widths), vec3f(0.36, 0.26, 0.17) * round_light(index), 1.0);
+    }
+
+    // Turn the leaves with the bone. The trunk has none, so all of their corners meet.
+    let leaf = index / 6u;
+    let form = random(id, leaf, 18u);
+    let place = corner(index % 6u) * vec2f(0.035, 0.06) * select(0.0, 1.0, point >= 5u);
+    let rest_normal = normalize_or_zero_vec3f(form - 0.5);
+    let rest_across = normalize_or_zero_vec3f(cross(rest_normal, vec3f(0.31, 0.89, 0.33)));
+    let normal = quat_rotate(pose.rotation, rest_normal);
+    let across = quat_rotate(pose.rotation, rest_across);
+    let centre = mix(start, pose.translation, form.x) + 0.12 * normal;
+    let colour = mix(vec3f(0.20, 0.40, 0.10), vec3f(0.42, 0.56, 0.16), form.y);
+    let corner_point = centre + across * place.x + cross(normal, across) * place.y;
+    return vertex(corner_point, colour * (0.6 + 0.4 * abs(dot(normal, sun))), 1.0);
+}
+
+// Draw the square of cloth below and to the right of a point. Points on the last row or column
+// have none.
+@vertex
+fn flag_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Vertex {
+    let cell = vec2u(id % flag_columns, id / flag_columns);
+    let step = select(vec2u(1u), vec2u(0u), cell + 1u == vec2u(flag_columns, flag_rows));
+    let right = id + step.x;
+    let below = id + step.y * flag_columns;
+    let place = vec2u(corner(index) * 0.5 + 0.5);
+    let point = flag_points[id + place.x * step.x + place.y * step.y * flag_columns].position;
+
+    // Light both sides, and colour the flag in three bands.
+    let edges = cross(flag_points[right].position - flag_points[id].position, flag_points[below].position - flag_points[id].position);
+    let normal = normalize_or_zero_vec3f(edges);
+    let middle = cell.y >= 5u && cell.y < 10u;
+    let colour = select(vec3f(0.78, 0.16, 0.14), vec3f(0.94, 0.90, 0.80), middle);
+    return vertex(flag_corner + point, colour * (0.5 + 0.5 * abs(dot(normal, sun))), 1.0);
 }
 
 // Apply the same distance haze to every object in the scene.

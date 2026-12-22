@@ -45,6 +45,15 @@ public fn capsule_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
     return surface_from_grad_3d(grad, scene.capsule_velocity);
 }
 
+/// Returns the capsule's surface as it was `seconds_ago`, measured back from the end of the
+/// frame. Use it when an effect takes several short steps per frame, so that the capsule
+/// sweeps through them instead of jumping.
+@must_use
+public fn past_capsule_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> SurfaceSample_3d {
+    // Moving the sample forward has the same effect as moving the capsule back.
+    return capsule_surface(scene, point + scene.capsule_velocity * seconds_ago);
+}
+
 /// Returns the smaller signed distance sample at `point`. The stationary ground wins a
 /// tie with the capsule.
 @must_use
@@ -54,7 +63,7 @@ public fn scene_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
 }
 
 /// Returns three repeatable random values from 0 up to 1. Use a different `purpose` for
-/// unrelated draws. The demo uses 1 through 10. Keep `frame` fixed for a stable
+/// unrelated draws. The demo uses 1 through 18. Keep `frame` fixed for a stable
 /// appearance or vary it for each new particle.
 @must_use
 public fn random(index: u32, frame: u32, purpose: u32) -> vec3f {

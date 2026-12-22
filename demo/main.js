@@ -7,12 +7,22 @@ const message = document.querySelector('#message');
 
 // Each effect pairs a compute entry point with a drawing buffer binding. Match the byte
 // stride to the shader's state array in `examples/shaders/`.
+//
+// `count` is the number of array elements, which is also the number of instances to draw.
+// `perGroup` is how many elements one workgroup updates. Effects marked `scratch` share
+// workgroup memory, which not every browser supports yet.
 const EFFECTS = {
-  grass: { entry: 'step_grass', stride: 16, binding: 1, count: () => Number(controls.blades.value) },
-  leaves: { entry: 'step_leaves', stride: 48, binding: 2, count: () => 4000 },
-  sparks: { entry: 'step_sparks', stride: 32, binding: 3, count: () => 6000 },
-  rain: { entry: 'step_rain', stride: 32, binding: 4, count: () => 20000 },
+  grass: { entry: 'step_grass', stride: 16, binding: 1, count: () => Number(controls.blades.value), perGroup: 64, vertices: 7 },
+  leaves: { entry: 'step_leaves', stride: 48, binding: 2, count: () => 4000, perGroup: 64, vertices: 6 },
+  sparks: { entry: 'step_sparks', stride: 32, binding: 3, count: () => 6000, perGroup: 64, vertices: 6 },
+  rain: { entry: 'step_rain', stride: 32, binding: 4, count: () => 20000, perGroup: 64, vertices: 6 },
+  ropes: { entry: 'step_ropes', stride: 32, binding: 5, count: () => 17 * 32, perGroup: 32, vertices: 6, scratch: true },
+  hair: { entry: 'step_hair', stride: 32, binding: 6, count: () => 1500 * 12, perGroup: 64 * 12, vertices: 6 },
+  ferns: { entry: 'step_ferns', stride: 32, binding: 7, count: () => 80 * 9, perGroup: 64, vertices: 48 },
+  trees: { entry: 'step_trees', stride: 64, binding: 8, count: () => 6 * 32, perGroup: 32, vertices: 54, scratch: true },
+  flag: { entry: 'step_flag', stride: 32, binding: 9, count: () => 32 * 16, perGroup: 512, vertices: 6, scratch: true },
 };
+const SCRATCH_FEATURE = 'unrestricted_pointer_parameters';
 const SCENE_BYTES = 208;
 const SAMPLES = 4;
 
@@ -28,6 +38,13 @@ async function loadShader(device, name) {
   const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
   if (errors.length) fail(`${name}.wgsl:${errors[0].lineNum}: ${errors[0].message}`);
   return module;
+}
+
+// Load the workgroup and scratch sizes, as pipeline constants for each effect that needs them.
+async function loadConstants() {
+  const response = await fetch('generated/constants.json');
+  if (!response.ok) fail('generated/constants.json is missing. Run: cargo run --example link_demo');
+  return response.json();
 }
 
 // Store matrices by column to match WGSL. Map the near and far planes to WebGPU depths
@@ -164,22 +181,40 @@ async function main() {
     depthStencil: { format: 'depth24plus', depthCompare: 'less', depthWriteEnabled: !transparent },
     multisample: { count: SAMPLES },
   });
+  const constants = await loadConstants();
   const stepPipeline = async (name) => device.createComputePipelineAsync({
     label: name,
     layout: 'auto',
-    compute: { module: await loadShader(device, name), entryPoint: EFFECTS[name].entry },
+    compute: { module: await loadShader(device, name), entryPoint: EFFECTS[name].entry, constants: constants[name] },
   });
-  const [ground, capsule, grass, leaves, sparks, rain] = await Promise.all([
+  const [ground, capsule, stand, grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag] = await Promise.all([
     drawPipeline('ground_vertex'),
     drawPipeline('capsule_vertex'),
+    drawPipeline('stand_vertex'),
     drawPipeline('grass_vertex', 'triangle-strip'),
     drawPipeline('leaf_vertex'),
     drawPipeline('spark_vertex', 'triangle-list', true),
     drawPipeline('rain_vertex', 'triangle-list', true),
+    drawPipeline('rope_vertex'),
+    drawPipeline('hair_vertex'),
+    drawPipeline('fern_vertex'),
+    drawPipeline('tree_vertex'),
+    drawPipeline('flag_vertex'),
   ]);
-  const drawings = { grass, leaves, sparks, rain };
+  const drawings = { grass, leaves, sparks, rain, ropes, hair, ferns, trees, flag };
+
+  // Switch off the effects that this browser cannot run.
+  const hasScratch = navigator.gpu.wgslLanguageFeatures?.has(SCRATCH_FEATURE) ?? false;
+  const supported = Object.keys(EFFECTS).filter((name) => {
+    if (!EFFECTS[name].scratch || hasScratch) return true;
+    controls[name].checked = false;
+    controls[name].disabled = true;
+    controls[name].setAttribute('aria-describedby', 'notice');
+    document.querySelector('#notice').textContent = `Ropes, trees and the flag need a browser with the WGSL feature ${SCRATCH_FEATURE}.`;
+    return false;
+  });
   const steps = {};
-  await Promise.all(Object.keys(EFFECTS).map(async (name) => { steps[name] = await stepPipeline(name); }));
+  await Promise.all(supported.map(async (name) => { steps[name] = await stepPipeline(name); }));
 
   const sceneGroup = (pipeline) => device.createBindGroup({
     layout: pipeline.getBindGroupLayout(0),
@@ -187,9 +222,11 @@ async function main() {
   });
   const groundGroup = sceneGroup(ground);
   const capsuleGroup = sceneGroup(capsule);
+  const standGroup = sceneGroup(stand);
 
-  // Share each zeroed buffer between simulation and drawing. Grass begins upright and
-  // particles with zero lifetime spawn on their first update.
+  // Share each zeroed buffer between simulation and drawing. Grass and other plants begin at
+  // rest, particles with zero lifetime spawn on their first update, and ropes, hair and the
+  // flag begin straight.
   const states = {};
   function resize(name) {
     const { stride, binding, count } = EFFECTS[name];
@@ -205,12 +242,15 @@ async function main() {
     });
     states[name] = { items, buffer, step: group(steps[name], 1), draw: group(drawings[name], binding) };
   }
-  Object.keys(EFFECTS).forEach(resize);
+  supported.forEach(resize);
 
   const timer = timed ? new GpuTimer(device) : null;
   controls.addEventListener('submit', (event) => event.preventDefault());
   controls.addEventListener('change', (event) => {
     if (event.target.name === 'blades') resize('grass');
+
+    // Start an effect afresh when it is switched back on. The capsule has moved since.
+    if (event.target.checked) resize(event.target.name);
     timer?.reset();
   });
 
@@ -321,13 +361,13 @@ async function main() {
     walker.z += step[1] * reach;
     writeScene(dt, frame);
 
-    const active = Object.keys(EFFECTS).filter((name) => name === 'grass' || controls[name].checked);
+    const active = supported.filter((name) => name === 'grass' || controls[name].checked);
     const encoder = device.createCommandEncoder();
     const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });
     for (const name of active) {
       physics.setPipeline(steps[name]);
       physics.setBindGroup(0, states[name].step);
-      physics.dispatchWorkgroups(Math.ceil(states[name].items / 64));
+      physics.dispatchWorkgroups(Math.ceil(states[name].items / EFFECTS[name].perGroup));
     }
     physics.end();
 
@@ -342,14 +382,21 @@ async function main() {
       depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
       timestampWrites: timer?.writes(2),
     });
-    const draw = (pipeline, group, vertices, instances = 1) => {
+    const draw = (pipeline, group, vertices, instances = 1, firstInstance = 0) => {
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, group);
-      pass.draw(vertices, instances);
+      pass.draw(vertices, instances, 0, firstInstance);
     };
     draw(ground, groundGroup, 6);
     draw(capsule, capsuleGroup, 24 * 17 * 6);
-    for (const name of active) draw(drawings[name], states[name].draw, name === 'grass' ? 7 : 6, states[name].items);
+
+    // Draw transparent effects last, over everything solid. The stand's first part is the
+    // flagpole and the other three carry the ropes.
+    if (active.includes('flag')) draw(stand, standGroup, 6, 1);
+    if (active.includes('ropes')) draw(stand, standGroup, 6, 3, 1);
+    const isTransparent = (name) => name === 'sparks' || name === 'rain';
+    const order = [...active.filter((name) => !isTransparent(name)), ...active.filter(isTransparent)];
+    for (const name of order) draw(drawings[name], states[name].draw, EFFECTS[name].vertices, states[name].items);
     pass.end();
     timer?.resolve(encoder);
     device.queue.submit([encoder.finish()]);
