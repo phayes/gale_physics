@@ -29,7 +29,8 @@
 //! import nibe_gpu::hash::integer::hash_combine;
 //! import nibe_gpu::rand::distribution::poisson;
 //!
-//! // Pop twice a second on average, whatever the length of the step.
+//! // Pop twice a second on average, at any frame rate. The second argument is the average number of
+//! // pops per step. Above 64 it counts as 64.
 //! fn pops(fire: u32, step: u32, dt: f32) -> u32 {
 //!     return poisson(hash_combine(fire, step), 2.0 * dt);
 //! }
@@ -112,4 +113,3 @@ fn log_brightness(temperature: f32) -> f32 {
     let t = 1000.0 / clamp(temperature, 800.0, 6500.0);
     return (((0.215755 * t - 0.91897093) * t + 2.60188812) * t - 26.816887) * t;
 }
-

@@ -60,8 +60,8 @@ Done, without a fluid solver:
 - A demo of a campfire that lights the scene at night and casts soft shadows.
 
 Next, add a 3D grid solver for billowing smoke and for ground mist that swirls behind
-moving objects, and extend it to fireballs and large fires. See [issue 1](https://github.com/phayes/gale_physics/issues/1) for
-smoke and [issue 2](https://github.com/phayes/gale_physics/issues/2) for fire.
+moving objects, and extend it to fireballs and large fires. See
+[issue 1](https://github.com/phayes/gale_physics/issues/1) for smoke and [issue 2](https://github.com/phayes/gale_physics/issues/2) for fire.
 
 ## 5. Neighbours and swarms
 

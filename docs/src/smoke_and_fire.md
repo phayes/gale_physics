@@ -1,7 +1,8 @@
 # Smoke and fire
 
-Gale draws small fires and wisps of smoke without simulating the air as a fluid. Each effect keeps a few numbers and works out the rest where you look. This page
-shows how the parts fit together.
+Gale draws small fires and wisps of smoke without simulating the air as a fluid. Each
+effect keeps a few numbers and works out the rest where you look. This page shows how the
+parts fit together.
 
 ## Choose the parts
 
@@ -122,7 +123,8 @@ fn fire_visibility(point: vec3f, fire: vec3f, light: FlameLight) -> f32 {
   shadow per pixel costs much more.
 
 Grass, leaves and other things without a distance function receive shadows but don't cast
-them. Shadows of thin walls can be too light. The
+them. Shadows of thin walls can be too light, above all where the steps are longer than the
+wall is thick. The
 [shadow example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/shadow.wesl)
 does all of this and includes a stored distance field.
 

@@ -58,10 +58,11 @@ public fn smoke_width(start_width: f32, spread: f32, age: f32) -> f32 {
 }
 
 /// Returns the size of a puff along the trail, in metres. Puffs of this size that are `gap` metres
-/// apart merge into a smooth trail. Its density stays within 4% of the average, even if you draw each
-/// puff only out to twice its size.
+/// apart merge into a smooth trail. Where equal puffs follow each other in a straight line, the smoke
+/// stays within 4% of an even trail, even if you draw each puff only out to twice its size. It thins
+/// out towards the two ends of the trail.
 ///
-/// `width` is the result of `smoke_width`. Both must be from 0 to 10,000.
+/// `width` is the result of `smoke_width`. Both must be from 0 to 50,000.
 @must_use
 public fn smoke_length(width: f32, gap: f32) -> f32 {
     return length(vec2f(width, 0.7 * gap));
@@ -75,8 +76,8 @@ public fn smoke_length(width: f32, gap: f32) -> f32 {
 /// gives a clearly visible trail.
 ///
 /// `size` is the size of the puff along the trail and across it, from `smoke_length` and
-/// `smoke_width`. Both must be from 0.0001 to 10,000. Measure `offset` along the same two directions,
-/// up to 10,000 metres.
+/// `smoke_width`. Both must be from 0.0001 to 100,000. Measure `offset` along the same two directions,
+/// up to 100,000 metres.
 @must_use
 public fn smoke_optical_depth(amount: f32, size: vec2f, offset: vec2f) -> f32 {
     // Spread the amount in a bell shape. The area under exp(-x^2 - y^2) is pi.

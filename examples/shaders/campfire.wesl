@@ -19,6 +19,9 @@ public struct Campfire {
     glow_time: f32,
     /// Radius of the firelight in metres.
     light_radius: f32,
+    /// Radius of the capsule in metres for its shadow. It shrinks to below zero as the capsule steps
+    /// into the flames, because they burn around it and light the scene on all sides.
+    shadow_radius: f32,
     /// Centre of the firelight in world space, in metres.
     light_centre: vec3f,
     /// Brightness of the firelight. At 1, it lights a surface one metre away about as brightly as

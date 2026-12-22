@@ -23,6 +23,18 @@ fn test_smoke_optical_depth_reference() -> vec3<bool> {
     );
 }
 
+// At the limits of the arguments: sqrt(1e8 + 4e8) = 22360.68, sqrt(1 + 0.49) * 50000 = 61032.78 and
+// 1 / (pi * 1e10) = 3.183099e-11. Far outside a tiny puff nothing is left.
+@expects(vec4(true))
+fn test_smoke_limits() -> vec4<bool> {
+    return vec4(
+        abs(smoke_width(1e4, 1e4, 1e4) / 22360.68 - 1.0) < 1e-5,
+        abs(smoke_length(5e4, 5e4) / 61032.78 - 1.0) < 1e-5,
+        abs(smoke_optical_depth(1.0, vec2f(1e5), vec2f(0.0)) / 3.183099e-11 - 1.0) < 1e-5,
+        smoke_optical_depth(1.0, vec2f(1e-4), vec2f(1e5, -1e5)) == 0.0,
+    );
+}
+
 // Returns the smallest and largest optical depth on the centre line of a straight trail, relative to
 // `amount / (sqrt(pi) * width * gap)`. That is the depth if the smoke were spread evenly along it.
 // Draws each puff out to `extent` times its size.

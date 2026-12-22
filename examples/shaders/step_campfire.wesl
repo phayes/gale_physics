@@ -28,4 +28,9 @@ fn step_campfire() {
     fire.light_radius = light.radius;
     fire.light_centre = campfire_centre + light.centre;
     fire.light_strength = 7.0 * light.strength + 6.0 * fire.flash;
+
+    // Shrink the capsule's shadow while it covers part of the light. The shadow is gone once the
+    // capsule reaches the centre of the light.
+    let covered = clamp(1.0 - capsule_surface(scene, fire.light_centre).distance / light.radius, 0.0, 1.0);
+    fire.shadow_radius = mix(scene.capsule_radius, -light.radius, covered);
 }

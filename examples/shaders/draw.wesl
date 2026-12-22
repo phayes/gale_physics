@@ -72,7 +72,7 @@ struct Vertex {
     @location(3) normal: vec3f,
     // 1 for things that give off their own light, otherwise 0.
     @location(4) glow: f32,
-    // Share of the firelight that reaches a thin object. Other surfaces find it for each pixel.
+    // Share of the firelight that reaches this vertex, or -1 to find it for each pixel.
     @location(5) firelit: f32,
 }
 
@@ -84,8 +84,9 @@ fn vertex(point: vec3f, colour: vec3f, alpha: f32) -> Vertex {
 }
 
 // Returns a vertex of an opaque surface. Multiply its colour by `light` to get the colour in daylight.
+// With a zero normal it catches firelight from all sides.
 fn surface_vertex(point: vec3f, normal: vec3f, colour: vec3f, light: f32) -> Vertex {
-    return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour * light, 1.0), point, colour, normal, 0.0, 1.0);
+    return Vertex(scene.view_projection * vec4f(point, 1.0), vec4f(colour * light, 1.0), point, colour, normal, 0.0, -1.0);
 }
 
 // Returns a vertex of a flat sheet that looks the same from both sides.
@@ -149,7 +150,11 @@ fn meadow_bend(shape: GrassShape) -> vec2f {
 // single point at the tip.
 @vertex
 fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blade: u32) -> Vertex {
+    // Hide blades that would grow through the pool, the snow, the rock or the campfire.
     let shape = blade_shape(blade);
+    if is_covered(shape.root.xz) {
+        return Vertex();
+    }
     let share = meadow_share(scene, shape.root);
     var bend = blade_states[blade].position;
     if share > 0.0 {
@@ -161,11 +166,6 @@ fn grass_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) blad
     let tangent = quadratic_bezier_tangent_vec3f(curve, t);
     let across = normalize_or_zero_vec3f(cross(tangent, scene.camera - point));
     let half_width = 0.007 * (1.0 - t) * select(-1.0, 1.0, index % 2u == 1u);
-
-    // Shrink blades that would grow through the pool, the snow, the rock or the campfire to a point.
-    if is_covered(shape.root.xz) {
-        return vertex(shape.root, vec3f(0.0), 1.0);
-    }
 
     // Vary the green by blade, shade the root and brighten blades as they lean.
     let tint = random(blade, 0u, 9u);
@@ -320,7 +320,7 @@ fn round_light(index: u32) -> f32 {
 fn flagpole_vertex(@builtin(vertex_index) index: u32) -> Vertex {
     let foot = vec3f(flag_corner.x, 0.0, flag_corner.z);
     let point = strip(index, foot, flag_corner + vec3f(0.0, 0.1, 0.0), vec2f(0.035));
-    return vertex(point, vec3f(0.42, 0.33, 0.24) * round_light(index), 1.0);
+    return surface_vertex(point, vec3f(0.0), vec3f(0.42, 0.33, 0.24) * round_light(index), 1.0);
 }
 
 // Join each rope point to the next with a strip. Reserve an 8 by 12 grid of squares for
@@ -364,9 +364,9 @@ fn fern_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) frond
     let stem = frond_stem(frond);
     let base = frond_base(frond);
 
-    // Shrink ferns that would grow through the pool, the snow, the rock or the campfire to a point.
+    // Hide ferns that would grow through the pool, the snow, the rock or the campfire.
     if is_covered(base.xz) {
-        return vertex(base, vec3f(0.0), 1.0);
+        return Vertex();
     }
     let turn = quat_from_rotation_vector(frond_bends[frond].position);
     let tip = base + quat_rotate(turn, stem.direction) * stem.length;
@@ -396,7 +396,8 @@ fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) point
     let pose = tree_points[point].pose;
     if index < 6u {
         let widths = vec2f(min(tree_radius(parent), 2.0 * tree_radius(point)), tree_radius(point));
-        return vertex(strip(index, start, pose.translation, widths), vec3f(0.36, 0.26, 0.17) * round_light(index), 1.0);
+        let point = strip(index, start, pose.translation, widths);
+        return surface_vertex(point, vec3f(0.0), vec3f(0.36, 0.26, 0.17) * round_light(index), 1.0);
     }
 
     // Rotate the leaves with the branch. On bare wood, shrink each leaf to a point.
@@ -617,8 +618,10 @@ fn is_covered(place: vec2f) -> bool {
 @fragment
 fn paint(input: Vertex) -> @location(0) vec4f {
     let normal = normalize_or_zero_vec3f(input.normal);
-    var fire = firelight(scene, input.point, normal) * input.firelit;
-    if any(normal != vec3f(0.0)) && any(fire > vec3f(0.004)) {
+    var fire = firelight(scene, input.point, normal);
+    if input.firelit >= 0.0 {
+        fire *= input.firelit;
+    } else if any(fire > vec3f(0.004)) {
         fire *= fire_visibility(scene, input.point);
     }
     let lit = lit_colour(scene, input.daylight.rgb, input.colour, fire);
