@@ -294,7 +294,7 @@ fn tree_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) point
     let rest_across = normalize_or_zero_vec3f(cross(rest_normal, vec3f(0.31, 0.89, 0.33)));
     let normal = quat_rotate(pose.rotation, rest_normal);
     let across = quat_rotate(pose.rotation, rest_across);
-    let from_wood = mix(0.05, 0.5, random(point, leaf, 19u).x);
+    let from_wood = mix(0.05, 0.5, random(point, leaf, 14u).x);
     let centre = mix(start, pose.translation, form.x) + from_wood * normal;
     let colour = mix(vec3f(0.20, 0.40, 0.10), vec3f(0.42, 0.56, 0.16), form.y);
     let corner_point = centre + across * place.x + cross(normal, across) * place.y;

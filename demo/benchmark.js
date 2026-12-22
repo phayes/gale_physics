@@ -3,9 +3,9 @@
 // Press Run, or open the page with `?run` to start at once. The results also go to the console
 // as one line of JSON that starts with `BENCHMARK`.
 //
-// Browsers round GPU timestamps, often to 0.1 ms. Each sample therefore repeats the update until
-// the pass takes at least `TARGET_MS`, then divides by the number of repeats. A result that stays
-// shorter at `MOST_REPEATS` is marked with `~`.
+// Browsers round GPU timestamps, often to 0.1 ms. Each sample therefore repeats the update often
+// enough that the median sample takes at least `TARGET_MS`, then divides by the number of repeats.
+// A result whose median stays shorter at `MOST_REPEATS` is marked with `~`.
 //
 // The capsule, the wind and the balls stay where they are, so the effects come to rest or sway
 // steadily. A moving scene can cost more where more elements touch something.
@@ -129,7 +129,9 @@ class Benchmark {
     for (let repeats = 1; ; repeats *= 2) {
       // Skip the full set of samples while a single pass is already too short.
       const isLast = repeats >= MOST_REPEATS;
-      if (!isLast && (await this.time(update, repeats))[0] < TARGET_MS) continue;
+      const [first] = await this.time(update, repeats);
+      if (repeats >= 64 && !(first > 0)) throw new Error('The GPU timer does not advance.');
+      if (!isLast && first < TARGET_MS) continue;
 
       const passes = await this.time(update, repeats, SAMPLES);
       const isRough = passes[SAMPLES >> 1] < TARGET_MS;

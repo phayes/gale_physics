@@ -97,7 +97,7 @@ fn snow_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
 /// enabled rock, snow and pond walls. The capsule is where it was `seconds_ago` seconds before
 /// the frame ends.
 ///
-/// The pond walls only count above the pool and up to 10 cm around it.
+/// The pond walls only count above the pool and up to 10 cm beyond its walls.
 @must_use
 public fn obstacle_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> SurfaceSample_3d {
     var surface = past_scene_surface(scene, point, seconds_ago);
