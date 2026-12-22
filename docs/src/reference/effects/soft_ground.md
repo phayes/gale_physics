@@ -4,26 +4,25 @@
 
 [Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/soft_ground.wesl)
 
-Footprints, wheel tracks and other marks in snow, sand and mud.
+Leave footprints, wheel tracks and other marks in snow, sand or mud.
 
-The ground is a grid of square cells, each with its own height. An object presses the
-cells below it down. Some of the material packs together, and the rest is pushed out from
-under the object and piles up in a rim around it. Slopes that are too steep slide down,
-and marks can slowly fill in.
+Divide the ground into square cells. An object lowers the surface in each cell it presses.
+Some of the ground packs down. The rest moves out from under the object and builds a rim
+around the mark. Steep slopes slide down, and you can let old marks fill in over time.
 
-Marks never push back on the object. The y axis points up.
+The y axis points up. The ground has no effect on the object's motion.
 
-Store a `GroundCell` (20 bytes) for each cell, in two buffers. Every pass reads all cells
-from one buffer and writes all of them to the other, then the buffers swap roles. Start
-with zeros for untouched ground.
+Allocate two buffers, each with one `GroundCell` (20 bytes) per cell. Start with zeros for
+untouched ground. Read from one buffer and write to the other. Swap them after every pass,
+including each spread pass.
 
 ### Run a step
 
-A step is a series of dispatches:
+Run these passes in order for each step.
 
-1. One dispatch lets the ground slide and recover, then presses the objects into it. Call
-   `ground_slump`, `ground_refill` and `ground_press`, in this order.
-2. One or more dispatches move the displaced material outwards. Call `ground_spread`.
+1. In one dispatch, call `ground_slump` to let steep slopes slide, then `ground_refill` to
+   soften old marks and finally `ground_press` to make new ones.
+2. Run one or more dispatches of `ground_spread` to move loose material outwards.
 
 ```wesl
 import gale_physics::effects::soft_ground::{
@@ -103,9 +102,11 @@ fn spread_material(@builtin(global_invocation_id) id: vec3u) {
 
 ### Find the underside of an object
 
-`ground_press` needs the height of the lowest point of any object above the cell. For a
-ball, `nibe_gpu::geom::sphere::sphere_ray_interval` calculates it directly, as above. A
-column that only grazes the ball may count as a hit or a miss. For any other shape with a signed distance, walk up the column from the bottom until you meet it:
+Find the lowest point where a vertical line through the cell meets any object. Pass its
+height relative to untouched ground to `ground_press`. For a ball, use
+`nibe_gpu::geom::sphere::sphere_ray_interval` as above. A line that just grazes the ball can
+count as a hit or a miss. For shapes with a signed distance function, start at the bottom
+and advance by the distance to the shape at each sample.
 
 ```wesl
 import gale_physics::effects::soft_ground::ground_open;
@@ -126,9 +127,9 @@ fn capsule_underside(column: vec3f, a: vec3f, b: vec3f, radius: f32, depth: f32)
 }
 ```
 
-This walk is less exact at the outline of the object. It counts columns that pass within
-0.001 as touching, and it can run out of steps where the side of the object is nearly
-vertical. Such a column stays open.
+The capsule example counts a sample within 0.001 of the surface as a hit. Near a steep side
+the steps can be so short that the search ends after 32 samples without reaching the object.
+The cell then stays open.
 
 Search above the surface as well, so that rims don't grow into the object.
 
@@ -140,14 +141,15 @@ These values are a starting point, with lengths in metres:
 |---|---|---|---|---|
 | Dry sand | 0.2 | 0.3 | 0.65 | 10 |
 | Mud | 0.1 | 0.4 | 2 | 2 |
-| Fresh snow | 0.3 | 0.8 | 1 | 4 |
+| Fresh snow | 0.3 | 0.8 | 1 | 40 |
 
 Ground only slides where neighbouring cells differ in height by more than the slope times
 the distance between their centres. If a rim looks jagged, lower the slope, raise the
 slump rate or use smaller cells.
 
-Use one material, spacing and time step for the whole grid. Where two materials meet,
-material would appear or vanish. Give each kind of ground its own grid instead.
+Use the same material, spacing and time step for every cell. Different settings can make
+neighbours disagree about how much material moves between them. Give each material its own
+grid.
 
 ### Choose the grid and the steps
 
@@ -158,17 +160,19 @@ Run a fixed number of steps per second, such as 120, whatever the frame rate. Mo
 objects a little in each step. Otherwise the same walk leaves different marks at different
 frame rates.
 
-Material moves at most one cell per spread dispatch. With one per step, at 120 steps per
-second, nearly all of it leaves the space under a round object 8 cells wide within a
-quarter of a second. Under one 24 cells wide it takes a bit over half a second. This is for
-an object with open ground on all sides. Long shapes and objects at the edge of the grid
-take longer. Add dispatches for larger objects. When an object leaves early, the material
-still under it falls back into the mark.
+Each spread pass moves material at most one cell. With one pass per step at 120 steps per
+second, nearly all the loose material escapes from under a round object 8 cells wide in
+about a quarter of a second. For a width of 24 cells, allow a little over half a second.
+These estimates assume open ground on all sides.
 
-The way out from under an object is an estimate that takes a few passes to adjust when the
-contact changes. Until then some material moves the wrong way. A rim can become visibly
-lopsided if a wide object rested on one side just before. If an object covers the whole
-grid, material has nowhere to go, and the ground can be uneven after it lifts.
+Allow more passes for larger objects, long shapes and objects near a grid edge. If the
+object lifts too soon, any material still underneath falls back into the mark.
+
+Each cell estimates how far loose material has to travel to find room. After contact
+changes, it takes a few passes to update those estimates. Material can briefly move the
+wrong way and leave a lopsided rim, especially where a wide object just rested on one side.
+If an object covers the whole grid, material has nowhere to go and may leave uneven ground
+when the object lifts.
 
 ## Constants
 
@@ -178,7 +182,7 @@ grid, material has nowhere to go, and the ground can be uneven after it lifts.
 public const ground_open = 1e30;
 ```
 
-Pass this to `ground_press` as `underside` where no object is above the cell.
+Pass `ground_open` to `ground_press` as `underside` when there is no object above the cell.
 
 ## Structs
 
@@ -198,15 +202,16 @@ The state of one column of ground.
 
 - `height` Height of the surface above the untouched ground, in length units. Negative in a mark.
 
-- `loose` Displaced material on its way out from under an object, as a height in length units.
-  It is not part of `height`.
+- `loose` Height the loose material would add if it all settled here, in length units. The surface
+  `height` excludes it.
 
-- `ceiling` Height of the object above the cell at the last step, which the ground can't pass.
+- `ceiling` Upper limit for the surface from the last press, in the same units as `height`. An
+  object below the bottom sets this to `-material.depth`.
 
 - `exit_distance` Estimated distance, in cells, to the nearest place with room for loose material.
 
-- `pressed` Lowest height that objects have pressed the ground to, in length units. Material only
-  packs together below it. Zero or negative.
+- `pressed` Height below which a new press can pack material, in length units. Starts at zero and
+  stays nonpositive. Deeper presses lower it and `ground_refill` raises it.
 
 ### `GroundMaterial`
 
@@ -219,13 +224,13 @@ public struct GroundMaterial {
 }
 ```
 
-How the ground gives way.
+How far the ground gives way, how much packs down and how steep a rim it can hold.
 
 - `depth` How far the ground can be pressed down, in length units. Must be positive. Objects can
   sink deeper, but the ground stops there.
 
-- `packing` Share of the pressed material that packs together and disappears, from 0 to 1. The
-  rest forms the rim.
+- `packing` Fraction of newly pressed material that packs down, from 0 to 1. At 0 it all moves
+  aside. At 1 none of that material joins the rim.
 
 - `slope` Steepest slope that stays in place, as rise over run. Must be nonnegative.
 
@@ -244,14 +249,15 @@ public fn ground_press(
 ) -> GroundCell
 ```
 
-Returns the cell after pressing an object into it. `underside` is the height of the
-lowest point of the object above the cell, or `ground_open` without an object.
+Returns the cell after an object presses down on it. Measure `underside` from the untouched
+surface to the lowest point of any object over the cell. Use negative values below the
+surface and `ground_open` if there is no object.
 
-Call this in every step, also where nothing touches the ground, so that the cell notices
-when an object has left.
+Call this for every cell at every step, even without contact, to clear the height limit when
+an object moves away.
 
-Ground packs together the first time an object presses it to a new depth. Rims, and
-material that has fallen back into a mark, are only pushed aside.
+Only the part pressed below `cell.pressed` packs down. Pressing a rim or material that slid
+back into a mark simply pushes it aside.
 
 `underside` may be above the surface. It then stops material from piling up into the
 object.
@@ -269,14 +275,17 @@ public fn ground_spread(
 ) -> GroundCell
 ```
 
-Returns the cell after loose material has moved up to one cell towards the edge of the
-object. Material that finds room settles there.
+Returns the cell after one spread pass. Loose material first settles wherever there is room.
+The rest can move one cell towards an opening. Incoming material stays loose until a later
+pass finds room for it.
 
-Pass the four neighbouring cells before the pass: along x, then along z, with the lower
-coordinate first. At the edge of the grid, pass the cell itself as the missing neighbour.
+Read the four neighbours before the pass, first along x and then along z, lower coordinate
+first. At a missing neighbour, pass the cell itself for a wall where material can pile up.
+To let material fall off the grid, pass `GroundCell(0.0, 0.0, ground_open, 0.0, 0.0)`
+instead.
 
 Material only moves between cells. The sum of `height` and `loose` over the grid stays the
-same, apart from rounding.
+same, apart from rounding and what falls off the edge.
 
 ### `ground_slump`
 
@@ -303,12 +312,12 @@ corner in `corner_heights` and `corner_ceilings`. Any order works, as long as th
 and ceilings match. At the edge of the grid, pass the cell's own values for a missing
 neighbour.
 
-`spacing` is the positive distance between the centres of neighbouring cells, and `dt`
-must be nonnegative. Long steps slide more slowly than `slump_rate` asks for.
+Use the positive distance between the centres of cells that share a side as `spacing`. Use
+nonnegative `dt`. Long steps limit how quickly material slides, even at high `slump_rate`.
 
-Pass the same `spacing`, `material` and `dt` for every cell. Then material only moves
-between cells: the sum of `height` over the grid stays the same, apart from rounding. The
-ground never rises into an object or sinks below `-material.depth`.
+Use the same `spacing`, `material` and `dt` for every cell so the amount lost by one cell
+matches the gain of another. The sum of `height` stays constant apart from rounding. Sliding
+cannot raise the ground into an object or lower it below `-material.depth`.
 
 ### `ground_refill`
 
@@ -317,11 +326,15 @@ ground never rises into an object or sinks below `-material.depth`.
 public fn ground_refill(cell: GroundCell, rate: f32, dt: f32) -> GroundCell
 ```
 
-Returns the cell after `dt` seconds of recovery, such as fresh snow or wind filling old
-tracks. Marks and rims both fade towards the untouched surface.
+Returns the cell after `dt` seconds of recovery. Use this to fade both tracks and rims
+towards the untouched surface, as wind or fresh snow would.
 
-`rate` is how fast they fade, per second. Must be nonnegative. After `1 / rate` seconds
-about a third is left. At 0 marks stay for ever. With 32-bit numbers, a rate times `dt`
-below about 1e-6 is unreliable, so run slow recovery in fewer, longer steps.
+Use a nonnegative `rate` per second and nonnegative `dt`. A positive rate leaves about a
+third of the height difference after `1 / rate` seconds. Use 0 to disable recovery. When
+`rate * dt` is below about 1e-6, 32-bit rounding makes recovery unreliable. Apply it less
+often with a longer interval.
+
+Recovered material can pack down again. The packing threshold `pressed` recovers with the
+surface unless an object is touching it.
 
 The ground never rises into an object that still rests on it.

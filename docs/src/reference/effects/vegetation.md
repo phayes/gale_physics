@@ -4,12 +4,11 @@
 
 [Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/vegetation.wesl)
 
-Bend a whole field of plants with one coarse grid, instead of simulating every blade.
+Bend a field of grass, crops or undergrowth by simulating one plant per grid cell.
 
-Each grid cell simulates one sample plant, which stands for everything growing in that
-cell. When you draw a blade, read the bend of the nearby cells and apply it to the blade.
-The cost then depends on the size of the grid and not on the number of blades. Use it for
-distant grass, crops and undergrowth, and `gale_physics::effects::grass` up close.
+When drawing each blade, use the bends of nearby sample plants to find its bend. The cost of
+updating the simulation depends on the grid size, so you can draw many blades per cell. For
+individual blades up close, use `gale_physics::effects::grass`.
 
 Plants spring back after something passes. They can also stay trampled for a while, so
 that people and animals leave a path.
@@ -53,32 +52,31 @@ fn contact_radius(point: vec3f, ball: vec3f, normal: vec3f) -> f32 {
 
 ### Draw the plants
 
-Interpolate `sway.position` between the four cells around a blade's root, for example with
-`nibe_gpu::math::interpolation::bilinear_vec2f`. Pass the result to `vegetation_bend` with
-the blade's own shape, then pass the offset it returns to `grass_curve`. The sample plants
-stand at the centres of the cells. Past the outermost centres, use the nearest cells
-without extrapolating.
+Sample plants stand at cell centres. Blend `sway.position` from the four centres around each
+blade's root with `nibe_gpu::math::interpolation::bilinear_vec2f`. Clamp the sample position
+to the outermost centres at the edges.
 
-All plants in a cell bend together. Leave small movements, such as flutter, to the vertex
-shader.
+Pass the blended offset and the blade's own shape to `vegetation_bend`. Use the returned
+offset with `grass_curve` to draw the blade.
+
+Add small movements such as flutter in the vertex shader to give nearby blades some variety.
 
 ### Choose the grid
 
-Cells of 0.25 to 0.5 m suit grass. A cell only notices objects that touch its sample
-plant, so a narrow object can slip between two plants. The example widens the ball
-sideways by 0.71 cells, half the diagonal of a cell, which catches it between upright
-plants. Plants then react up to that much too early. Don't widen an object that is above
-the tips. Otherwise it would flatten plants that it only passes over.
+For grass, try cells 0.25 to 0.5 m wide. Narrow objects can pass between sample plants. To
+reduce gaps, the example widens the ball sideways by up to 0.71 cells, about half a cell
+diagonal. Plants can then react that much too early. Avoid widening the ball above the tips
+or it may flatten plants as it passes overhead.
 
 This is only a rule of thumb. Plants that lean apart leave wider gaps, and an object lower
 than the tips can pass below the tested point. For low objects, also test the middle of
 the plant with `t = 0.5`. For exact contact, use single blades.
 
-As with single blades, an object that presses straight down on an upright plant does not
-bend it. A little wind is enough to prevent this.
+A push straight down on an upright plant cannot bend it sideways. A little sideways wind can
+help with sway, but trampling tests the resting plant, which ignores wind.
 
-Keep `dt` times the recovery and trampling rates well below 1, for example below 0.1.
-Longer steps give a different path.
+Keep both `dt * recovery` and `dt * rate` for trampling well below 1, for example below 0.1.
+Longer steps can change the shape of the path.
 
 ## Structs
 
@@ -91,13 +89,13 @@ public struct VegetationCell {
 }
 ```
 
-The state of the plants in one grid cell.
+The current motion and resting bend of the sample plant in one grid cell.
 
 - `sway` Sideways offset of the sample plant's tip in length units and its velocity in length
   units per second. The components point along the world's x and z axes.
 
-- `lean` Offset at which trampled plants come to rest, along the same axes. Zero for plants
-  that stand upright.
+- `lean` Resting tip offset in length units along world x and z. Zero means the plant springs
+  back upright.
 
 ## Functions
 
@@ -108,9 +106,9 @@ The state of the plants in one grid cell.
 public fn vegetation_shape(root: vec3f, length: f32) -> GrassShape
 ```
 
-Returns the sample plant for a cell: an upright blade with its foot at `root` and the
-given positive `length`. The y axis points up. Pass it to `vegetation_step` and to the
-contact functions in `gale_physics::effects::grass`.
+Returns an upright sample blade rooted at `root`, with y pointing up. Use a positive
+`length`. Pass the shape to `vegetation_step` and the contact functions in
+`gale_physics::effects::grass`.
 
 Use one length for the whole grid, such as the average height of the plants.
 
@@ -128,13 +126,13 @@ public fn vegetation_step(
 ) -> VegetationCell
 ```
 
-Returns the cell after `dt` seconds. The plants swing around their lean, and trampled
-plants slowly stand up again.
+Returns the cell after `dt` seconds of sway and recovery. The spring pulls the tip towards
+its resting offset, which gradually returns to zero as trampled plants recover.
 
-Get `shape` from `vegetation_shape`. `acceleration`, `spring` and `dt` work as in
-`gale_physics::effects::grass::grass_step`, and the tip obeys the same bend limit. In
-addition, `spring.omega` must be at least 1e-12, and its square times the length must stay
-below 1e38.
+Use `shape` from `vegetation_shape`. Pass wind as an `acceleration` in length units per
+second squared and use nonnegative `dt`. The spring, time step and bend limits of
+`gale_physics::effects::grass::grass_step` apply. Also keep `spring.omega` at least 1e-12
+and `spring.omega * spring.omega * shape.length` below 1e38.
 
 `recovery` is how fast the lean fades, per second. Must be nonnegative. After
 `1 / recovery` seconds about a third of it is left. At 0, trampled plants stay down.
@@ -154,21 +152,22 @@ public fn vegetation_trample(
 ) -> VegetationCell
 ```
 
-Returns the cell after an object has pressed on its plants for `dt` seconds. The place
-where the plants rest moves out of the object, so they stay down when it leaves. The
-current swing doesn't change, and wind has no effect on the result.
+Returns the cell with its resting bend adjusted by `dt` seconds of contact. Trampling
+changes `lean` without changing the current `sway`. The spring pulls the plant towards the
+new lean on subsequent steps.
 
-Sample `surface` on the resting plant, at the point `t` of `grass_curve(shape,
-cell.lean)`. `t` and `radius` work as in `gale_physics::effects::grass::grass_contact`. If
-the object doesn't touch the resting plant, the lean stays the same. The velocity of
-`surface` has no effect.
+Sample `surface` on the resting curve `grass_curve(shape, cell.lean)`, even if wind has bent
+the plant elsewhere. Choose `t` from 0 at the root to 1 at the tip. Pass a nonnegative
+contact radius in length units and a nonnegative `dt`. Surface velocity has no effect. If
+`surface.distance >= radius`, the whole cell stays unchanged, even beyond the bend limit.
 
-The plant moves out as `grass_contact` would move it, so the same limits apply. It stops
-at its bend limit, even inside a deep object. An object that presses straight down on an
-upright resting plant doesn't trample it, even while wind bends the plant.
+The same contact and bend limits as in `gale_physics::effects::grass::grass_contact` apply.
+A deep overlap may remain at maximum bend. A push straight down on an upright resting plant
+leaves no trail, even if wind bends the moving plant.
 
-`rate` is how fast the plants give in, per second. Must be nonnegative. After `1 / rate`
-seconds, the lean has covered about two thirds of the way that contact can move it.
+Use a nonnegative trampling `rate` per second. At a positive rate, a step of `1 / rate`
+seconds moves the lean about two thirds of the way towards the bend that contact would
+produce.
 
 ### `vegetation_bend`
 
@@ -177,13 +176,12 @@ seconds, the lean has covered about two thirds of the way that contact can move 
 public fn vegetation_bend(shape: GrassShape, bend: vec2f, grid_length: f32) -> vec2f
 ```
 
-Returns the tip offset of one plant from the bend of the grid at its root. Pass the
-result to `gale_physics::effects::grass::grass_curve` with the same `shape`.
+Returns a blade's tip offset along its own side and forward axes, in length units. Pass it
+to `gale_physics::effects::grass::grass_curve` with the same `shape`.
 
-`bend` is the interpolated `sway.position` and `grid_length` is the length that the grid
-passes to `vegetation_shape`. An upright plant may have any length and face any way. It
-leans in the same direction as the grid, in proportion to its length. On a slope, plants
-that grow at an angle to the y axis bend less up and down the slope: 13% less on a slope
-of 30 degrees.
+For `bend`, interpolate `sway.position` at the blade's root. Use the same positive
+`grid_length` you passed to `vegetation_shape`. Upright blades can face any direction and
+bend in the grid's direction in proportion to their length. A blade growing perpendicular to
+a 30 degree slope bends about 13% less along the slope.
 
 Velocities convert the same way: pass `sway.velocity` as `bend`.
