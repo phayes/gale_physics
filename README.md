@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="misc/gale_logo.webp" alt="Gale logo: a weasel facing into the wind among blowing leaves" width="480">
+</p>
+
 # Gale
 
 **Composable GPU visual physics for [WESL](https://wesl-lang.dev/) shaders.**
