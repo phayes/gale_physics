@@ -37,7 +37,7 @@
 //! ### Wind
 //!
 //! Pass the air velocity at the flame to `flame_step`. Gusts tilt the flame and it swings back when
-//! they pass. As it leans, it gets lower, longer and more ragged.
+//! they pass. As it leans, it gets lower, thinner and more ragged.
 //!
 //! ### Objects
 //!
@@ -73,6 +73,7 @@
 import gale_physics::collision::surface::SurfaceSample_3d;
 import nibe_gpu::animation::spring::{SpringState_vec2f, damped_spring_vec2f};
 import nibe_gpu::geom::box::Box_3d_f32;
+import nibe_gpu::math::consts::tau;
 import nibe_gpu::math::float::periodic::wrap_to_period_f32;
 import nibe_gpu::noise::gradient::gradient_noise_periodic_3d;
 
@@ -143,7 +144,7 @@ const steepest_wind_lean = 2.0;
 // Steepest lean while the flame swings.
 const steepest_lean = 2.5;
 // Greatest distance from the leaning axis in radii, and from the base in heights.
-const widest = 3.0;
+const widest = 2.4;
 const highest = 1.6;
 
 /// Returns the state after `dt` seconds in air that moves at `air_velocity` metres per second. `dt`
@@ -199,7 +200,7 @@ public fn flame_sample(offset: vec3f, flame: Flame, state: FlameState) -> FlameG
     // with every flicker.
     let away = length(place);
     let tongue = layer(vec3f(place * 1.65, rising).xzy, vec3f(0.0), 0.4, flame.seed + 2u);
-    let puff = 1.0 + 0.15 * sin(6.2831853 * (state.phase - flicker_rate(flame) * flame.height / flame.rise_speed * age));
+    let puff = 1.0 + 0.15 * sin(tau * (state.phase - flicker_rate(flame) * flame.height / flame.rise_speed * age));
     let up = along / (puff * clamp(0.78 - 0.5 * away * away + 0.75 * tongue, 0.12, 1.25));
 
     // Narrow the flame towards the top, where it draws in the air around it.
@@ -282,7 +283,7 @@ public fn flame_light(flame: Flame, state: FlameState) -> FlameLight {
     return FlameLight(
         vec3f(place.x, height, place.y),
         0.6 * flame.radius,
-        1.0 + 0.12 * sin(6.2831853 * state.phase) + 0.35 * uneven,
+        1.0 + 0.12 * sin(tau * state.phase) + 0.35 * uneven,
     );
 }
 

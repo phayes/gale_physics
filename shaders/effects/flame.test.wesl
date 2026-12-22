@@ -212,10 +212,66 @@ fn test_flame_gets_lower_in_wind() -> vec4<bool> {
     let slope = windy.centre.xz / windy.centre.y;
     return vec4(
         abs(calm.centre.y / windy.centre.y - 2.236) < 0.4,
-        abs(length(slope) - 1.8) < 0.3,
+        abs(length(slope) - 1.7) < 0.25,
         abs(dot(normalize(slope), vec2f(-0.6, 0.8)) - 1.0) < 0.01,
         windy.outside == 0.0,
     );
+}
+
+// A lean of (-1.2, 1.6) keeps the longest tongues, 1.6 * 0.9 = 1.44 m, but lowers them to
+// 1.44 / sqrt(5) = 0.6440 m. Their tips lie 0.75 + 0.25 * 1.6 = 1.15 times the lean sideways, at
+// (-0.8887, 1.1849). Around that, 2.4 radii leave room for the flame to swing.
+@expects(vec2(true))
+fn test_flame_bounds_reference() -> vec2<bool> {
+    let box = flame_bounds(campfire, moment(vec2f(-1.2, 1.6), 0u));
+    return vec2(
+        all(abs(box.low - vec3f(-1.6087, 0.0, -0.72)) < vec3f(1e-4)),
+        all(abs(box.high - vec3f(0.72, 0.6440, 1.9049)) < vec3f(1e-4)),
+    );
+}
+
+// Each flicker sends a bulge up the flame and brightens the light by 0.12 and then dims it as much.
+// The two halves of a flicker, at the same time, must differ by 0.24 and show different tongues.
+@expects(vec2(true))
+fn test_flame_flicker_shows() -> vec2<bool> {
+    var change = 0.0;
+    var strength = 0.0;
+    for (var i = 0u; i < 128u; i++) {
+        var bright = moment(vec2f(0.0), i);
+        var dim = bright;
+        bright.phase = 0.25;
+        dim.phase = 0.75;
+        let point = vec3f(0.0, 0.6, 0.0);
+        change += abs(flame_sample(point, campfire, bright).density - flame_sample(point, campfire, dim).density) / 128.0;
+        strength = max(strength, abs(flame_light(campfire, bright).strength - flame_light(campfire, dim).strength - 0.24));
+    }
+    return vec2((change > 0.1), (strength < 1e-5));
+}
+
+// Returns how far the gas swings across the wind at 0.7 flame heights along the axis, as the root mean
+// square distance of its centre from the axis in metres. `lean` tilts the flame along x.
+fn swing_across(lean: f32) -> f32 {
+    let height = 0.7 * 0.9 / sqrt(1.0 + lean * lean);
+    var sum = 0.0;
+    for (var i = 0u; i < 64u; i++) {
+        let state = moment(vec2f(lean, 0.0), i);
+        var centre = 0.0;
+        var total = 1e-3;
+        for (var j = 0u; j < 48u; j++) {
+            let side = 0.03 * f32(j) - 0.705;
+            let density = flame_sample(vec3f(0.925 * lean * height, height, side), campfire, state).density;
+            centre += side * density;
+            total += density;
+        }
+        sum += (centre / total) * (centre / total);
+    }
+    return sqrt(sum / 64.0);
+}
+
+// Wind must make the flame more restless.
+@expects(true)
+fn test_flame_is_restless_in_wind() -> bool {
+    return swing_across(2.0) > 1.25 * swing_across(0.0);
 }
 
 // At 10 cm from a wall facing +x, with a reach of 30 cm, sample 0.8 * 0.3 * (1 - 1/3) = 0.16 m
