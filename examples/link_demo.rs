@@ -1,4 +1,4 @@
-//! Build the WGSL files that the WebGPU demo loads.
+//! Build the WGSL files that the WebGPU demo and the benchmark page load.
 //!
 //! Run `cargo run --example link_demo` from the repository root, then serve `demo/`
 //! with a static file server.
@@ -8,8 +8,8 @@ use std::{error::Error, fs, path::Path};
 use workgroup::config::WorkgroupConfig;
 
 // Each effect has its own simulation shader. `bake_rock` runs once at startup, and the shared
-// `draw` shader renders everything.
-const SHADERS: [&str; 14] = [
+// `draw` shader renders everything. Only `demo/benchmark.html` uses the last two.
+const SHADERS: [&str; 16] = [
     "meadow",
     "grass",
     "leaves",
@@ -24,6 +24,8 @@ const SHADERS: [&str; 14] = [
     "snow",
     "bake_rock",
     "draw",
+    "benchmark_water",
+    "benchmark_ground",
 ];
 
 // Each entry gives the effect name, invocations per workgroup and 32-bit words of

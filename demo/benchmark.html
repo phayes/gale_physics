@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gale benchmark</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+  th, td { padding: 0.3rem 0.6rem; border-bottom: 1px solid #ccc; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  td { font-variant-numeric: tabular-nums; }
+  button { font: inherit; padding: 0.4rem 1rem; }
+</style>
+</head>
+<body>
+<h1>Gale benchmark</h1>
+<p>
+  Measures the GPU time of one update of each effect. Close other programs that use the GPU
+  first. A run takes about half a minute.
+</p>
+<button type="button">Run</button>
+<p id="status" role="status"></p>
+<table>
+  <thead>
+    <tr><th>Effect</th><th>Elements</th><th>Median µs</th><th>Fastest µs</th><th>Slowest µs</th><th>ns per element</th></tr>
+  </thead>
+  <tbody></tbody>
+</table>
+<script type="module" src="benchmark.js"></script>
+</body>
+</html>
