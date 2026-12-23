@@ -8,6 +8,7 @@ import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d, pl
 import gale_physics::effects::cloth::{
     ClothMaterial,
     cloth_advance,
+    cloth_begin,
     cloth_begin_with_pull,
     cloth_count,
     cloth_cut,
@@ -41,6 +42,18 @@ const flag_points = flag_columns * flag_rows;
 @group(0) @binding(1) var<storage, read_write> flag_missing: atomic<u32>;
 @group(0) @binding(2) var<storage, read> pole_velocities: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> flag_pulls: array<vec4f>;
+
+// Lay every sheet out flat again. This needs no pull.
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn lay_flat(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let cloth = cloth_begin(flag_columns, flag_rows, cloth_rectangle(vec2f(1.55, 0.75)), ctx);
+    for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
+        let place = vec3f(cloth_flat_position(cloth, point), 0.0);
+        flag_states[group.x * flag_points + point] = ParticleState_3d(place, vec3f(0.0));
+    }
+    cloth_end(cloth, ctx);
+    scratch_report_exhaustion(&flag_missing, ctx);
+}
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {

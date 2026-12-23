@@ -19,7 +19,7 @@ workgroup has invocations.
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
 import gale_physics::effects::cloth::{
     Cloth, ClothMaterial, cloth_advance, cloth_count, cloth_finish, cloth_load,
-    cloth_pinned, cloth_predict, cloth_relax_xpbd, cloth_solved
+    cloth_predict, cloth_relax_xpbd, cloth_solved
 };
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
@@ -28,8 +28,7 @@ fn step_cloth(cloth: Cloth, material: ClothMaterial, dt: f32, ctx: WorkgroupCont
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
         let state = cloth_load(cloth, point);
         let moved = particle_step_3d(state, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.5, dt);
-        let free = state.position + moved.velocity * dt;
-        cloth_predict(cloth, point, select(free, state.position, cloth_pinned(cloth, point)));
+        cloth_predict(cloth, point, moved.velocity, dt);
     }
     cloth_relax_xpbd(cloth, material, dt, ctx);
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
@@ -111,6 +110,56 @@ For 506 points, 1200 steps per second and an acceleration of 120, the extra leng
 about 8 to 21 mm. Shorter links can stretch to several times their rest length. Even a
 link of zero length does not make the sheet unstable.
 
+### Let the sheet push what holds it
+
+A sail pushes its yard. To find that force on every pinned point, create the sheet with
+`cloth_begin_with_pull` and read `cloth_pull` after the last step of the frame. The result
+is the average over all those steps.
+
+```wesl
+import gale_physics::effects::cloth::{
+    Cloth, ClothMaterial, cloth_count, cloth_move_pin, cloth_pinned, cloth_pull
+};
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+
+@group(0) @binding(0) var<storage, read_write> pulls: array<vec4f>;
+
+// Carry the pinned points along with a holder that moves by `movement` in a frame of
+// `steps` steps. Call this in every step, right after the loop with `cloth_predict`.
+// `start` holds the position of each point at the start of the frame.
+fn follow_holder(cloth: Cloth, start: vec3f, movement: vec3f, point: u32, step: u32, steps: u32, dt: f32) {
+    let part = f32(step + 1u) / f32(steps);
+    cloth_move_pin(cloth, point, start + part * movement, dt);
+}
+
+// After the last step, save the pull for the shader that moves the holder.
+fn save_pulls(cloth: Cloth, material: ClothMaterial, ctx: WorkgroupContext) {
+    for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
+        pulls[point] = vec4f(cloth_pull(cloth, material, point), 0.0);
+    }
+}
+```
+
+In the holder's shader, turn each force into a load with
+`gale_physics::dynamics::rigid_body::rigid_force_at_3d`. Measure the offset from the
+holder's centre of mass to the pinned point.
+
+The holder reacts one exchange late, so a light holder can start to shake. The table gives
+the number of exchanges that kept a yard calm in a simulation. It had sails of 23 by 22
+points, 60 frames and 1200 steps per second, and a yard that turns about its centre and
+can rise and sink. Drag slowed the yard at a rate of 1 per second.
+
+| Mass of the yard divided by that of the sail | Sail held tight | Sail with 3% of slack |
+|---|---|---|
+| 4 or more | 1 per frame | 1 per frame |
+| 1.5 to 4 | 2 per frame | 1 per frame |
+| 0.5 to 1.5 | 4 per frame | 2 per frame |
+
+For two exchanges per frame, run the shaders of the sail and the yard in turn, each with
+half of the frame's steps. More damping, adding the sail's mass to the yard or averaging
+the pull over several frames does not replace the extra exchanges. Averaging adds delay
+and can make the shaking worse.
+
 ### Read points of other invocations
 
 When reading another invocation's point, make sure it cannot change during the
@@ -123,6 +172,8 @@ read. Follow these rules even if you only need a few neighbours.
   `cloth_advance`. Then call `workgroupBarrier()` before any `cloth_predict`.
 - Call `cloth_solved` for other points only right after `cloth_relax_xpbd`. Then call
   `workgroupBarrier()` before any `cloth_finish`.
+- Call `cloth_pull` for other points only between `cloth_relax_xpbd` and the next
+  `cloth_predict`. Then call `workgroupBarrier()` before that `cloth_predict`.
 
 Every invocation must reach these barriers, including those that read nothing.
 
@@ -174,8 +225,8 @@ a much larger compliance than the stretch links.
 
 ### Rules for calling
 
-`cloth_begin`, `cloth_share_pins`, `cloth_relax_xpbd`, `cloth_advance` and `cloth_end`
-are collective. Every invocation in the workgroup must call them in the same order,
+`cloth_begin`, `cloth_begin_with_pull`, `cloth_share_pins`, `cloth_restart_pull`,
+`cloth_relax_xpbd`, `cloth_advance` and `cloth_end` are collective. Every invocation in the workgroup must call them in the same order,
 including invocations without a point. All arguments must be the same, apart from each
 invocation's own `ctx`. Calls must not depend on a condition that differs between
 invocations.
@@ -193,6 +244,10 @@ Set `SCRATCH_SIZE` when you create the pipeline. The default of 4 words per invo
 is often too small. Reserve 6 words of `workgroup::scratch` per point and 1 more word
 per group of 32 points, rounding up for a partial group. The cut needs no scratch
 memory.
+
+`cloth_begin_with_pull` takes another word per group of 32 points, 3 words for each of
+its `max_pins` and 1 word more. For 23 by 22 points that makes 3052 words without the
+pull, 3144 with 25 pins and 3204 with 45.
 
 WebGPU guarantees 16 KB of workgroup memory. That leaves room for 677 points if nothing
 else uses it. If the sheet does not fit, `cloth_ok` returns false. Call
@@ -252,7 +307,8 @@ public struct Cloth {
     allocation: Allocation,
     size: vec2u,
     front: u32,
-    cut: ClothCut
+    cut: ClothCut,
+    pull_room: u32
 }
 ```
 
@@ -267,6 +323,8 @@ A sheet held in scratch memory. Create it with `cloth_begin`.
   the halves.
 
 - `cut` Flat pattern that determines link rest lengths and the area each point represents.
+
+- `pull_room` Number of pinned points whose pull the sheet can record. Zero records none.
 
 ### `ClothMaterial`
 
@@ -353,6 +411,29 @@ Each dimension must be from 1 to 4096 inclusive. An invalid dimension makes `clo
 return false without reporting a memory shortage. Check `cloth_ok` before using the
 results and always call `cloth_end`, even if creation failed.
 
+To find the force on the pinned points, use `cloth_begin_with_pull` instead.
+
+### `cloth_begin_with_pull`
+
+```wesl
+@must_use
+public fn cloth_begin_with_pull(
+    columns: u32,
+    rows: u32,
+    cut: ClothCut,
+    max_pins: u32,
+    ctx: WorkgroupContext,
+) -> Cloth
+```
+
+Reserves a sheet like `cloth_begin` that also records how hard it pulls on its pinned
+points. Read the result with `cloth_pull`. This is a collective call. Every invocation
+must pass the same values.
+
+`max_pins` is the largest number of points you will pin. Each takes 3 more words of
+scratch memory. If you pin more, `cloth_pull_ok` returns false. Zero records no pull and
+takes no extra memory.
+
 ### `cloth_ok`
 
 ```wesl
@@ -415,9 +496,11 @@ public fn cloth_store(cloth: Cloth, point: u32, state: ParticleState_3d, pinned:
 
 Sets the position and velocity of a point before the first step.
 
-Set `pinned` to true to keep the point exactly where `cloth_predict` puts it
-during the solve. A pinned point starts with zero velocity regardless of `state`.
-Store every point before calling `cloth_share_pins`.
+Set `pinned` to true to hold the point in place during the solve. Move it with
+`cloth_move_pin`. Pass the velocity a pinned point really has, or zero if its holder
+stands still. Store every point before calling `cloth_share_pins`.
+
+The x component of the velocity can change in its last bit.
 
 ### `cloth_share_pins`
 
@@ -476,14 +559,32 @@ use the normal one row and one column in from that corner.
 ### `cloth_predict`
 
 ```wesl
-public fn cloth_predict(cloth: Cloth, point: u32, position: vec3f)
+public fn cloth_predict(cloth: Cloth, point: u32, velocity: vec3f, dt: f32)
 ```
 
-Stores a point's predicted position before the links pull it into place. This
-overwrites the velocity returned by `cloth_load`.
+Predicts where a point goes before the links pull it into place. Call it once for every
+point before each `cloth_relax_xpbd`. This overwrites the velocity returned by
+`cloth_load`.
 
-Call it for every point before each `cloth_relax_xpbd`. For a pinned point, pass the
-place where it should be: its current position, or a new one to drag the cloth along.
+Pass the velocity that wind, weight and drag would give the point by the end of the step
+if nothing held it. Do the same for a pinned point: it stays in place, but the pull needs
+the wind and weight on its own share of the cloth.
+
+`dt` is the length of the step in seconds and must be positive. Pass the same value to
+`cloth_relax_xpbd`.
+
+### `cloth_move_pin`
+
+```wesl
+public fn cloth_move_pin(cloth: Cloth, point: u32, position: vec3f, dt: f32)
+```
+
+Moves a pinned point to `position` during the coming step, dragging the cloth along.
+Call it at most once per step, after `cloth_predict` for that point and before
+`cloth_relax_xpbd`. Pass the same `dt` as to those. Free points and points past the end of
+the sheet are left alone.
+
+Spread a movement evenly over the steps of a frame. A jump in one step jerks the cloth.
 
 ### `cloth_relax_xpbd`
 
@@ -517,6 +618,58 @@ Returns where `cloth_relax_xpbd` moved a point, or zero for a point past the end
 sheet. Call it before `cloth_finish`. The module introduction explains how to read
 points of other invocations.
 
+### `cloth_pull_ok`
+
+```wesl
+@must_use
+public fn cloth_pull_ok(cloth: Cloth) -> bool
+```
+
+Returns whether the sheet records the pull on every pinned point. It is false if you
+pinned more points than the `max_pins` of `cloth_begin_with_pull`, or if that function did
+not create the sheet. Call it after `cloth_share_pins`.
+
+Browsers cannot tell that every invocation gets the same answer, so don't use it to skip
+collective calls.
+
+### `cloth_pull`
+
+```wesl
+@must_use
+public fn cloth_pull(cloth: Cloth, material: ClothMaterial, point: u32) -> vec3f
+```
+
+Returns the force that the sheet puts on whatever holds a pinned point, along the scene's
+axes. It is the average over all steps since `cloth_share_pins` or `cloth_restart_pull`.
+With metres and kilograms, it is in newtons.
+
+The force includes everything that reaches the holder at this point:
+
+- the pull of the links between the point and free points,
+- the wind and weight on the point's own share of the cloth, and
+- the force needed to speed up or slow down that share when the pin moves.
+
+Don't add the weight of the cloth to the holder, because the pull contains it. For a
+sheet at rest, the pulls of all pins add up to the sheet's weight plus the wind on it.
+Links between two pinned points add nothing.
+
+Pass the `material` you solved with. You can call this for any point after
+`cloth_relax_xpbd` until the next `cloth_predict`. Call `workgroupBarrier()` before that
+`cloth_predict` if you read points of other invocations.
+
+Returns zero for a free point, before the first step, for a sheet without
+a pull record, and for a pin without room. Check `cloth_pull_ok` for the last two.
+
+### `cloth_restart_pull`
+
+```wesl
+public fn cloth_restart_pull(cloth: Cloth, ctx: WorkgroupContext)
+```
+
+Forgets the pull recorded so far, so that `cloth_pull` averages over the steps that
+follow. A new sheet needs no such call. Call this collective between `cloth_advance` and
+`cloth_predict`. It waits for all invocations before and after.
+
 ### `cloth_finish`
 
 ```wesl
@@ -525,6 +678,9 @@ public fn cloth_finish(cloth: Cloth, point: u32, state: ParticleState_3d)
 
 Sets a point's position and velocity at the end of the step. Call it for every point
 after `cloth_relax_xpbd`, then call `cloth_advance`.
+
+Give a pinned point the velocity it moved with, like any other point. The pull on a
+moving pin is wrong if its velocity is.
 
 After finishing a point, wait for `cloth_advance` before reading it again. Until
 then, `cloth_load` and `cloth_solved` can read the wrong values.
