@@ -104,7 +104,8 @@ elements should cost almost nothing.
   Rapier or Jolt.
 - Effects that push back on gameplay objects.
 - Several interchangeable solvers, or learned ones.
-- Shared rigid-body code for other physics engines.
+- A rigid-body engine, with stacking and contacts between bodies. Gale moves stiff
+  objects only as part of its own effects, such as boats.
 
 ## Background
 
