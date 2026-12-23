@@ -152,20 +152,31 @@
 //! ```
 //!
 //! Give each force to the body that holds that point. The lower corners of a sail usually
-//! belong to another yard or to ropes.
+//! belong to another yard or to ropes. `yard_load` needs the yard's pose along the same axes
+//! as the pulls. It treats the yard as if it kept that pose during the whole average, which
+//! is close enough while the yard turns by a few degrees at most.
 //!
 //! The pull points along the same axes as the positions you store. The rigging solver
 //! `gale_physics::effects::rigging` measures everything along the axes of the ship's hull.
 //!
-//! - **Sail stored along the hull's axes.** Pass the load to `rigging_move` as it is. Use
-//!   `gale_physics::dynamics::moving_frame::moving_frame_acceleration_3d` in place of gravity
-//!   for every point, and the wind as felt on the moving hull. That function needs positions
-//!   from the hull's origin. The sheet needs them from a fixed point near the sail, so
-//!   subtract that point when you store the sheet, and also from the yard's poses.
-//! - **Sail stored along the scene's axes.** Turn the force and the torque of the load into the
-//!   hull's axes with `quat_rotate(quat_conjugate(orientation), v)` from
-//!   `nibe_gpu::transforms::quaternion`, where `orientation` is that of the hull. Turn and move
-//!   the yard's poses the other way before you use them for the pins.
+//! In both cases below, measure the sail from a point that rides with the hull near the sail.
+//! Subtract that point from the yard's position too.
+//!
+//! - **Sail stored along the hull's axes.** This is the simpler way. Pass the load to
+//!   `rigging_move` as it is. Use the wind as felt on the moving hull. In place of gravity,
+//!   use `gale_physics::dynamics::moving_frame::moving_frame_acceleration_3d` for every point.
+//!   It needs the position from the hull's origin, so add the point near the sail back for
+//!   that call.
+//! - **Sail stored along the scene's axes.** First turn and move the yard's poses into the
+//!   scene, and use those for the pins and for `yard_load`. Then turn both the force and the
+//!   torque of the load into the hull's axes with `quat_rotate(quat_conjugate(orientation), v)`
+//!   from `nibe_gpu::transforms::quaternion`. Use the hull's `orientation` at the end of its
+//!   step, the one in the `after` state that you pass to `moving_frame_3d`. Because the point
+//!   you measure from speeds up and slows down with the hull, subtract its acceleration from
+//!   gravity and its velocity from the wind.
+//!
+//! `rigging_move` ignores the load on a body that is fixed to the hull, one with zero inverse
+//! mass. Add the pull on such a body to the loads on the hull yourself.
 //!
 //! The pull is less exact than the look of the sheet. In one step a point falls only a few
 //! micrometres, which a large coordinate can't hold. For a sail 24 m wide in a light wind, with
@@ -288,7 +299,7 @@
 //! memory.
 //!
 //! `cloth_begin_with_pull` takes another word per group of 32 points, 3 words for each of
-//! its `max_pins` and 1 word more. For 23 by 22 points that makes 3052 words without the
+//! its `max_pins`, but no more than the number of points, and 1 word more. For 23 by 22 points that makes 3052 words without the
 //! pull, 3144 with 25 pins and 3204 with 45.
 //!
 //! WebGPU guarantees 16 KB of workgroup memory. That leaves room for 677 points if nothing
@@ -744,9 +755,11 @@ public fn cloth_pull_ok(cloth: Cloth) -> bool {
 /// the stored positions. It is the average over all steps since `cloth_share_pins` or
 /// `cloth_restart_pull`. With metres and kilograms, it is in newtons.
 ///
-/// Average over a whole frame. In a single step, rounding can swing the force on a moving pin
-/// by several newtons per kilogram of its cloth. That cancels out over a frame. Restart the
-/// average at least every minute, or rounding adds up to more than about 0.2%.
+/// Average over all steps between two exchanges with the holder, such as a frame. In a single
+/// step, rounding can swing the force on a moving pin by several newtons per kilogram of its
+/// cloth. At 1200 steps per second and 10 m from the origin, less than 0.1 newtons per
+/// kilogram is left over a frame of 20 steps. Restart the average at least every 100,000
+/// steps, because rounding builds up.
 ///
 /// The force includes everything that reaches the holder at this point:
 ///
@@ -763,8 +776,9 @@ public fn cloth_pull_ok(cloth: Cloth) -> bool {
 /// difference if one body holds both. If two bodies hold neighbouring points, connect the
 /// bodies with a rope or joint instead.
 ///
-/// With SI units, forces far beyond any real sheet are fine. In general, the force times the
-/// averaging time, divided by the mass per unit area, must stay below 2^120.
+/// Real sheets are far within these limits: the area that a pinned point stands for, times its
+/// velocity, added up over all averaged steps, must stay below 2^120. So must the force times
+/// the averaging time, divided by the mass per unit area.
 ///
 /// Pass the `material` you solved with. You can call this for any point after
 /// `cloth_relax_xpbd` until the next `cloth_predict`. Call `workgroupBarrier()` before that

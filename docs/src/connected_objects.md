@@ -107,9 +107,15 @@ it, so don't add those to the yard.
 
 The pull points along the axes that you store the sail in. `effects::rigging` works along
 the hull's axes. If you store the sail along those too, its load fits as it is. A load along
-the scene's axes must first be turned into the hull's. In both cases, measure the sail's
-positions from a point near the sail. At 30 m from the origin, rounding can change the
-weight of a sail by more than a tenth.
+the scene's axes must first be turned into the hull's.
+
+In both cases, measure the sail's positions from a point near the sail that rides with the
+hull. At 30 m from the origin, rounding can change the weight of a sail by more than a
+tenth. When that point speeds up with the hull, the sail feels it like a change in gravity.
+The introduction to [`effects::cloth`](reference/effects/cloth.md) tells how to include it.
+
+`rigging_move` ignores the load on a body that is fixed to the hull. Add that pull to the
+loads on the hull instead.
 
 The yard feels the sail one frame late, so a light yard can start to shake. At 60 frames per
 second, one exchange per frame is a good start if the yard has at least four times the mass
