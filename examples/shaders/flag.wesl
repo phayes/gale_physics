@@ -91,7 +91,7 @@ fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
             let solved = cloth_solved(cloth, point);
             if cloth_pinned(cloth, point) {
-                // The pole stands still.
+                // Pins on the fixed pole have zero velocity.
                 cloth_finish(cloth, point, ParticleState_3d(solved, vec3f(0.0)));
                 continue;
             }

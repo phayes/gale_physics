@@ -43,7 +43,7 @@ const flag_points = flag_columns * flag_rows;
 @group(0) @binding(2) var<storage, read> pole_velocities: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> flag_pulls: array<vec4f>;
 
-// Lay every sheet out flat again. This needs no pull.
+// Reset every sheet to a flat rectangle at rest without recording forces.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn lay_flat(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let cloth = cloth_begin(flag_columns, flag_rows, cloth_rectangle(vec2f(1.55, 0.75)), ctx);
@@ -96,7 +96,7 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             }
             cloth_predict(cloth, point, moved.velocity, dt);
 
-            // Carry the pinned points along with the pole.
+            // Move each pin by the distance the pole travels this step.
             cloth_move_pin(cloth, point, state.position + dt * pole_velocities[group.x].xyz, dt);
         }
         cloth_relax_xpbd(cloth, material, dt, ctx);
@@ -112,13 +112,13 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         }
         cloth = cloth_advance(cloth);
 
-        // Leave the first half of the frame out of the pull on the pole.
+        // Restart halfway through the frame so only the last half affects the average.
         if step == 4u {
             cloth_restart_pull(cloth, ctx);
         }
     }
 
-    // Save the pull on each point of the first column for the shader that moves the pole.
+    // Write one force per pin in the first column for the pole shader to read.
     if cloth_ok(cloth) {
         for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
             flag_states[base + point] = cloth_load(cloth, point);

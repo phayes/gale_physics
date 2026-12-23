@@ -39,7 +39,8 @@ import workgroup::scratch::{
     scratch_release
 };
 
-// Put a point at `position` before the links act, whether it is free or pinned.
+// Set the position before solving links. Predict the motion for a free point and
+// move a pin directly.
 fn place(cloth: Cloth, point: u32, position: vec3f, dt: f32) {
     cloth_predict(cloth, point, (position - cloth_load(cloth, point).position) / dt, dt);
     cloth_move_pin(cloth, point, position, dt);
@@ -374,17 +375,16 @@ fn test_cloth_mass_of_a_triangle(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(matches, past, bulging);
 }
 
-// Pin every third point in a sheet of 35. The pin bits span two words, so this
-// checks that pins survive the word boundary. Free and pinned points keep their
-// velocities. The x velocities differ in their lowest bits. Each may lose its last bit,
-// but no other one, and a last bit that is set must not turn a free point into a pinned
-// one.
+// Pin every third point among 35 to check flags on both sides of the boundary between
+// two words. Vary the low bits of the x velocities. Free and pinned points must keep
+// their velocities except for the last bit of x. A set bit there must never cause
+// a free point to appear pinned.
 //
-// Out-of-range points must read as unpinned with zero state and normal. The
-// four words after the sheet's 212 words are nonzero with the low bit set. An
-// unchecked read would find point 64 pinned in the first word and a solved
-// position for point 36 in the others. For point 42, unrelated positions and
-// velocities would give a nonzero normal.
+// Beyond the sheet, expect no pin, zero state and a zero normal. Set the low bit in
+// each of the four nonzero words following the sheet's 212 words. Without bounds checks,
+// the first would mark point 64 as pinned and the others would give point 36 a nonzero
+// solved position. Unrelated positions and velocities would yield a nonzero normal
+// for point 42.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 216u)
 fn test_cloth_share_pins(ctx: WorkgroupContext) -> vec4<bool> {
@@ -664,21 +664,21 @@ struct Sail {
     strain: f32,
     // True if the sheet was created and every pin ends exactly where it started.
     held: bool,
-    // Average pull on the first point of the first row over all steps.
+    // Force at the start of the first row, averaged over all steps.
     head: vec3f,
-    // Average pull on the first point of the last row.
+    // Force at the start of the last row, averaged over all steps.
     foot: vec3f,
-    // Sum of the average pulls on all pins.
+    // Combined average force on all supports.
     total: vec3f,
 }
 
-// Simulate a sail with 23 columns and 22 rows for `steps` steps. Start it flat at 97% of
-// its full width and height so it has room to billow. Apply a steady acceleration of 100
-// along z.
+// Run `steps` steps on a sail with 23 columns and 22 rows. Start the flat sail at 97%
+// of its width and height to leave enough slack for it to billow under a constant
+// acceleration of 100 along z.
 //
-// With `edge` set to 0, pin the first row and both ends of the last row. With `edge` set to
-// 1, pin the first column and the last point of the first row. Record the pull of up to
-// `max_pins` points.
+// For `edge` 0, hold the first row and both corners of the last row. For `edge` 1,
+// hold the first column and the last point in the first row. Measure the force at
+// up to `max_pins` of these points.
 fn fill_sail(
     cut: ClothCut,
     edge: u32,
@@ -765,10 +765,11 @@ fn test_cloth_fills_a_large_square_sail(ctx: WorkgroupContext) -> vec4<bool> {
     );
 }
 
-// Record how the same sail pulls on its 25 pins. That takes 16 + 3 × 25 + 1 = 92 more words.
-// The same CPU model adds up the push of every link on every pin and gives the averages over
-// the 480 steps. In single precision its values change by at most 0.12. The corners at the
-// foot carry the most, about 8000 each. A row's end on the yard is pulled up and outwards.
+// Measuring all 25 pins on the same sail costs 16 + 3 × 25 + 1 = 92 extra words.
+// The same CPU model sums the forces from all links at each pin and averages over
+// 480 steps. Using single precision changes the results by at most 0.12. The two lower
+// corners carry the largest forces, about 8000 each. The sail pulls the end of the
+// top row on the yard upwards and outwards.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 3144u)
 fn test_cloth_pull_of_a_large_square_sail(ctx: WorkgroupContext) -> vec4<bool> {

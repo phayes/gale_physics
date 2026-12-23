@@ -1,5 +1,5 @@
-// Check the force that a sheet reports on its pinned points. Every test sets the scratch
-// size, because the default is too small for small workgroups.
+// Check the force on each support. Set the scratch size explicitly in every test so
+// even small workgroups have enough memory for the intended case.
 
 import gale_physics::dynamics::particle::ParticleState_3d;
 import gale_physics::effects::cloth::{
@@ -37,17 +37,17 @@ fn level(point: u32) -> vec3f {
     return vec3f(0.1 * f32(point % 4u), 0.0, 0.1 * f32(point / 4u));
 }
 
-// Check the pull after one step in closed form. The strip has two points of mass 1 each, a
-// rest length of 2 and a stretch compliance of 1. Hold point `held` and leave the other
-// free. The step takes 0.5 seconds.
+// Pin one end (`held`) of a two-point strip and let the other move freely for 0.5 seconds.
+// Each point has mass 1. The link has rest length 2 and stretch compliance 1.
 //
-// The wind and weight would give the pinned point the velocity (0, -4.9, 0). Its holder moves
-// it by (0.25, 0, 0) instead, at a velocity of (0.5, 0, 0). So its own cloth pushes the
-// holder with mass × ((0, -4.9, 0) - (0.5, 0, 0)) / 0.5 = (-1, -9.8, 0).
+// Wind and gravity alone would give the pin velocity (0, -4.9, 0). The support moves it
+// by (0.25, 0, 0), giving it velocity (0.5, 0, 0). The pin's own cloth therefore exerts
+// a force of mass × ((0, -4.9, 0) - (0.5, 0, 0)) / 0.5 = (-1, -9.8, 0) on the support.
 //
-// The free point goes 3 from the new place of the pin, which stretches the link by 1. The
-// XPBD multiplier is 1 / (1 + compliance / dt²) = 1 / 5. The link pulls with 0.2 / dt² =
-// 0.8 towards the free point, which lies along `side` × z.
+// The predicted free point is 3 from the new pin position, stretching the link by 1.
+// The XPBD multiplier has magnitude 1 / (1 + compliance / dt²) = 1 / 5. The link pulls
+// the pin towards the free point along `side` × z with force 0.2 / dt² = 0.8.
+// The free point moves back by 0.2, leaving a separation of 2.8.
 fn one_step_pull(held: u32, side: f32, ctx: WorkgroupContext) -> vec3<bool> {
     let cloth = cloth_begin_with_pull(2u, 1u, cloth_rectangle(vec2f(2.0, 0.25)), 1u, ctx);
     let material = ClothMaterial(2.0, 1.0, 0.0, 0.0);
@@ -73,29 +73,30 @@ fn one_step_pull(held: u32, side: f32, ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// The sheet needs 12 words for its points, 1 for its pins and 1 + 3 + 1 for the pull.
+// Reserve 12 words for the points, 1 for pin flags and 1 + 3 + 1 for the pin count,
+// force record and elapsed time.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 18u)
 fn test_cloth_pull_of_one_link(ctx: WorkgroupContext) -> vec3<bool> {
     return one_step_pull(0u, 1.0, ctx);
 }
 
-// Hold the other end, where the link pulls the opposite way.
+// Switch the pinned end and reverse the free point's motion to reverse the link force.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 18u)
 fn test_cloth_pull_of_one_link_from_its_far_end(ctx: WorkgroupContext) -> vec3<bool> {
     return one_step_pull(1u, -1.0, ctx);
 }
 
-// Pin every point, so that links pull on nothing, and give each its own velocity from wind
-// and weight. Each point has mass 24 / (6 × 4) = 1. The first step takes 0.5 seconds and the
-// second 0.25. The average force over both is the velocity change of both divided by 0.75.
-// Point `p` gets (p, 1, 0) in the first step and (0, p, 2) in the second, so the pull is
-// (p, 1 + p, 2) / 0.75. After a restart, one step of 0.25 seconds with (0, 0, p) gives
-// (0, 0, 4 p).
+// Pin all points to exclude link forces. Each has mass 24 / (6 × 4) = 1, so stopping
+// its predicted motion transfers an impulse equal to its predicted velocity.
+// Wind and gravity give point `p` velocities (p, 1, 0) and (0, p, 2) in steps lasting
+// 0.5 and 0.25 seconds. Divide the sum of the impulses by the total time to get the
+// average force (p, 1 + p, 2) / 0.75. After restarting the average, only the next
+// 0.25 seconds count. A velocity of (0, 0, p) then gives a force of (0, 0, 4 p).
 //
-// The 35 points span two words of pin bits. Pin 34 finds the wrong record if the count of
-// pins ignores the first word. The sheet needs 212 words and 2 + 105 + 1 for the pull.
+// The 35 pin flags span two words. Ignoring the first word's pins would give pin 34
+// the wrong record. Allow 212 words for the sheet plus 2 + 105 + 1 for recording.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 320u)
 fn test_cloth_pull_averages_over_time(ctx: WorkgroupContext) -> vec3<bool> {
@@ -135,11 +136,11 @@ fn test_cloth_pull_averages_over_time(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(ready, both, last);
 }
 
-// Pin all 9 points of a sheet with room for the pull of 2. It needs 55 words and 1 + 6 + 1
-// for the pull. With 3 words before it and 2 after it, that fills all 68. The points past
-// the room must report nothing and leave the neighbouring words alone. The first two must
-// still work: each point has mass 100 × 0.1 × 0.1 = 1, so a velocity of 1 in a step of 0.1
-// seconds takes a force of 10.
+// Pin all 9 points but reserve only 2 records. The sheet takes 55 words plus 1 + 6 + 1
+// for recording. Guard it with 3 words before and 2 after, filling all 68 words.
+// Only the first two pins should report a force. Each has mass 100 × 0.1 × 0.1 = 1,
+// so stopping a velocity of 1 over 0.1 seconds gives a force of 10. Later points must
+// return zero and leave the surrounding words intact.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 68u)
 fn test_cloth_pull_without_enough_room(ctx: WorkgroupContext) -> vec4<bool> {
@@ -182,8 +183,8 @@ fn test_cloth_pull_without_enough_room(ctx: WorkgroupContext) -> vec4<bool> {
     return vec4(created, short, pulls, guarded);
 }
 
-// The words for the pull count towards the shortage: the sheet needs 55 + 8 words and finds
-// 60. A sheet from `cloth_begin` fits, but records no pull.
+// With recording, 55 + 8 words exceed the available 60 by 3. Without recording,
+// `cloth_begin` fits and every pull should be zero.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_pull_needs_memory(ctx: WorkgroupContext) -> vec3<bool> {
@@ -208,13 +209,13 @@ fn test_cloth_pull_needs_memory(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(failed, missing == 3u, silent);
 }
 
-// Fill the memory with ones as floats before the sheet takes it over. The old values must
-// not count as a pull or as elapsed time, neither before the first step nor after it. Each
-// of the 9 pinned points has mass 1, so a velocity of 1 in a step of 0.1 seconds takes a
-// force of 10.
+// Fill scratch memory with floating-point ones. Reusing it must start both the pull
+// and elapsed time at zero. Check for zero force before the first step and a force of
+// 10 afterwards. Each of the 9 pins stops cloth of mass 1 moving at velocity 1 over
+// 0.1 seconds, giving 1 × 1 / 0.1 = 10.
 //
-// The sheet has room for no more pins than points, so even the largest `max_pins` takes only
-// 55 + 1 + 27 + 1 = 84 words.
+// Even the largest `max_pins` reserves at most one record per point, so the sheet
+// fits in 55 + 1 + 27 + 1 = 84 words.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 84u)
 fn test_cloth_pull_starts_from_zero(ctx: WorkgroupContext) -> vec3<bool> {
@@ -249,7 +250,8 @@ fn test_cloth_pull_starts_from_zero(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(ready, before, after);
 }
 
-// All memory is taken, so the sheet fails. Using it anyway must leave every word alone.
+// Reserve all scratch memory to force creation to fail. Calls on the failed sheet
+// must leave every reserved word unchanged.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_pull_failed_sheet_writes_nothing(ctx: WorkgroupContext) -> vec2<bool> {
@@ -280,14 +282,15 @@ fn test_cloth_pull_failed_sheet_writes_nothing(ctx: WorkgroupContext) -> vec2<bo
     return vec2(failed && silent, untouched);
 }
 
-// Three points hang in a row, with 0.5 between neighbours. The outer two are pinned at
-// (0, 0) and (0.7, -0.1). The middle one falls until it hangs at (0.3, -0.4), where both
-// links are 0.5 long and make a right angle. Each point weighs W = 9.8 × 1 (mass 1 per area
-// × 0.5 × 2).
+// Hang three points from pins at (0, 0) and (0.7, -0.1). The two links of length 0.5
+// meet at a right angle when the middle point settles at (0.3, -0.4). Each point has
+// mass 1 per unit area × 0.5 × 2 = 1 and weight W = 9.8 × 1.
 //
-// The first link runs along (0.6, -0.8) and carries 0.8 W. The second runs along (0.8, 0.6)
-// and carries 0.6 W. With each pin's own weight, the pulls are W × (0.48, -1.64) and
-// W × (-0.48, -1.36). They add up to the weight of all three points.
+// Resolve the middle point's weight along the links. The first carries 0.8 W along
+// (0.6, -0.8). The second carries 0.6 W and runs from the middle to the second pin
+// along (0.8, 0.6), so it pulls that pin in the opposite direction. Adding each pin's
+// own weight gives W × (0.48, -1.64) and W × (-0.48, -1.36). Together the supports
+// carry the weight of all three points.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 27u)
 fn test_cloth_pull_of_unequal_pins(ctx: WorkgroupContext) -> vec4<bool> {
@@ -327,20 +330,20 @@ fn test_cloth_pull_of_unequal_pins(ctx: WorkgroupContext) -> vec4<bool> {
 }
 
 struct Dragged {
-    // Sum of the pulls of the first row.
+    // Combined force on the pins across the first row.
     total: vec3f,
-    // Pull of the second pin of that row.
+    // Force on the second pin in the first row.
     second: vec3f,
-    // Final velocity of the first point of the last row.
+    // Velocity at the start of the last row when the simulation ends.
     velocity: vec3f,
 }
 
-// Hang the sheet of 4 columns and 6 rows from its first row and move that row upwards from
-// rest with a steady acceleration of `lift`, while gravity pulls with `weight`. The air moves
-// at the speed that the pins had in the previous step. It calms the sheet, but doesn't push
-// it once the sheet follows the pins. The pins start 4 × `lift` below the origin and end
-// as far above it, which keeps rounding small. Average the pull over the last quarter of 4
-// seconds.
+// Suspend a sheet of 4 columns and 6 rows from its first row. Starting from rest,
+// accelerate the pins upwards at `lift` while gravity accelerates the cloth downwards
+// at `weight`. Match the air velocity to the previous step's pin velocity so drag
+// damps oscillations and vanishes once the sheet follows the pins.
+// To limit rounding, start the pins 4 × `lift` below the origin and finish the same
+// distance above it. Average the force over the last quarter of the 4 seconds.
 fn drag_sheet(lift: f32, weight: f32, ctx: WorkgroupContext) -> Dragged {
     let dt = 1.0 / 240.0;
     let material = ClothMaterial(1.0, 1e-4, 1e3, 1e3);
@@ -378,8 +381,8 @@ fn drag_sheet(lift: f32, weight: f32, ctx: WorkgroupContext) -> Dragged {
     return result;
 }
 
-// The 24 points weigh 24 × 0.01 × 9.8 = 2.352. Each of the four pins carries one column of 6
-// points, which weighs 0.588.
+// The 24 points have a combined weight of 24 × 0.01 × 9.8 = 2.352. Each of the four
+// pins supports one column of 6 points, giving a downward force of 2.352 / 4 = 0.588.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 159u)
 fn test_cloth_pull_of_a_hanging_sheet(ctx: WorkgroupContext) -> vec3<bool> {
@@ -391,9 +394,10 @@ fn test_cloth_pull_of_a_hanging_sheet(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// Speeding up at 1 adds to the weight of the whole sheet, including the pinned row: the pull
-// is 0.24 × (9.8 + 1) = 2.592. Leaving out the pinned points' own share would lose a sixth
-// of it. In the last step, the sheet moves at 4 - 0.5 / 240 = 3.9979.
+// An upward acceleration of 1 increases the downward pull to 0.24 × (9.8 + 1) = 2.592,
+// or 0.648 per pin. Omitting the pinned row would lose a sixth of the total. The
+// average velocity over the last step equals the velocity halfway through that step,
+// 4 - 0.5 / 240 = 3.9979.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 159u)
 fn test_cloth_pull_of_a_sheet_that_speeds_up(ctx: WorkgroupContext) -> vec3<bool> {
@@ -405,9 +409,10 @@ fn test_cloth_pull_of_a_sheet_that_speeds_up(ctx: WorkgroupContext) -> vec3<bool
     );
 }
 
-// A flat sheet and its pins drift at a steady velocity without wind or weight, so nothing
-// pulls. If the pins started from rest in the first step, stopping their share of the cloth
-// would take a force of 0.01 × 2 × 64 / 4 = 0.32 on each, averaged over the 4 steps.
+// With no wind or gravity, the flat sheet and pins drift together at constant velocity.
+// The pull should be zero. If the solver treated the pins as initially at rest, it
+// would count a change of 2 in x velocity for mass 0.01 at each pin. Over 4 steps
+// of 1 / 64 seconds, that would give a spurious force of 0.01 × 2 × 64 / 4 = 0.32.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 159u)
 fn test_cloth_pull_of_a_drifting_sheet(ctx: WorkgroupContext) -> vec2<bool> {
