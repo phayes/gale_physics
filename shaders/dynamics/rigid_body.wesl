@@ -74,7 +74,8 @@
 //! the body's three moments of inertia.
 //!
 //! Within these limits, the energy of a freely tumbling body changes by less than about 1% in
-//! 1200 steps. At half the limit it lasts more than ten times as long. Far beyond the limit the
+//! 1200 steps, for bodies up to 100 times as long as they are thick. Shorter steps help up to a
+//! point: rounding alone can change the energy by about 1% in 5000 steps. Far beyond the limit the
 //! energy can explode.
 //!
 //! These limits hold for moments of inertia that a real object can have: none is larger than the
@@ -83,9 +84,10 @@
 //! ### Limits
 //!
 //! - Keep bodies near the origin. `rigid_correct_3d` divides the rounding of a position by `dt`.
-//!   At 1000 m from the origin with steps of 1/480 s, this can change a velocity by 0.03 m/s.
+//!   At 1000 m from the origin with steps of 1/480 s, velocities then change in jumps of 0.03 m/s.
 //! - Keep all inputs, and the torques, turns, velocities, momenta and inverse masses that they
-//!   lead to, below 2^60 in magnitude.
+//!   lead to, below 2^60 in magnitude. Those that aren't zero must be above 2^-60. This includes
+//!   the cross product of an offset and a direction.
 
 import nibe_gpu::transforms::quaternion::{
     quat_apply_rotation_vector,
@@ -172,7 +174,7 @@ public fn rigid_load_add_3d(a: RigidLoad_3d, b: RigidLoad_3d) -> RigidLoad_3d {
 /// A body with an inverse mass of zero ignores forces and `acceleration`. One with an inverse
 /// inertia of zero ignores torques. Such a body keeps its velocity or spin.
 ///
-/// `dt` must be nonnegative. See the module introduction for the longest step, and for the moments
+/// `dt` must be nonnegative. Without a step (zero), only rounding changes the state. See the module introduction for the longest step, and for the moments
 /// of inertia it applies to.
 @must_use
 public fn rigid_step_3d(
@@ -315,7 +317,7 @@ public fn rigid_push_3d(pose: RigidPose_3d, body: RigidBody_3d, offset: vec3f, p
 /// body turns by its inverse moment of inertia times `twist`, in radians.
 ///
 /// A large turn comes out smaller, which keeps a strong correction from spinning the body around:
-/// 0.5 radians become 0.49, 1 radian becomes 0.93, and no correction reaches half a turn. Repeat
+/// 0.5 radians become 0.49, 1 radian becomes 0.93, and no correction exceeds half a turn. Repeat
 /// the correction to turn further.
 @must_use
 public fn rigid_turn_3d(pose: RigidPose_3d, body: RigidBody_3d, twist: vec3f) -> RigidPose_3d {
