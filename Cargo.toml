@@ -12,12 +12,12 @@ publish = false
 wesl-core = "0.1.0"
 # The generated Rust refers to both shader packages. Keep these versions
 # identical to the ones in build-dependencies.
-nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "0d1e6ceb31417ad9ad2a31e7269936f64a0383d7" }
+nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "0c8f190d354e4d243151ba8abeee40ecc123d960" }
 workgroup = "0.1"
 
 [build-dependencies]
 wesl = { version = "=0.6.0", features = ["package"] }
-nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "0d1e6ceb31417ad9ad2a31e7269936f64a0383d7" }
+nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "0c8f190d354e4d243151ba8abeee40ecc123d960" }
 workgroup = "0.1"
 
 [[example]]
