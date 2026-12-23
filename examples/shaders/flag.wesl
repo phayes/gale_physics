@@ -4,9 +4,9 @@
 //! start with flat cloth. The demo flies one flag. The benchmark updates many flags at
 //! the same pole.
 //!
-//! When you create the pipeline, set `WORKGROUP_SIZE` to any size that your device allows, and
-//! `SCRATCH_SIZE` to 6 words per point plus 1 for every 32 points. The browser or other WebGPU
-//! implementation must support the WGSL language feature `unrestricted_pointer_parameters`.
+//! When you create the pipeline, set `WORKGROUP_SIZE` to at least 128, and `SCRATCH_SIZE` to 6
+//! words per point plus 1 for every 32 points. The browser or other WebGPU implementation must
+//! support the WGSL language feature `unrestricted_pointer_parameters`.
 
 import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d, plate_step};
@@ -51,6 +51,9 @@ const flag_size = vec2f(1.55, 0.75);
 const cloth_radius = 0.015;
 const steps_per_frame = 10u;
 
+// The most points one invocation updates, at the smallest workgroup size of 128.
+const points_per_invocation = 4u;
+
 // Each invocation starts at its own index and advances by `WORKGROUP_SIZE` points at a
 // time. This lets one workgroup update a flag with more points than invocations.
 @compute @workgroup_size(WORKGROUP_SIZE)
@@ -59,7 +62,9 @@ fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let dt = scene.dt / f32(steps_per_frame);
     let first = group.x * flag_columns * flag_rows;
 
-    // Lay out the flag from the zeroed buffer and pin the first column to the pole.
+    // Lay out the flag from the zeroed buffer and pin the first column to the pole. Sample the
+    // wind at each point's starting position and reuse it for all substeps in this frame.
+    var winds: array<vec3f, points_per_invocation>;
     var cloth = cloth_begin(flag_columns, flag_rows, cloth_rectangle(flag_size), ctx);
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
         var state = flag_points[first + point];
@@ -68,6 +73,7 @@ fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             let flat = cloth_flat_position(cloth, point);
             state.position = vec3f(flat.x, -flat.y, 0.0);
         }
+        winds[point / WORKGROUP_SIZE] = wind_velocity(flag_corner + state.position, scene.wind);
         cloth_store(cloth, point, state, point % flag_columns == 0u);
     }
     cloth_share_pins(cloth, ctx);
@@ -77,7 +83,7 @@ fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             // Wind pushes hardest when it hits the cloth head-on. If a fold leaves no
             // clear surface direction, apply drag alone.
             let state = cloth_load(cloth, point);
-            let wind = wind_velocity(flag_corner + state.position, scene.wind);
+            let wind = winds[point / WORKGROUP_SIZE];
             let normal = cloth_normal(cloth, point);
             var moved = plate_step(state, gravity, wind, normal, 12.0, 0.5, dt);
             if all(normal == vec3f(0.0)) {

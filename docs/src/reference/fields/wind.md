@@ -35,6 +35,12 @@ fn push(position: vec3f, wind: Wind) -> vec3f {
 }
 ```
 
+### Cost
+
+Sampling the wind is often the most expensive part of moving an object. When you split
+a frame into substeps, call `wind_velocity` once per object and reuse the result in
+every substep. The wind barely changes within a frame.
+
 ### Units
 
 Use seconds for time and one length unit for positions, distances and velocities.
