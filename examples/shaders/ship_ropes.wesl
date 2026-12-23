@@ -3,20 +3,20 @@
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
 import package::ship_state::{
     RopePoint,
-    bodies,
     cloth_points,
     first_cloth_body,
     hull_body,
     mirrored_hull,
     mounted,
+    pins,
+    pulls,
     rope_places,
     rope_points,
     scene,
     sheet_points,
     sheets,
     ship,
-    spar_count,
-    torn
+    wreck_of
 };
 
 // Return the rope attachment's position in ship coordinates. It can move with the hull, a spar
@@ -34,7 +34,14 @@ fn place_ropes(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= arrayLength(&rope_points) {
         return;
     }
-    let rope = rope_points[id.x];
+    var rope = rope_points[id.x];
+
+    // A rope that carries a sail along its edge follows the cloth. Where the sail tears off,
+    // return to the straight line between the rope's own ends.
+    if rope.pin != hull_body && rope.a == rope.b && pulls[rope.pin].w == 0.0 {
+        let pin = pins[rope.pin];
+        rope = RopePoint(pin.a_point, pin.a, pin.b_point, pin.b, vec3f(0.0), pin.share, rope.tether, hull_body);
+    }
     let start = held(rope.a, rope.a_point);
     let end = held(rope.b, rope.b_point);
     if !has_parted(rope) {
@@ -54,10 +61,31 @@ fn place_ropes(@builtin(global_invocation_id) id: vec3u) {
     rope_places[id.x] = vec4f(place, select(1.0, 2.0, is_second));
 }
 
-// A rope with no simulated tension breaks when either supporting spar tears free.
+// Simulated ropes break under tension. Ropes tied to sail corners break when the corner
+// tears free. Other ropes break when their ends are on separate pieces of the ship.
 fn has_parted(rope: RopePoint) -> bool {
     if rope.tether != hull_body {
         return ship.parted[rope.tether] == 1u;
     }
-    return (rope.a < spar_count && bodies[rope.a].broken == torn) || (rope.b < spar_count && bodies[rope.b].broken == torn);
+    if rope.pin != hull_body {
+        return pulls[rope.pin].w == 0.0;
+    }
+    return rope.a != rope.b && wreck_at(rope.a) != wreck_at(rope.b);
+}
+
+// Identify the piece of the ship carrying this end of the rope. For a sail, use the
+// first attachment that still holds. A sail with no attachments gets its own ID so
+// ropes between it and the ship break as it drifts away.
+fn wreck_at(body: u32) -> u32 {
+    if body < first_cloth_body || body >= mirrored_hull {
+        return wreck_of(body);
+    }
+    let index = (body - first_cloth_body) / sheet_points;
+    let sheet = sheets[index];
+    for (var pin = sheet.first_pin; pin < sheet.first_pin + sheet.pin_count; pin++) {
+        if pulls[pin].w != 0.0 {
+            return wreck_of(pins[pin].a);
+        }
+    }
+    return first_cloth_body + index;
 }

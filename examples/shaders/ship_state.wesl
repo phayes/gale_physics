@@ -45,10 +45,12 @@ public const mirrored_hull = 0xfffffffeu;
 /// First body index reserved for cloth points.
 public const first_cloth_body = 0x10000u;
 
-/// Maximum number of supporting ropes and number of passes for solving ropes and joints.
-/// Unused passes are empty.
-public const most_ropes = 96u;
-public const pass_count = 24u;
+/// Maximum number of ropes that can pull on the ship or its spars.
+public const most_ropes = 128u;
+
+/// Number of batches of ropes and joints. Each batch can be solved in parallel.
+/// Leave unused batches empty.
+public const pass_count = 32u;
 
 /// States of a joint. A limp joint keeps its two parts together but lets them swing. A torn one
 /// holds nothing.
@@ -210,6 +212,9 @@ public struct RopePoint {
     /// Index of the matching simulated rope in `tethers`, or `hull_body` if none. Both break
     /// together.
     tether: u32,
+    /// Index in `pins` of the sail corner this rope holds. Draw the rope as broken when
+    /// the corner tears free. Use `hull_body` if the rope holds no corner.
+    pin: u32,
 }
 
 @group(0) @binding(0) var<uniform> scene: OceanScene;
@@ -262,6 +267,24 @@ public fn mounted(body: u32, point: vec3f, is_now: bool) -> vec3f {
         return rigid_point_position_3d(bodies[body].now.pose, point);
     }
     return rigid_point_position_3d(bodies[body].before.pose, point);
+}
+
+/// Returns the first spar with a torn joint on the path from `body` to the hull, starting
+/// with `body` itself. Returns `hull_body` if the path is intact.
+///
+/// Pass a spar index or a hull attachment ID. Matching results mean the two attachments
+/// are on the same piece of the ship, even if that piece has broken away. Ropes do not
+/// count as joints.
+@must_use
+public fn wreck_of(body: u32) -> u32 {
+    var spar = body;
+    for (var i = 0; i < 4 && spar < spar_count; i++) {
+        if bodies[spar].broken == torn {
+            return spar;
+        }
+        spar = bodies[spar].below;
+    }
+    return hull_body;
 }
 
 /// Returns the attachment position in ship coordinates for a fully raised sail.

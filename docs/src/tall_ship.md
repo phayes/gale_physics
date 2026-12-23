@@ -96,7 +96,11 @@ Start with 480 steps per second. For ropes that hang loose, use
 Gale reports how hard each part is loaded, and your application decides what breaks. See
 [Let things break](reference/effects/rigging.md#let-things-break).
 
-- **Ropes** part when they stretch too far.
+- **Ropes** part when they stretch too far. Until then, a yard that falls overboard drags behind the
+  ship on its braces, the ropes that turned it, and pulls her round. Leave braces slack while the
+  yard is in place, because its joint already holds it.
+- **Ropes that you only draw** need a rule too, or they stretch for ever. The demo breaks one when
+  the parts at its two ends come away from each other.
 - **Masts** snap when they bend too far. **Yards** snap when the torque in their joint is too
   great. The broken part hangs on at first, and tears off if the pull on it grows too strong.
 - **Sails** rip away from a point that pulls too hard.
@@ -120,7 +124,7 @@ The demo runs these passes in order:
 5. Place the ropes.
 6. Draw the sea, the ship and her ropes.
 
-The demo simulates the hull, 26 masts, yards and other poles, 85 ropes, 20 sails and 4 flags. The
+The demo simulates the hull, 26 masts, yards and other poles, 109 ropes, 20 sails and 4 flags. The
 other ropes follow the parts they are tied to and are only drawn. The bow wave and the wake are
 drawn onto the water, so they do not rock the ship.
 

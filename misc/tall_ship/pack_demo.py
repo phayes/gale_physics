@@ -33,7 +33,7 @@ CLOTH = 0x10000
 RUDDER, WHEEL = 26, 27
 CLOTH_POINTS = 512
 SAILS, SHEETS = 20, 24
-MOST_ROPES, PASSES = 96, 24
+MOST_ROPES, PASSES = 128, 32
 
 # Match `rod_words` in `ship_sails.wesl`.
 MOST_RODS = 8 * 32
@@ -58,6 +58,9 @@ SAIL_STRENGTH = 4.5e4
 # pulleys.
 ROPE_STIFFNESS = 6e8
 STAY_STIFFNESS = 1.5e9
+# Yard angles in radians. The first is the trim control's limit. The second is the
+# reference angle used in `ship_float.wesl` to scale each yard's turn.
+WIDEST_TRIM, MODELLED_TRIM = 0.663, 0.5585
 
 MASTS = [f"Mast_{mast}_{part}" for mast in ("Fore", "Main", "Mizzen") for part in ("Lower", "Topmast", "Topgallant")]
 YARDS = [
@@ -241,6 +244,8 @@ class Ship:
         # `pack_tethers` maps rope names to buffer indices for mast support and sail
         # collisions.
         self.tethers, self.solid_ropes = {}, {}
+        # Map each held cloth point's body ID to the pin that secures it.
+        self.pins = {}
         self.deadeye_bodies = {}
         for rope in data["ropes"]:
             if rope["start"]["object"].startswith("Deadeyes"):
@@ -457,25 +462,55 @@ def pack_joints(pack, ship, joints):
     return passes
 
 
-def pack_tethers(pack, ship):
-    """Pack the ropes that support the masts and those that sails can touch.
+def path_length(points):
+    return sum(np.linalg.norm(b - a) for a, b in zip(points, points[1:]))
 
-    Combine parallel support ropes on the same side into at most two groups
-    per pair of bodies. Each group keeps the total cross-sectional area of
-    its ropes, so fewer ropes need to be solved in sequence.
+
+def longest_brace(ship, joints, yard, points):
+    """Estimate the length in metres a brace needs for the yard to turn its full range.
+
+    A brace is a rope that turns a yard, the pole that carries a square sail. List its
+    attachments in `points` in ship coordinates, starting at the yard. Only the first
+    point moves as the yard turns.
+    """
+    pivot = next(point for _, b, point, *_ in joints if b == yard)
+    axes = ship.spars[yard].axes
+    turned = np.arctan2(-axes[2, 0], axes[0, 0])
+    widest = WIDEST_TRIM * abs(turned) / MODELLED_TRIM
+    longest = 0.0
+    for angle in np.linspace(-widest, widest, 33) - turned:
+        across, along = np.cos(angle), np.sin(angle)
+        turn = np.array([[across, 0, along], [0, 1, 0], [-along, 0, across]])
+        longest = max(longest, path_length([pivot + turn @ (points[0] - pivot), *points[1:]]))
+    return longest
+
+
+def pack_tethers(pack, ship, joints):
+    """Pack the ropes that support the masts and the braces that turn the yards.
+
+    Braces have enough slack for the yards to turn freely. If a yard breaks away and
+    drifts far enough to pull a brace tight, the ship can tow it.
+
+    Several parallel ropes can share the load as one simulated rope. Keep separate
+    paths for the ropes that sails can touch.
     """
     ropes, shrouds, solid = [], {}, []
     for rope in ship.data["ropes"]:
         ends = [rope["start"]] + rope["via"] + [rope["end"]]
         points = [np.array(end["position"]) - ship.origin for end in ends]
         mounts = [ship.mount(end["object"], point) for end, point in zip(ends, points)]
+        if "Brace" in rope["object"]:
+            # Leave 5% extra slack so the masts can lean without pulling the brace tight.
+            rest = 1.05 * longest_brace(ship, joints, mounts[0][1], points)
+            ropes.append((mounts, rest, rope["radius"], [rope["object"]]))
+            continue
         if rope["kind"] != "standing" or len({body for _, body in mounts}) < 2 or "Slings" in rope["object"]:
             continue
         if "Shroud" in rope["object"] or "Backstay" in rope["object"]:
             key = tuple(body for _, body in mounts) + (points[0][0] > 0,)
             shrouds.setdefault(key, []).append((points, rope["radius"], rope["object"]))
         else:
-            ropes.append((mounts, points, rope["radius"], [rope["object"]]))
+            ropes.append((mounts, 0.999 * path_length(points), rope["radius"], [rope["object"]]))
 
         # Keep separate collision shapes for individual ropes within reach of a sail, even when
         # several ropes share the load in the simulation.
@@ -486,19 +521,18 @@ def pack_tethers(pack, ship):
         for part in filter(None, (group[:half], group[half:])):
             middle = [np.mean([points[end] for points, *_ in part], axis=0) for end in (0, 1)]
             mounts = [ship.on_body(body, point) for body, point in zip((first, second), middle)]
-            ropes.append((mounts, middle, np.sqrt(sum(radius**2 for _, radius, _ in part)), [name for *_, name in part]))
+            ropes.append((mounts, 0.999 * path_length(middle), np.sqrt(sum(radius**2 for _, radius, _ in part)), [name for *_, name in part]))
 
     out, passes = bytearray(), []
     first = 0
     for members in order_passes([[body for _, body in mounts] for mounts, *_ in ropes]):
         passes.append((first, len(members), 0, 0))
         for number, member in enumerate(members, first):
-            mounts, points, radius, names = ropes[member]
+            mounts, rest, radius, names = ropes[member]
             ship.tethers.update((name, number) for name in names)
             for point, body in mounts + [(np.zeros(3), HULL)] * (5 - len(mounts)):
                 out += point_words(point, body)
-            length = sum(np.linalg.norm(b - a) for a, b in zip(points, points[1:]))
-            out += struct.pack("<I2fI", len(mounts), 0.999 * length, length / (STAY_STIFFNESS * np.pi * radius**2), 0)
+            out += struct.pack("<I2fI", len(mounts), rest, rest / (STAY_STIFFNESS * np.pi * radius**2), 0)
         first += len(members)
     assert first <= MOST_ROPES
     pack.add("tethers", out, 96)
@@ -529,6 +563,7 @@ def pack_sheets(pack, ship):
         held = sorted(i + columns * j for i, j in sheet["held_points"])
         first = pin_count
         pin_of = {point: first + number for number, point in enumerate(held)}
+        ship.pins.update((CLOTH + CLOTH_POINTS * index + point, pin) for point, pin in pin_of.items())
         pin_count += len(held)
         for point in held:
             # Choose where each point gathers when the sail folds up to a yard, down to a
@@ -629,10 +664,10 @@ def pack_ropes(pack, ship):
     points, segments = bytearray(), bytearray()
     count = 0
 
-    def add(ends, share, deviation, tether):
+    def add(ends, share, deviation, tether, pin=HULL):
         nonlocal points, count
         points += point_words(*ends[0]) + point_words(*ends[1]) + struct.pack("<4f", *deviation, share)
-        points += struct.pack("<4I", tether, 0, 0, 0)
+        points += struct.pack("<4I", tether, pin, 0, 0)
         count += 1
 
     def link(radius, colour):
@@ -652,8 +687,8 @@ def pack_ropes(pack, ship):
             ends = [ship.mount(rope[end]["object"], line[i]) for end, i in (("start", 0), ("end", -1))]
             edge = [(np.zeros(3), CLOTH + CLOTH_POINTS * index + columns * row) for row in reversed(range(rows))]
             for number, held in enumerate([ends[0], *edge, ends[1]]):
-                # A broken support rope stays with the sail and comes loose at the lower end.
-                add([held, held], float(number > len(edge)), np.zeros(3), tether)
+                # Where the sail tears off, `place_ropes` puts the point back on the rope's own line.
+                add([held, held], float(number > len(edge)), np.zeros(3), tether, ship.pins.get(held[1], HULL))
                 if number:
                     link(rope["radius"], colour)
             continue
@@ -667,6 +702,12 @@ def pack_ropes(pack, ship):
             ends =[ship.mount(start["object"], span[0]), ship.mount(end["object"], span[-1])]
             if "Sheet" in rope["object"] and rope["object"].endswith("Staysail_Starboard") or "Jib_Starboard" in rope["object"]:
                 ends = [(point, HULL_MIRRORED if body == HULL else body) for point, body in ends]
+
+            # If this span starts at a sail corner, use its pin to tell when the
+            # corner tears free.
+            pin = HULL
+            if any(word in rope["object"] for word in ("Sheet", "Tack", "Halyard", "Outhaul")):
+                pin = ship.pins.get(ends[0][1], HULL)
             travelled = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(span, axis=0), axis=1))])
             for number, (point, share) in enumerate(zip(span, travelled / travelled[-1])):
                 deviation = point - (span[0] + share * (span[-1] - span[0]))
@@ -675,7 +716,7 @@ def pack_ropes(pack, ship):
                     on_sail = ship.mount(start["object"], point)
                     add([on_sail, on_sail], 0.0, np.zeros(3), tether)
                 else:
-                    add(ends, share, deviation, tether)
+                    add(ends, share, deviation, tether, pin)
                 if number:
                     link(rope["radius"], colour)
 
@@ -961,7 +1002,7 @@ def main():
     pack = Pack()
     joints = join_spars(ship)
     pack_bodies(pack, ship, joints)
-    passes = pack_tethers(pack, ship) + pack_joints(pack, ship, joints)
+    passes = pack_tethers(pack, ship, joints) + pack_joints(pack, ship, joints)
     assert len(passes) <= PASSES and all(max(ropes, held) <= 64 for _, ropes, _, held in passes)
     padded = passes + [(0, 0, 0, 0)] * (PASSES - len(passes))
     pack.add("passes", b"".join(struct.pack("<4I", *entry) for entry in padded), 16)

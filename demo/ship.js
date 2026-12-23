@@ -18,7 +18,7 @@ const SHADOW_SIZE = 2048;
 // Number of force exchanges per frame between sails and spars. Match `ship_state.wesl`.
 const EXCHANGES = 2;
 const SPARS = 26;
-const SHIP_BYTES = 880;
+const SHIP_BYTES = 1008;
 const FIRST_SET = 72;
 const LAST_SET = 120;
 
@@ -268,7 +268,8 @@ async function main() {
     at(7, stored.joints), at(8, stored.hull_widths), at(9, passes), at(12, missing), at(13, stored.tethers),
   ]);
   const ropesGroup = group(placeRopes, [
-    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(10, stored.rope_points), at(11, places),
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(5, stored.pins), at(6, pulls),
+    at(10, stored.rope_points), at(11, places),
   ]);
   const cameraGroups = displacements.map((displacement) => group(placeCamera, [sceneBuffer, viewBuffer, displacement, shipBuffer]));
   const foamGroups = [0, 1].map((now) => group(stepFoam, [

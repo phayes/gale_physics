@@ -59,7 +59,8 @@ import package::ship_state::{
     solid_ropes,
     spar_count,
     square_sail,
-    triangular_sail
+    triangular_sail,
+    wreck_of
 };
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_report_exhaustion;
@@ -392,7 +393,8 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             cloth_points[base + point].touched = touched[own];
 
             // Record the pull on the attachment. Release it if the force exceeds its strength
-            // or its supporting rope breaks.
+            // or its supporting rope breaks. A corner held by ropes from the hull also comes
+            // loose when its yard breaks away.
             let held_by = cloth_points[base + point].pin;
             if held_by != hull_body {
                 var pull = tensions[own];
@@ -401,7 +403,9 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
                 }
                 let pin = pins[held_by];
                 pulls[held_by] = vec4f(pull, 1.0);
-                if length(pull) > pin.strength || (pin.stay != hull_body && ship.parted[pin.stay] == 1u) {
+                let has_lost_stay = pin.stay != hull_body && ship.parted[pin.stay] == 1u;
+                let has_left_hull = pin.load_hull == 1u && wreck_of(pin.a) != hull_body;
+                if length(pull) > pin.strength || has_lost_stay || has_left_hull {
                     cloth_points[base + point].pin = hull_body;
                     pulls[held_by].w = 0.0;
                 }
