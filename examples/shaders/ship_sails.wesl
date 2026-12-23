@@ -399,7 +399,7 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
                 pulls[held_by] = vec4f(pull, 1.0);
                 if length(pull) > pin.strength || (pin.stay != hull_body && ship.parted[pin.stay] == 1u) {
                     cloth_points[base + point].pin = hull_body;
-                    pulls[held_by] = vec4f(0.0);
+                    pulls[held_by].w = 0.0;
                 }
             }
         }

@@ -368,12 +368,13 @@ public fn contact_project_rigid_3d(
     let response = rigid_inverse_mass_matrix_3d(state.pose, body, offset);
     if stopped > 0.0 {
         // Try a push that also stops all sliding. If it needs more friction than there is, let the
-        // point slide and use as much as there is in the same direction. This never adds energy.
+        // point slide and use as much as there is in the same direction. Friction straight against
+        // the slide could throw the point back instead.
         push = positive_definite_solve_3x3(response, stopped * surface.normal - sliding);
         let pressure = dot(push, surface.normal);
         let grip = push - pressure * surface.normal;
         if length(grip) > friction * pressure {
-            let direction = surface.normal + friction * grip / length(grip);
+            let direction = surface.normal + friction * grip / max(length(grip), 1e-30);
             push = stopped / dot(surface.normal, response * direction) * direction;
         }
     }

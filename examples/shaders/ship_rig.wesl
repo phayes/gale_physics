@@ -319,6 +319,11 @@ fn move_rig(ctx: WorkgroupContext) {
                 ship.parted[rope] = 1u;
             }
         }
+
+        // A sail that has ripped off a pin pulls on it one last time.
+        for (var i = ctx.index; i < arrayLength(&pins); i += WORKGROUP_SIZE) {
+            pulls[i] *= pulls[i].w;
+        }
         if ctx.index == 0u {
             let part = scene.dt / f32(exchanges);
             ship.rig_load = rigid_load_add_3d(ship.rig_load, RigidLoad_3d(part * total.force, part * total.torque));

@@ -34,7 +34,7 @@ import workgroup::scratch::{scratch_max_missing, scratch_report_exhaustion};
 const step_count = 8u;
 
 // Largest `pass_count`.
-const most_passes = 32u;
+const most_passes = 64u;
 
 struct Rig {
     gravity: vec3f,
