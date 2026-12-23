@@ -223,7 +223,7 @@ async function main() {
     compute(sails, 'move_sheet', 'auto', constants.ship_sails),
     compute(rig, 'move_rig', 'auto', constants.ship_rig),
     compute(ropes, 'place_ropes'),
-    compute(camera, 'place_camera', 'auto', { bow: 1, target_height: 15, turn_seconds: 5, heave_seconds: 2.5, clearance: 2.5 }),
+    compute(camera, 'place_camera', 'auto', { bow: 1, target_height: 19, turn_seconds: 5, heave_seconds: 2.5, clearance: 2.5 }),
     compute(foam, 'step_ship_foam'),
     render(seaDraw, [seaLayout], 'sky_vertex', 'paint_sky', { depthCompare: 'always', depthWriteEnabled: false }),
     render(seaDraw, [seaLayout], 'water_vertex', 'paint_water'),
@@ -299,7 +299,8 @@ async function main() {
   };
   controls.addEventListener('input', showWind);
   showWind();
-  const look = { yaw: 2.35, pitch: 0.07, distance: 78 };
+  // Start further away in a narrow window, so that the whole ship fits.
+  const look = { yaw: 2.35, pitch: 0.07, distance: limit((130 * canvas.clientHeight) / Math.max(canvas.clientWidth, 1), 98, 150) };
   orbit(canvas, look, { nearest: 16, furthest: 300, lowest: -0.17 });
 
   // Match the field order of `OceanScene` in `ocean_scene.wesl`.

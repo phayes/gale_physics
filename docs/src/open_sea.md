@@ -68,33 +68,7 @@ each box, add up the loads and call
 When you draw the water, leave out the part inside the hull. Otherwise, waves show through the
 deck.
 
-## Rig a ship
-
-[`effects::rigging`](reference/effects/rigging.md) simulates masts and yards as stiff poles, held
-together by joints and taut ropes. One workgroup simulates the rigging of one ship.
-
-- **Measure everything from the hull.** Give the poles' positions from the hull's centre of mass,
-  along the hull's axes. Work out how the hull's motion feels on board with
-  [`moving_frame_3d`](reference/dynamics/moving_frame.md#moving_frame_3d).
-- **Push the yards with the sails.** Simulate each sail as cloth and
-  [pass its pull on to the yard](connected_objects.md#let-a-sail-push-its-yard). Without simulated
-  sails, add up the wind's force on each sail and use that as the load instead. Never add both.
-- **Let the ropes hold up the masts.** Each has a length and a little stretch. Remove a stay,
-  and the mast leans.
-- **Work out the order once.** Ropes and joints on the same pole must be solved one after another.
-  The example
-  [`build_rigging.rs`](https://github.com/phayes/gale_physics/tree/master/examples/build_rigging.rs)
-  sorts them for a mast with four yards and 61 ropes, and fills the buffers.
-- **Push the hull with the rigging.** Turn the load that comes back into the scene and add it to
-  the hull's other loads in its next step. If the hull's mass includes the masts, first subtract
-  [`moving_frame_rigid_load_3d`](reference/dynamics/moving_frame.md#moving_frame_rigid_load_3d) for
-  each pole.
-
-The wind, the poles, the hull's motion and the load can all stay in GPU buffers. Later passes can
-then draw the masts and move the hull without waiting for the CPU.
-
-Start with 480 steps per second. For ropes that hang loose, use
-[`effects::rope`](reference/effects/rope.md).
+To give a boat masts and sails, continue with [Tall ship](tall_ship.md).
 
 The [example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders) whose
 names start with `ocean_` hold the whole demo.

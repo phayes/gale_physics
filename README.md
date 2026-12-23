@@ -14,8 +14,9 @@ application keeps control of the buffers, dispatches and rendering.
 Effects react to gameplay objects, but never push back on them. If you need
 gameplay physics, use an engine such as Rapier or Jolt.
 
-**[Explore a windy meadow](https://phayes.github.io/gale_physics/demo/)** or
-**[steer a boat through a storm](https://phayes.github.io/gale_physics/demo/ocean.html)** in a
+**[Explore a windy meadow](https://phayes.github.io/gale_physics/demo/)**,
+**[steer a boat through a storm](https://phayes.github.io/gale_physics/demo/ocean.html)** or
+**[watch a tall ship sail](https://phayes.github.io/gale_physics/demo/ship.html)** in a
 browser with WebGPU.
 
 **Status:** early development. Expect breaking changes.
@@ -32,6 +33,8 @@ browser with WebGPU.
   effects that belong to a place, and grids that follow the player.
 - [Open sea](https://phayes.github.io/gale_physics/open_sea.html):
   waves to the horizon, and boats that float on them.
+- [Tall ship](https://phayes.github.io/gale_physics/tall_ship.html):
+  masts, ropes and sails that drive a ship through the waves.
 - [Smoke and fire](https://phayes.github.io/gale_physics/smoke_and_fire.html):
   how to build and draw a campfire.
 - Reference: [collision](https://phayes.github.io/gale_physics/reference/collision.html),
@@ -69,9 +72,10 @@ not tested.
 [`examples/shaders/`](examples/shaders) holds complete compute shaders for grass,
 leaves, rain, hair, ferns, a tree with a rope swing, a flag, a pond, snow, a rock and a
 campfire that share a scene with one moving shape. Another set, whose names start with
-`ocean_`, makes open sea with a boat and barrels. The
-[meadow](https://phayes.github.io/gale_physics/demo/) and
-[ocean](https://phayes.github.io/gale_physics/demo/ocean.html) demos run them in a browser
+`ocean_`, makes open sea with a boat and barrels. Those that start with `ship_` sail a tall
+ship on the same sea. The [meadow](https://phayes.github.io/gale_physics/demo/),
+[ocean](https://phayes.github.io/gale_physics/demo/ocean.html) and
+[tall ship](https://phayes.github.io/gale_physics/demo/ship.html) demos run them in a browser
 that supports WebGPU. To run them from your own checkout:
 
 ```sh
@@ -79,7 +83,8 @@ cargo run --example link_demo
 python3 -m http.server 4180 --bind 127.0.0.1 --directory demo
 ```
 
-Then open <http://localhost:4180> or <http://localhost:4180/ocean.html>. To time the effects on your GPU, open
+Then open <http://localhost:4180>, <http://localhost:4180/ocean.html> or
+<http://localhost:4180/ship.html>. To time the effects on your GPU, open
 <http://localhost:4180/benchmark.html> while nothing else is using it.
 
 ## Develop

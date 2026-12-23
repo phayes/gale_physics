@@ -75,6 +75,7 @@ fn main() -> Result<()> {
          - [Ropes, cloth and plants](connected_objects.md)\n\
          - [Water, tracks and fields of grass](grids.md)\n\
          - [Open sea](open_sea.md)\n\
+         - [Tall ship](tall_ship.md)\n\
          - [Smoke and fire](smoke_and_fire.md)\n\n# WESL reference\n\n"
     );
     let mut pages = BTreeMap::new();

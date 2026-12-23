@@ -8,6 +8,7 @@
 - [Ropes, cloth and plants](connected_objects.md)
 - [Water, tracks and fields of grass](grids.md)
 - [Open sea](open_sea.md)
+- [Tall ship](tall_ship.md)
 - [Smoke and fire](smoke_and_fire.md)
 
 # WESL reference

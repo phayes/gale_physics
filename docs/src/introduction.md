@@ -83,7 +83,8 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 [Building a frame](building_a_frame.md) explains units, the order of the steps in
 a frame, and what limits the length of a step.
 [Water, tracks and fields of grass](grids.md) explains effects that belong to a place.
-[Open sea](open_sea.md) shows how to float a boat on waves, and
+[Open sea](open_sea.md) shows how to float a boat on waves,
+[Tall ship](tall_ship.md) how to give her masts and sails, and
 [Smoke and fire](smoke_and_fire.md) how to build a campfire.
 The [example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders)
 put everything together: grass, leaves, rain, hair, ferns, a tree with a rope swing, a flag,
