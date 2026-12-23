@@ -91,16 +91,28 @@ fn break_joint(rigging: Rigging, joint: RiggingJoint, held: vec2f, seconds: f32)
     }
 }
 
-// Returns whether a spar or anything that carries it has broken.
-fn is_loose(spar: u32) -> bool {
+// Returns the worst state of the joints between a spar and the hull: `whole`, `limp` or `torn`.
+fn hold_on(spar: u32) -> u32 {
+    var worst = whole;
     var body = spar;
     for (var i = 0; i < 4 && body < spar_count; i++) {
-        if bodies[body].broken != whole {
-            return true;
-        }
+        worst = max(worst, bodies[body].broken);
         body = bodies[body].below;
     }
-    return false;
+    return worst;
+}
+
+// Returns the share of a spar's fastenings that still hold their sail.
+fn sails_left(spar: u32) -> f32 {
+    var all_pins = 0.0;
+    var holding = 0.0;
+    for (var i = 0u; i < arrayLength(&pins); i++) {
+        if pins[i].a == spar || pins[i].b == spar {
+            all_pins += 1.0;
+            holding += pulls[i].w;
+        }
+    }
+    return holding / max(all_pins, 1.0);
 }
 
 // Returns the push of the sea on a spar about its centre, along the ship's axes. Leave out the
@@ -130,8 +142,8 @@ fn land(rigging: Rigging, spar: u32, dt: f32) -> RigidLoad_3d {
     let body = bodies[spar];
     var load = RigidLoad_3d();
 
-    // The end of a mast at its joint stands inside the ship or another mast.
-    for (var i = select(0u, 1u, body.kind == 5u); i < 3u; i++) {
+    // Until a mast tears off, its foot stands inside the ship or another mast.
+    for (var i = select(0u, 1u, body.kind == 5u && body.broken != torn); i < 3u; i++) {
         let point = mix(body.start, body.end, 0.5 * f32(i));
         let place = rigid_point_position_3d(rigging_load(rigging, spar).pose, point);
         let contact = RiggingContact(point, spar, body.radius, friction, max_correction);
@@ -200,27 +212,28 @@ fn move_rig(ctx: WorkgroupContext) {
 
     let rigging = rigging_begin(spar_count, ctx);
     var pull = RigidLoad_3d();
-    var loose = false;
+    var state = whole;
     var damping = RiggingDamping(0.5, 1.0);
     if ctx.index <= spar_count {
         pull = sail_load(ctx.index);
     }
     if is_spar {
         pull = rigid_load_add_3d(pull, bodies[ctx.index].press);
-        loose = is_loose(ctx.index);
+        state = hold_on(ctx.index);
         var mass = bodies[ctx.index].mass;
-        if loose {
+        if state != whole {
             // The sails pull one exchange late, which would shake a spar lighter than its sail. Let
-            // it carry their mass too.
-            let lighter = 1.0 / (1.0 + bodies[ctx.index].canvas);
-            mass = RigidBody_3d(lighter * mass.inverse_inertia, lighter * mass.inverse_mass);
+            // it carry their mass too, but not their weight, which is part of their pull.
+            let canvas = bodies[ctx.index].canvas * sails_left(ctx.index);
+            pull.force -= canvas / mass.inverse_mass * frame.gravity;
+            mass = RigidBody_3d(mass.inverse_inertia / (1.0 + canvas), mass.inverse_mass / (1.0 + canvas));
 
             // A sail that turns a loose spar about its own length only winds itself up on it.
             let length_axis = normalize(bodies[ctx.index].end - bodies[ctx.index].start);
             let along = quat_rotate(bodies[ctx.index].now.pose.orientation, length_axis);
             pull.torque -= dot(pull.torque, along) * along;
         }
-        if bodies[ctx.index].broken == torn {
+        if state == torn {
             // The ship no longer carries it along.
             damping.velocity = 0.0;
         }
@@ -234,7 +247,7 @@ fn move_rig(ctx: WorkgroupContext) {
         workgroupBarrier();
         if is_spar {
             var push = pull;
-            if loose {
+            if state != whole {
                 push = rigid_load_add_3d(push, sea_load(ctx.index, rigging_load(rigging, ctx.index)));
             }
             rigging_move(rigging, ctx.index, push, frame, damping, dt);
@@ -266,7 +279,7 @@ fn move_rig(ctx: WorkgroupContext) {
             }
             workgroupBarrier();
         }
-        if loose {
+        if state != whole {
             load = rigid_load_add_3d(load, land(rigging, ctx.index, dt));
         }
     }
@@ -278,7 +291,7 @@ fn move_rig(ctx: WorkgroupContext) {
     if ctx.index == spar_count {
         share = rigid_load_add_3d(share, pull);
     }
-    if is_spar && bodies[ctx.index].broken != torn {
+    if is_spar && state != torn {
         let along = moving_frame_rigid_load_3d(rigging_load(rigging, ctx.index), bodies[ctx.index].mass, frame);
         share = rigid_load_add_3d(share, RigidLoad_3d(-along.force, -along.torque));
     }

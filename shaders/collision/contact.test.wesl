@@ -561,6 +561,27 @@ fn test_contact_rigid_log_on_slope() -> vec2<bool> {
     return vec2(abs(log_down(0.9)) <= 0.02, abs(log_down(0.5) - 1.96) <= 0.05);
 }
 
+// A 1 kg body strikes at 1 m/s while its lowest point, 1 m below its centre, slides at 1 m/s along
+// both x and z. It turns 64 times more easily about x, so that point gives 1 + 1 = 2 m per unit of
+// push along x and 1 + 64 = 65 along z. That makes (2 + 65) / 2 = 33.5 along the slide. Friction
+// of 0.4 would throw the point back and more than double the energy. It takes only a push of
+// 1 / 33.5 along x and along z to stop the slide in its own direction. The energy drops from 1.5
+// to 1.5 - 0.5 - 1 / 33.5 = 0.970149.
+@expects(vec3(true))
+fn test_contact_rigid_friction_never_adds_energy() -> vec3<bool> {
+    let dt = 1.0 / 1024.0;
+    let body = RigidBody_3d(vec3f(64.0, 1.0, 1.0), 1.0);
+    let start = RigidPose_3d(vec3f(0.0, 1.0, 0.0), vec4f(0.0, 0.0, 0.0, 1.0));
+    let striking = RigidState_3d(start, vec3f(1.0, -1.0, 1.0), vec3f(0.0));
+    let after = contact_project_rigid_3d(striking, body, vec3f(0.0), 1.0, ground_3d(1.0 - dt), 0.4, 0.0, dt).state;
+    let energy = 0.5 * (dot(after.velocity, after.velocity) + dot(after.spin, after.spin / body.inverse_inertia));
+    return vec3(
+        approx_eq_abs_vec3f(after.velocity, vec3f(0.970149, 0.0, 0.970149), 1e-3),
+        approx_eq_abs_vec3f(after.spin, vec3f(1.910448, 0.0, -0.029851), 5e-3),
+        abs(energy - 0.970149) <= 2e-3,
+    );
+}
+
 // Leave the body alone above the surface, with an unknown direction and when nothing can move it.
 @expects(vec3(true))
 fn test_contact_rigid_without_contact() -> vec3<bool> {
@@ -574,5 +595,5 @@ fn test_contact_rigid_without_contact() -> vec3<bool> {
 
 fn is_untouched(contact: RigidContact_3d, state: RigidState_3d) -> bool {
     return all(contact.push == vec3f(0.0)) && all(contact.state.pose.position == state.pose.position)
-        && all(contact.state.velocity == state.velocity) && all(contact.state.spin == state.spin);
+        && all(contact.state.pose.orientation == state.pose.orientation) && all(contact.state.velocity == state.velocity) && all(contact.state.spin == state.spin);
 }

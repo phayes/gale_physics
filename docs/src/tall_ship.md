@@ -20,7 +20,7 @@ You are the crew: trim the sails, steer, and take in sail before a storm breaks 
 - **Fore yards** and **Main yards** turn the sails. Swing them until the sails fill. If the wind
   gets in front of them, they press against the masts and stop her.
 - **Hold course** steers for you. Moving the rudder yourself turns it off.
-- **Sails** takes in the highest sails first.
+- **Sails** takes in part of every sail.
 
 To turn her through the wind, which sailors call tacking, start with the wind at 12 m/s from 295°
 and both sets of yards at −38°. Let her gather speed, then:
@@ -80,8 +80,7 @@ Start with 480 steps per second. For ropes that hang loose, use
 
 - **Tie the corners with springs.** A real sail hangs on ropes that stretch. If you hold its
   corners rigidly, a gust pulls on the masts with huge forces and the ship shakes herself apart.
-- **Shorten sails gradually.** Pull the cloth in towards its yard over a few seconds, highest
-  sails first. A ship with every sail set in a storm rolls far over and loses her masts.
+- **Shorten sails gradually.** Pull the cloth in towards its yard over a few seconds. A ship with every sail set in a storm rolls far over and loses her masts.
 - **Swap forces twice per frame.** Move the sails, then the rigging, then both again. The masts
   then answer to a gust sooner, and shake less.
 - **Stop the sails at the masts, yards and ropes.** Treat each as a capsule, a
@@ -103,8 +102,9 @@ Gale reports how hard each part is loaded, and your application decides what bre
   [`rigging_relax_contact`](reference/effects/rigging.md#rigging_relax_contact). Those that miss
   the ship float. In the demo, they don't hit each other.
 
-Average each load over about 0.05 seconds, or a single jolt breaks the ship. When a yard comes
-loose, add the mass of its canvas to it. Otherwise the sail can throw the light yard about.
+Average the load on each joint over about 0.05 seconds, or a single jolt breaks the ship. When a
+yard comes loose, add the mass of its canvas to it, but not the weight, which the sail's pull
+already includes. Otherwise the sail can throw the light yard about.
 
 ## Run a frame
 

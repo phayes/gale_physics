@@ -53,10 +53,10 @@ fn place_ropes(@builtin(global_invocation_id) id: vec3u) {
     rope_places[id.x] = vec4f(place, select(1.0, 2.0, is_second));
 }
 
-// A rope also parts when a spar that it is made fast to comes off.
+// A rope that is only drawn parts when a spar that it is made fast to comes off.
 fn has_parted(rope: RopePoint) -> bool {
-    if rope.tether != hull_body && ship.parted[rope.tether] == 1u {
-        return true;
+    if rope.tether != hull_body {
+        return ship.parted[rope.tether] == 1u;
     }
     return (rope.a < spar_count && bodies[rope.a].broken == torn) || (rope.b < spar_count && bodies[rope.b].broken == torn);
 }

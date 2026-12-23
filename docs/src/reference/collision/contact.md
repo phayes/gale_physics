@@ -295,7 +295,8 @@ Sample the surface again for each one, because the previous contact moved the bo
 
 The body stays as it is without overlap, with a zero normal or with a zero inverse mass.
 Removing overlap from earlier steps moves the body without changing its velocity, so a body
-that starts inside an object is not launched out of it.
+that starts inside an object is not launched out of it. A body that reaches the surface partway
+through a step keeps some of its speed towards it until the next step.
 
 Friction acts against sliding, with at most `friction` times the push along the normal. It
 holds a body still on a slope that isn't too steep for it.

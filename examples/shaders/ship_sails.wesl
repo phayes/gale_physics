@@ -278,19 +278,38 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         } else {
             // Find the spars and ropes that this point can reach. Leave out the stay that a
             // sail slides on, and the yard for the part of a sail that hangs right below it.
-            var ignored = spar_count + sheet.stay;
+            var ignored = hull_body;
+            if sheet.stay != hull_body {
+                ignored = spar_count + sheet.stay;
+            }
             if sheet.kind == square_sail && f32(point / sheet.columns) * hoisted < 2.0 {
                 ignored = pins[sheet.first_pin].a;
             }
+            var gaps = array<f32, near_rods>();
             for (var word = 0u; word < rod_words; word++) {
-                for (var bits = near[word]; bits != 0u && rod_counts[own] < near_rods; bits &= bits - 1u) {
+                for (var bits = near[word]; bits != 0u; bits &= bits - 1u) {
                     let i = 32u * word + countTrailingZeros(bits);
                     let rod = rod_at(i, sheet, false);
-                    let reach = near_distance + rod.radius;
-                    if i != ignored && segment_distance_squared_3d(stored.position, rod.start, rod.end) < reach * reach {
-                        rods[own][rod_counts[own]] = NearRod(i, rod, rod_at(i, sheet, true));
+                    let gap = sqrt(segment_distance_squared_3d(stored.position, rod.start, rod.end)) - rod.radius;
+                    if i == ignored || gap >= near_distance {
+                        continue;
+                    }
+
+                    // Once the list is full, replace the furthest one if this one is closer.
+                    var slot = rod_counts[own];
+                    if slot == near_rods {
+                        slot = 0u;
+                        for (var other = 1u; other < near_rods; other++) {
+                            slot = select(slot, other, gaps[other] > gaps[slot]);
+                        }
+                        if gap >= gaps[slot] {
+                            continue;
+                        }
+                    } else {
                         rod_counts[own]++;
                     }
+                    gaps[slot] = gap;
+                    rods[own][slot] = NearRod(i, rod, rod_at(i, sheet, true));
                 }
             }
         }
@@ -377,11 +396,11 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
                     pull = cloth_pull(cloth, material, point);
                 }
                 let pin = pins[held_by];
+                pulls[held_by] = vec4f(pull, 1.0);
                 if length(pull) > pin.strength || (pin.stay != hull_body && ship.parted[pin.stay] == 1u) {
                     cloth_points[base + point].pin = hull_body;
-                    pull = vec3f(0.0);
+                    pulls[held_by] = vec4f(0.0);
                 }
-                pulls[held_by] = vec4f(pull, 0.0);
             }
         }
     }

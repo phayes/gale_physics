@@ -214,6 +214,7 @@ public struct RopePoint {
 @group(0) @binding(3) var<storage, read_write> cloth_points: array<ClothPoint>;
 @group(0) @binding(4) var<storage, read> sheets: array<Sheet>;
 @group(0) @binding(5) var<storage, read> pins: array<Pin>;
+/// Force on each pin in newtons, along the ship's axes, and 1 while it holds its sail.
 @group(0) @binding(6) var<storage, read_write> pulls: array<vec4f>;
 @group(0) @binding(7) var<storage, read> joints: array<RiggingJoint>;
 @group(0) @binding(9) var<uniform> passes: array<RiggingPass, pass_count>;

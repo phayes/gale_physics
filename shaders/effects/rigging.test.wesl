@@ -567,6 +567,26 @@ fn test_rigging_contact_carries_the_weight(ctx: WorkgroupContext) -> vec4<bool> 
     );
 }
 
+// Strike a deck at 1 m/s with a point 2 m from the centre of a 3 kg log at x = 4. That point gives
+// 1 / 3 + 2 * 2 / 4 = 4 / 3 m per unit of push, so stopping it in 1 / 480 s takes 0.75 * 480 = 360 N.
+// The deck feels it at x = 6, as a torque of -2160 N m about the origin.
+@expects(true)
+@pipeline_override(SCRATCH_SIZE, 1041u)
+fn test_rigging_contact_pushes_where_it_touches(ctx: WorkgroupContext) -> bool {
+    let rigging = rigging_begin(1u, ctx);
+    var push = RigidLoad_3d();
+    if ctx.index == 0u {
+        var falling = still(vec3f(4.0, 1.0, 0.0), upright);
+        falling.velocity = vec3f(0.0, -1.0, 0.0);
+        rigging_store(rigging, 0u, falling, RigidBody_3d(1.0 / vec3f(0.1, 4.0, 4.0), 1.0 / 3.0));
+        let end = RiggingContact(vec3f(2.0, 0.0, 0.0), 0u, 0.1, 0.0, 0.0);
+        push = rigging_relax_contact(rigging, end, SurfaceSample_3d(0.09, up, vec3f(0.0)), 1.0 / 480.0);
+    }
+    workgroupBarrier();
+    rigging_end(rigging, ctx);
+    return ctx.index != 0u || is_load(push, vec3f(0.0, -360.0, 0.0), vec3f(0.0, 0.0, -2160.0));
+}
+
 fn is_load(load: RigidLoad_3d, force: vec3f, torque: vec3f) -> bool {
     return approx_eq_abs_vec3f(load.force, force, 0.05) && approx_eq_abs_vec3f(load.torque, torque, 0.1);
 }

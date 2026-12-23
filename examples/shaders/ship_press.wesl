@@ -21,18 +21,27 @@ import package::ship_state::{
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_report_exhaustion;
 
-// Returns how much of a push at `place` on a rod goes to a spar, or to the hull for `spar_count`.
-// A rope passes a push on to what holds its two ends, more to the nearer one.
-fn share_of(touched: u32, place: vec3f, holder: u32) -> f32 {
+// Returns the load on a spar about its `centre` when a sail pushes on a rod at `place`. Use
+// `spar_count` for the hull. A rope passes the push on at its two ends, more at the nearer one.
+fn press_load(touched: u32, place: vec3f, force: vec3f, holder: u32, centre: vec3f) -> RigidLoad_3d {
+    var load = RigidLoad_3d();
     if touched < spar_count {
-        return f32(touched == holder);
+        if touched == holder {
+            load = rigid_force_at_3d(place - centre, force);
+        }
+        return load;
     }
     let rope = solid_ropes[touched - spar_count];
     let start = mounted(rope.start_body, rope.start, true);
     let end = mounted(rope.end_body, rope.end, true);
     let along = segment_closest_parameter_3d(place, start, end);
-    return (1.0 - along) * f32(min(rope.start_body, spar_count) == holder)
-        + along * f32(min(rope.end_body, spar_count) == holder);
+    if min(rope.start_body, spar_count) == holder {
+        load = rigid_force_at_3d(start - centre, (1.0 - along) * force);
+    }
+    if min(rope.end_body, spar_count) == holder {
+        load = rigid_load_add_3d(load, rigid_force_at_3d(end - centre, along * force));
+    }
+    return load;
 }
 
 // Dispatch one workgroup per spar, and one more for the hull.
@@ -50,8 +59,7 @@ fn press_spar(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         let touched = cloth_points[point].touched;
         if touched != hull_body {
             let place = sheets[point / sheet_points].origin + cloth_points[point].position;
-            let force = share_of(touched, place, group.x) * cloth_points[point].touch;
-            load = rigid_load_add_3d(load, rigid_force_at_3d(place - centre, force));
+            load = rigid_load_add_3d(load, press_load(touched, place, cloth_points[point].touch, group.x, centre));
         }
     }
 

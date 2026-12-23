@@ -331,7 +331,8 @@ public struct RigidContact_3d {
 ///
 /// The body stays as it is without overlap, with a zero normal or with a zero inverse mass.
 /// Removing overlap from earlier steps moves the body without changing its velocity, so a body
-/// that starts inside an object is not launched out of it.
+/// that starts inside an object is not launched out of it. A body that reaches the surface partway
+/// through a step keeps some of its speed towards it until the next step.
 ///
 /// Friction acts against sliding, with at most `friction` times the push along the normal. It
 /// holds a body still on a slope that isn't too steep for it.
@@ -367,15 +368,26 @@ public fn contact_project_rigid_3d(
     let response = rigid_inverse_mass_matrix_3d(state.pose, body, offset);
     if stopped > 0.0 {
         // Try a push that also stops all sliding. If it needs more friction than there is, let the
-        // point slide and push against its direction as hard as friction allows.
+        // point slide and push against its direction instead.
         push = positive_definite_solve_3x3(response, stopped * surface.normal - sliding);
         let pressure = dot(push, surface.normal);
         if length(push - pressure * surface.normal) > friction * pressure {
-            var direction = surface.normal - friction * sliding / max(length(sliding), 1e-30);
-            if dot(surface.normal, response * direction) <= 0.0 {
-                direction = surface.normal;
+            let slide = length(sliding);
+            let along = sliding / max(slide, 1e-30);
+            let rise = dot(surface.normal, response * surface.normal);
+            let mixed = dot(surface.normal, response * along);
+
+            // Friction may stop the sliding along this direction, but never reverse it.
+            var grip = friction;
+            let slowing = slide * mixed + stopped * dot(along, response * along);
+            let allowed = max(slide * rise + stopped * mixed, 0.0);
+            if allowed < friction * slowing {
+                grip = allowed / slowing;
             }
-            push = stopped / dot(surface.normal, response * direction) * direction;
+            if rise <= grip * mixed {
+                grip = 0.0;
+            }
+            push = stopped / (rise - grip * mixed) * (surface.normal - grip * along);
         }
     }
     var after = rigid_shift_3d(state, body, rigid_force_at_3d(offset, push), dt);
