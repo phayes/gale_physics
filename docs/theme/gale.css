@@ -58,3 +58,7 @@ main > h1 + ul li {
     break-inside: avoid;
     margin-bottom: 0.6em;
 }
+
+main th {
+    text-align: left;
+}

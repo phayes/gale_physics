@@ -54,6 +54,17 @@ Gale functions:
    Names must be unique across that directory. If `examples/shaders/` already has a
    file with the module's name, add a suffix, as in `grass_effect.wesl`.
 
+## Write a folder overview
+
+In `docs/overviews/<folder>.md`, start with a title, explain what the folder
+is for and give a concrete example of when to use it. Under `## Modules`,
+list each public module once as `- name`, most useful first. The book builder
+turns the list into a table. Each description comes from the first sentence
+of the module's `//!` comment, so make sure it makes sense on its own.
+
+Start another `##` section for a short WESL example when modules work
+together. Write links relative to `docs/src/reference/<folder>.md`.
+
 ## Check your change
 
 Install [niffer](https://github.com/phayes/niffer) with:
