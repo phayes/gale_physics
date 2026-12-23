@@ -76,8 +76,9 @@ together by joints and taut ropes. One workgroup simulates the rigging of one sh
 - **Measure everything from the hull.** Give the poles' positions from the hull's centre of mass,
   along the hull's axes. Work out how the hull's motion feels on board with
   [`moving_frame_3d`](reference/dynamics/moving_frame.md#moving_frame_3d).
-- **Push the yards with the wind.** Add up the force of the wind on each sail and pass it as the
-  load on its yard.
+- **Push the yards with the sails.** Simulate each sail as cloth and
+  [pass its pull on to the yard](connected_objects.md#let-a-sail-push-its-yard). Without simulated
+  sails, add up the wind's force on each sail and use that as the load instead. Never add both.
 - **Let the ropes hold up the masts.** Each has a length and a little stretch. Remove a stay,
   and the mast leans.
 - **Work out the order once.** Ropes and joints on the same pole must be solved one after another.
