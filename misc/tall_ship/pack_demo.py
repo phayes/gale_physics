@@ -33,7 +33,10 @@ CLOTH_POINTS = 512
 
 PINE_DENSITY = 600.0
 PINE_STIFFNESS = 1e10
+# Newtons per square metre. Tarred standing ropes are set up hard and stretch less than the
+# ropes that run through blocks.
 ROPE_STIFFNESS = 6e8
+STAY_STIFFNESS = 1.5e9
 
 MASTS = [f"Mast_{mast}_{part}" for mast in ("Fore", "Main", "Mizzen") for part in ("Lower", "Topmast", "Topgallant")]
 YARDS = [
@@ -185,6 +188,28 @@ class Spar:
 
 # ---- Attachments ----
 
+def add_backstays(ropes):
+    """Add the backstays that the model leaves out. Without them, the wind bends the highest
+    masts far over. They run from the ship's sides to where the stays meet those masts."""
+    named = {rope["object"]: rope for rope in ropes}
+    for mast, last, part_names in (("Fore", 1, ("Topgallant", "Royal")), ("Main", 3, ("Royal",)), ("Mizzen", 2, ("Topgallant", "Royal"))):
+        for side, sign in (("Port", 1), ("Starboard", -1)):
+            foot = np.array(named[f"Rope_Backstay_{mast}_{side}_{last}"]["points"][0])
+            for number, part in enumerate(part_names, 1):
+                stay = named[f"Rope_{mast}_{part}_Stay"]
+                top = np.array(stay["points"][0]) + [0.08 * sign, 0.3, -0.1]
+                line = [(foot + [0, 0, -0.7 * number]).tolist(), top.tolist()]
+                ropes.append({
+                    "object": f"Rope_Backstay_{mast}_{side}_{last + number}",
+                    "kind": "standing",
+                    "radius": 0.018 if part == "Topgallant" else 0.014,
+                    "length": float(np.linalg.norm(top - line[0])),
+                    "start": {"object": "Hull_Planking", "position": line[0]},
+                    "end": {"object": f"Mast_{mast}_Topgallant", "position": line[1]},
+                    "via": [],
+                    "points": line,
+                })
+
 class Ship:
     def __init__(self, model, data):
         self.model, self.data = model, data
@@ -193,6 +218,7 @@ class Ship:
         self.sheets = data["sails"] + data["flags"]
         self.sheet_index = {sheet["object"]: i for i, sheet in enumerate(self.sheets)}
         self.sheet_points = [self.reorder(sheet, sheet["points"]) for sheet in self.sheets]
+        add_backstays(data["ropes"])
         self.ropes = {rope["object"]: rope for rope in data["ropes"]}
         self.deadeye_bodies = {}
         for rope in data["ropes"]:
@@ -361,14 +387,29 @@ def pack_joints(pack, ship):
 
 
 def pack_tethers(pack, ship):
-    """Pack the ropes that hold up the masts. The other ropes are only drawn."""
-    ropes = []
+    """Pack the ropes that hold up the masts. The other ropes are only drawn.
+
+    Neighbouring shrouds between the same two parts act as one rope of the same strength, because
+    the solver handles ropes on the same mast one after another.
+    """
+    ropes, shrouds = [], {}
     for rope in ship.data["ropes"]:
         ends = [rope["start"]] + rope["via"] + [rope["end"]]
         points = [np.array(end["position"]) - ship.origin for end in ends]
         mounts = [ship.mount(end["object"], point) for end, point in zip(ends, points)]
-        if rope["kind"] == "standing" and len({body for _, body in mounts}) > 1 and "Slings" not in rope["object"]:
+        if rope["kind"] != "standing" or len({body for _, body in mounts}) < 2 or "Slings" in rope["object"]:
+            continue
+        if "Shroud" in rope["object"] or "Backstay" in rope["object"]:
+            key = tuple(body for _, body in mounts) + (points[0][0] > 0,)
+            shrouds.setdefault(key, []).append((points, rope["radius"]))
+        else:
             ropes.append((mounts, points, rope["radius"]))
+    for (first, second, _), group in shrouds.items():
+        half = (len(group) + 1) // 2
+        for part in filter(None, (group[:half], group[half:])):
+            middle = [np.mean([points[end] for points, _ in part], axis=0) for end in (0, 1)]
+            mounts = [ship.on_body(body, point) for body, point in zip((first, second), middle)]
+            ropes.append((mounts, middle, np.sqrt(sum(radius**2 for _, radius in part))))
 
     out, passes = bytearray(), []
     first = 0
@@ -379,7 +420,7 @@ def pack_tethers(pack, ship):
             for point, body in mounts + [(np.zeros(3), HULL)] * (5 - len(mounts)):
                 out += point_words(point, body)
             length = sum(np.linalg.norm(b - a) for a, b in zip(points, points[1:]))
-            out += struct.pack("<I2fI", len(mounts), 0.999 * length, length / (ROPE_STIFFNESS * np.pi * radius**2), 0)
+            out += struct.pack("<I2fI", len(mounts), 0.999 * length, length / (STAY_STIFFNESS * np.pi * radius**2), 0)
     pack.add("tethers", out, 96)
     return passes
 
@@ -504,10 +545,24 @@ def pack_ropes(pack, ship):
         nonlocal segments
         segments += struct.pack("<2IfI", count - 2, count - 1, radius, colour)
 
+    luffs = {sheet["edges"]["luff"]["object"]: i for i, sheet in enumerate(ship.sheets) if sheet["kind"] == "triangular"}
     for rope in ship.data["ropes"]:
         line = np.array(rope["points"], float) - ship.origin
-        fixed = [(0, rope["start"])] + [(via["point"], via) for via in rope["via"]] + [(len(line) - 1, rope["end"])]
         colour = int(rope["kind"] == "standing")
+
+        # A stay bends with the sail that slides on it. Follow the sail's edge from the top down.
+        if rope["object"] in luffs:
+            index = luffs[rope["object"]]
+            columns, rows = ship.sheets[index]["grid"]
+            ends = [ship.mount(rope[end]["object"], line[i]) for end, i in (("start", 0), ("end", -1))]
+            edge = [(np.zeros(3), CLOTH + CLOTH_POINTS * index + columns * row) for row in reversed(range(rows))]
+            for number, held in enumerate([ends[0], *edge, ends[1]]):
+                add([held, held], 0.0, np.zeros(3))
+                if number:
+                    link(rope["radius"], colour)
+            continue
+
+        fixed = [(0, rope["start"])] + [(via["point"], via) for via in rope["via"]] + [(len(line) - 1, rope["end"])]
         for (first, start), (last, end) in zip(fixed, fixed[1:]):
             span = line[first:last + 1]
             ends = [ship.mount(start["object"], span[0]), ship.mount(end["object"], span[-1])]

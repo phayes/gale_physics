@@ -83,6 +83,8 @@ public struct HullEffect {
     shade: f32,
     /// Foam that the hull churns up, from 0 to about 1.
     foam: f32,
+    /// Slopes along x and z of the waves that the hull makes.
+    slopes: vec2f,
 }
 
 fn ring_centre(cell: f32) -> vec2f {
@@ -151,6 +153,7 @@ public fn water_colour(point: WaterPoint, hull: HullEffect) -> vec4f {
         roughness += max(part_details.y - dot(part_slopes.xy, part_slopes.xy), 0.0);
     }
     let foam_size = foam_spacing * f32(foam_cells);
+    surface.slopes += hull.slopes;
     let stored_foam = textureSample(lingering, repeating, point.rest / foam_size);
     let width = max(length(fwidth(point.rest)), 1e-4);
 

@@ -299,8 +299,8 @@ async function main() {
   };
   controls.addEventListener('input', showWind);
   showWind();
-  const look = { yaw: 2.5, pitch: 0.12, distance: 62 };
-  orbit(canvas, look, { nearest: 12, furthest: 250, lowest: -0.15 });
+  const look = { yaw: 2.35, pitch: 0.07, distance: 78 };
+  orbit(canvas, look, { nearest: 16, furthest: 300, lowest: -0.17 });
 
   // Match the field order of `OceanScene` in `ocean_scene.wesl`.
   const scene = new ArrayBuffer(SCENE_BYTES);

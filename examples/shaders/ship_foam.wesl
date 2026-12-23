@@ -11,7 +11,7 @@ import package::ship_hull::hull_gap;
 @group(0) @binding(9) var displacement: texture_2d_array<f32>;
 
 // Seconds until about a third of the wake's foam is left.
-const wake_seconds = 14.0;
+const wake_seconds = 16.0;
 
 @compute @workgroup_size(8, 8)
 fn step_ship_foam(@builtin(global_invocation_id) id: vec3u) {
@@ -24,11 +24,13 @@ fn step_ship_foam(@builtin(global_invocation_id) id: vec3u) {
     let beside = quat_rotate(quat_conjugate(hull.pose.orientation), water - hull.pose.position);
 
     // The bow throws up foam along the sides, and the stern leaves a trail of it.
-    let pace = saturate(length(hull.velocity.xz) / 6.0);
+    let pace = saturate(length(hull.velocity.xz) / 5.0);
     let gap = max(hull_gap(beside), 0.0);
-    let bow = smoothstep(4.0, 20.0, beside.z) * exp(-gap / 0.7);
-    let stern = smoothstep(-16.0, -21.0, beside.z) * smoothstep(-27.0, -24.0, beside.z) * smoothstep(3.6, 1.2, abs(beside.x));
-    let churned = pace * max(0.95 * bow, max(0.8 * stern, 0.45 * exp(-gap / 0.4)));
+    let bow = smoothstep(2.0, 18.0, beside.z) * exp(-gap / 1.1);
+    let stern = smoothstep(-16.0, -21.0, beside.z) * smoothstep(-28.0, -24.0, beside.z) * smoothstep(4.6, 2.0, abs(beside.x));
+    let ridge = abs(abs(beside.x) - 1.5 - 0.42 * max(23.0 - beside.z, 0.0));
+    let spray = 0.8 * smoothstep(1.2, 0.2, ridge) * smoothstep(-2.0, 21.0, beside.z) * smoothstep(27.0, 24.0, beside.z);
+    let churned = pace * max(max(1.1 * bow, spray), max(0.95 * stern, 0.6 * exp(-gap / 0.5)));
     let wake = max(cell.old.y * exp(-scene.dt / wake_seconds), churned);
     textureStore(new_foam, texel, vec4f(cell.foam, wake, 0.0, 0.0));
 }

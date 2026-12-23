@@ -7,71 +7,71 @@
   },
   "tethers": {
    "offset": 4480,
-   "size": 11424,
-   "count": 119
+   "size": 8160,
+   "count": 85
   },
   "joints": {
-   "offset": 15904,
+   "offset": 12640,
    "size": 2496,
    "count": 26
   },
   "passes": {
-   "offset": 18400,
-   "size": 544,
-   "count": 34
+   "offset": 15136,
+   "size": 352,
+   "count": 22
   },
   "sheets": {
-   "offset": 18944,
+   "offset": 15488,
    "size": 3072,
    "count": 24
   },
   "cloth": {
-   "offset": 22016,
+   "offset": 18560,
    "size": 393216,
    "count": 12288
   },
   "pins": {
-   "offset": 415232,
+   "offset": 411776,
    "size": 35904,
    "count": 561
   },
   "cloth_uvs": {
-   "offset": 451136,
+   "offset": 447680,
    "size": 98304,
    "count": 12288
   },
   "rope_points": {
-   "offset": 549440,
-   "size": 245952,
-   "count": 5124
+   "offset": 545984,
+   "size": 253440,
+   "count": 5280
   },
   "rope_segments": {
-   "offset": 795392,
-   "size": 70128,
-   "count": 4383
+   "offset": 799424,
+   "size": 72464,
+   "count": 4529
   },
   "hull_widths": {
-   "offset": 865520,
+   "offset": 871888,
    "size": 32768,
    "count": 8192
   },
   "hull_parts": {
-   "offset": 898288,
+   "offset": 904656,
    "size": 1280,
    "count": 40
   },
   "vertices": {
-   "offset": 899568,
+   "offset": 905936,
    "size": 3853032,
    "count": 160543
   },
   "indices": {
-   "offset": 4752600,
+   "offset": 4758968,
    "size": 1762848,
    "count": 440712
   },
   "instances": {
-   "offset": 6515448,
+   "offset": 6521816,
    "size": 25984,
    "count": 406
   }

@@ -1,5 +1,6 @@
 //! The shape of the ship's hull, as half its width at each height and distance along it.
 
+import nibe_gpu::math::consts::tau;
 import nibe_gpu::math::interpolation::bilinear_f32;
 
 // Match `hull_widths` in `misc/tall_ship/pack_demo.py`.
@@ -31,6 +32,31 @@ fn half_width(along: f32, height: f32) -> f32 {
 @must_use
 public fn is_inside_hull(place: vec3f) -> bool {
     return place.y > first_place.y && abs(place.z) < last_place.x && abs(place.x) < half_width(place.z, place.y);
+}
+
+/// Returns how high the ship raises the water, in metres, `across` and `along` from her centre
+/// at a speed ahead in m/s. This is a drawing of the waves that a hull makes, not a simulation.
+@must_use
+public fn wake_height(across: f32, along: f32, speed: f32) -> f32 {
+    let pace = max(speed, 0.0);
+    let behind_bow = 23.0 - along;
+    let side = abs(across);
+    if behind_bow < -6.0 || behind_bow > 110.0 || side > 60.0 || pace < 0.5 {
+        return 0.0;
+    }
+
+    // The water piles up at the bow and runs off in a ridge on both sides.
+    let lift = 0.030 * pace * pace;
+    let ridge = side - 1.5 - 0.42 * max(behind_bow, 0.0);
+    let wide = 1.1 + 0.05 * max(behind_bow, 0.0);
+    let bow = lift * exp(-ridge * ridge / (wide * wide)) * smoothstep(-5.0, 2.0, behind_bow) * exp(-max(behind_bow, 0.0) / 35.0);
+
+    // Waves that travel along with the ship follow her sides and trail behind the stern.
+    let length = 0.64 * pace * pace;
+    let beside = side - half_width(clamp(along, -23.0, 23.0), 0.0);
+    let trail = 0.45 * lift * cos(tau * behind_bow / length) * exp(-max(beside, 0.0) / 6.0) * smoothstep(0.0, 6.0, behind_bow)
+        * exp(-behind_bow / 60.0);
+    return bow + trail;
 }
 
 /// Returns roughly how far a point in the ship's axes is from the side of the hull at its own
