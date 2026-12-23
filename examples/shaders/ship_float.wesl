@@ -69,6 +69,9 @@ const closest_to_wind = 1.2;
 const widest_trim = 0.663;
 const trim_speed = 0.2;
 
+// Fraction of a sail that still shows when it is fully taken in, as a roll along its yard.
+const least_sail = 0.03;
+
 // Fraction of a sail the crew can raise or gather in per second.
 const furling_speed = 0.25;
 
@@ -163,7 +166,7 @@ fn set_sails() {
     ship.exchange = 0u;
     for (var i = 0u; i < sail_count; i++) {
         ship.old_hoisted[i] = ship.hoisted[i];
-        ship.hoisted[i] = approach(ship.hoisted[i], scene.sails, furling_speed * scene.dt);
+        ship.hoisted[i] = approach(ship.hoisted[i], max(scene.sails, least_sail), furling_speed * scene.dt);
     }
 }
 

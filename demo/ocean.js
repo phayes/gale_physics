@@ -145,6 +145,7 @@ async function main() {
     floats.set([1.15 + 0.25 * storm, storm], 8);
     integers.set([Number(controls.foam.checked), frame], 10);
     floats.set([cloudDrift * WIND_DIRECTION[0], cloudDrift * WIND_DIRECTION[1], helm.throttle, helm.rudder], 12);
+    floats.set([300000, 1], 21);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 

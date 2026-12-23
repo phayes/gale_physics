@@ -7,7 +7,7 @@ const POINTS = 256;
 const TILES = 3;
 const FOAM_CELLS = 512;
 export const REPEAT_TIME = 1200;
-export const SCENE_BYTES = 88;
+export const SCENE_BYTES = 96;
 export const VIEW_BYTES = 176;
 
 // Match the rings of patches in `ocean_surface.wesl`. The outermost ring reaches 33 km.

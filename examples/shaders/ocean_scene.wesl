@@ -38,10 +38,15 @@ public struct OceanScene {
     /// `widest_trim` from `ship_float.wesl` in either direction.
     fore_trim: f32,
     main_trim: f32,
-    /// Fraction of each sail to expose, greater than 0 and at most 1.
+    /// Fraction of each sail to expose, from 0 to 1.
     sails: f32,
     /// Height of the ship demo's canvas in pixels.
     picture_height: f32,
+    /// Distance the wind has blown over open water, in metres. A shorter one gives shorter,
+    /// steeper waves.
+    fetch: f32,
+    /// Multiplies the height of the largest waves. Use 1 for a natural sea.
+    wave_scale: f32,
 }
 
 /// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.
@@ -85,8 +90,8 @@ public const repeat_time = 1200.0;
 public const foam_cells = 512;
 public const foam_spacing = 0.4;
 
-/// Returns the scene's wind with 300 km of open water and Earth gravity.
+/// Returns the scene's wind and open water with Earth gravity.
 @must_use
 public fn open_sea(scene: OceanScene) -> OceanSea {
-    return OceanSea(scene.wind, 300000.0, 9.81);
+    return OceanSea(scene.wind, scene.fetch, 9.81);
 }

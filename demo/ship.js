@@ -344,8 +344,14 @@ async function main() {
     const toward = [wind.speed * Math.sin(wind.direction), -wind.speed * Math.cos(wind.direction)];
     cloudDrift[0] += 0.0012 * toward[0] * dt;
     cloudDrift[1] += 0.0012 * toward[1] * dt;
-    const t = limit((wind.speed - 8) / 18, 0, 1);
-    const storm = t * t * (3 - 2 * t);
+    const rise = (from, to) => {
+      const t = limit((wind.speed - from) / (to - from), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    const storm = rise(8, 26);
+
+    // The harder it blows, the shorter, steeper and higher the big waves get.
+    const anger = rise(6, 35);
     floats.set([...toward, time, dt], 0);
     floats.set([look.yaw, look.pitch, look.distance, canvas.width / canvas.height], 4);
     floats.set([1.15 + 0.25 * storm, storm], 8);
@@ -353,6 +359,7 @@ async function main() {
     floats.set([...cloudDrift, 0, turn(Number(controls.rudder.value))], 12);
     integers.set([Number(controls.hold.checked)], 16);
     floats.set([turn(Number(controls.fore.value)), turn(Number(controls.main.value)), Number(controls.sails.value) / 100, canvas.height], 17);
+    floats.set([300000 * 0.25 ** anger, 1 + 1.1 * anger], 21);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 

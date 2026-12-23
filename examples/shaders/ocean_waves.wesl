@@ -25,7 +25,10 @@ fn entry(place: vec2u, tile: u32) -> u32 {
 // Run once at the start and whenever the wind changes.
 @compute @workgroup_size(8, 8)
 fn start_waves(@builtin(global_invocation_id) id: vec3u) {
-    starts[entry(id.xy, id.z)] = ocean_start(id.xy, tiles[id.z], open_sea(scene));
+    // Raise the big waves most and leave the ripples alone, so the surface doesn't get too rough.
+    let share = array(1.0, 0.4, 0.0)[id.z];
+    let scale = mix(1.0, scene.wave_scale, share);
+    starts[entry(id.xy, id.z)] = scale * ocean_start(id.xy, tiles[id.z], open_sea(scene));
 }
 
 // Transform one row or column together. Each invocation handles four points and computes four
