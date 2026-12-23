@@ -54,9 +54,9 @@ import package::ship_state::{
     sheet_points,
     sheets,
     ship,
+    solid_ropes,
     spar_count,
     square_sail,
-    tethers,
     triangular_sail
 };
 import workgroup::context::WorkgroupContext;
@@ -122,7 +122,7 @@ struct Rod {
 
 // A rod close to a point of a sail, at the start and at the end of this dispatch.
 struct NearRod {
-    // The spar, or `spar_count` plus the rope's place in `tethers`.
+    // The spar, or `spar_count` plus the rope's index in `solid_ropes`.
     index: u32,
     before: Rod,
     after: Rod,
@@ -149,13 +149,10 @@ fn rod_at(index: u32, sheet: Sheet, is_now: bool) -> Rod {
         end = bodies[index].end;
         radius = bodies[index].radius;
     } else {
-        // Every rope that a sail can reach runs straight from its first point to its last.
-        let rope = index - spar_count;
-        let first = tethers[rope].points[0];
-        let last = tethers[rope].points[tethers[rope].count - 1u];
-        held_by = vec2u(first.body, last.body);
-        start = first.point;
-        end = last.point;
+        let rope = solid_ropes[index - spar_count];
+        held_by = vec2u(rope.start_body, rope.end_body);
+        start = rope.start;
+        end = rope.end;
     }
 
     // Only the points of the cloth collide. Keep them far enough away that the cloth between
@@ -177,10 +174,10 @@ fn rods_near_sheet(sheet: Sheet, base: u32, ctx: WorkgroupContext) -> array<u32,
     }
     let box = Box_3d_f32(reduce_min_vec3f(low, ctx), reduce_max_vec3f(high, ctx));
 
-    // Share the rods out among the invocations. The ropes before the first solid one don't collide.
+    // Share the rods out among the invocations. Ropes that have parted are out of the way.
     var near = array<u32, rod_words>();
-    for (var i = ctx.index; i < spar_count + arrayLength(&tethers); i += WORKGROUP_SIZE) {
-        if i < spar_count || i >= spar_count + sheet.first_solid_rope {
+    for (var i = ctx.index; i < spar_count + arrayLength(&solid_ropes); i += WORKGROUP_SIZE) {
+        if i < spar_count || ship.parted[solid_ropes[i - spar_count].tether] == 0u {
             let rod = rod_at(i, sheet, false);
             let reach = box_pad_3d(box, vec3f(near_distance + rod.radius));
             let hit = box_ray_interval_3d(reach, rod.start, rod.end - rod.start, 0.0, 1.0);
@@ -371,10 +368,20 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             let own = point / WORKGROUP_SIZE;
             cloth_points[base + point].touch = touches[own];
             cloth_points[base + point].touched = touched[own];
-            if cloth_pinned(cloth, point) {
-                pulls[cloth_points[base + point].pin] = vec4f(cloth_pull(cloth, material, point), 0.0);
-            } else if gives[own] > 0.0 {
-                pulls[cloth_points[base + point].pin] = vec4f(tensions[own], 0.0);
+
+            // Say how hard the sail pulls on what holds this point. Too hard a pull rips it off.
+            let held_by = cloth_points[base + point].pin;
+            if held_by != hull_body {
+                var pull = tensions[own];
+                if cloth_pinned(cloth, point) {
+                    pull = cloth_pull(cloth, material, point);
+                }
+                let pin = pins[held_by];
+                if length(pull) > pin.strength || (pin.stay != hull_body && ship.parted[pin.stay] == 1u) {
+                    cloth_points[base + point].pin = hull_body;
+                    pull = vec3f(0.0);
+                }
+                pulls[held_by] = vec4f(pull, 0.0);
             }
         }
     }

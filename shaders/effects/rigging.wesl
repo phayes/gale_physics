@@ -369,7 +369,7 @@ public fn rigging_load(rigging: Rigging, body: u32) -> RigidState_3d {
 /// the body's centre of mass. Omit weight because `frame` supplies it. A body with zero inverse
 /// mass ignores this load and passes none of it to the frame.
 ///
-/// Use the same `frame`, `damping` and positive `dt` for every body.
+/// Use the same `frame` and positive `dt` for every body. The `damping` can differ.
 public fn rigging_move(
     rigging: Rigging,
     body: u32,

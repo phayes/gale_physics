@@ -17,7 +17,7 @@ const SHADOW_SIZE = 2048;
 // Match `ship_state.wesl`. The sails and spars exchange forces this often in each frame.
 const EXCHANGES = 2;
 const SPARS = 26;
-const SHIP_BYTES = 496;
+const SHIP_BYTES = 880;
 const FIRST_SET = 72;
 const LAST_SET = 120;
 
@@ -132,8 +132,9 @@ async function main() {
   };
   const stored = {};
   for (const name of [
-    'bodies', 'cloth', 'sheets', 'pins', 'joints', 'tethers', 'passes', 'rope_points', 'rope_segments', 'hull_widths', 'hull_parts', 'cloth_uvs', 'instances',
+    'bodies', 'cloth', 'sheets', 'pins', 'joints', 'tethers', 'solid_ropes', 'rope_points', 'rope_segments', 'hull_widths', 'hull_parts', 'cloth_uvs', 'instances',
   ]) stored[name] = upload(name, STORAGE);
+  const passes = upload('passes', UNIFORM);
   const vertexBuffer = upload('vertices', VERTEX);
   const indexBuffer = upload('indices', INDEX);
   const count = (name) => ship.sections[name].count;
@@ -250,17 +251,17 @@ async function main() {
     at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(20, stored.hull_parts), at(21, waters),
   ]);
   const sheetsGroup = group(moveSheets, [
-    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(5, stored.pins), at(6, pulls), at(8, stored.tethers), at(12, missing),
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(5, stored.pins), at(6, pulls), at(12, missing), at(14, stored.solid_ropes),
   ]);
   const pressGroup = group(pressSpars, [
-    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(8, stored.tethers), at(12, missing),
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(12, missing), at(14, stored.solid_ropes),
   ]);
   const rigGroup = group(moveRig, [
     at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(5, stored.pins), at(6, pulls),
-    at(7, stored.joints), at(8, stored.tethers), at(9, stored.passes), at(12, missing),
+    at(7, stored.joints), at(8, stored.hull_widths), at(9, passes), at(12, missing), at(13, stored.tethers),
   ]);
   const ropesGroup = group(placeRopes, [
-    at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(10, stored.rope_points), at(11, places),
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(10, stored.rope_points), at(11, places),
   ]);
   const cameraGroups = displacements.map((displacement) => group(placeCamera, [sceneBuffer, viewBuffer, displacement, shipBuffer]));
   const foamGroups = [0, 1].map((now) => group(stepFoam, [

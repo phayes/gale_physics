@@ -1,5 +1,7 @@
-//! The shape of the ship's hull, as half its width at each height and distance along it.
+//! The shape of the ship's hull, as half its width at each height and distance along it, with the
+//! heights of her deck and rails.
 
+import gale_physics::collision::surface::SurfaceSample_3d;
 import nibe_gpu::math::consts::tau;
 import nibe_gpu::math::interpolation::bilinear_f32;
 
@@ -26,6 +28,64 @@ fn half_width(along: f32, height: f32) -> f32 {
         width_entry(first + 1),
         fract(cell),
     );
+}
+
+// The heights of the deck and of the rails follow the widths in the buffer, one row each.
+const deck_row = 64;
+const rail_row = 65;
+
+fn height_along(row: i32, along: f32) -> f32 {
+    let cell = clamp((along - first_place.x) / (last_place.x - first_place.x), 0.0, 1.0) * f32(table_size.x - 1);
+    let first = min(i32(cell), table_size.x - 2);
+    let start = row * table_size.x + first;
+    return mix(hull_widths[start], hull_widths[start + 1], cell - f32(first));
+}
+
+/// Returns the surface of the deck or of the hull's side, whichever is nearer to a point inside
+/// the hull. The boats and other things on deck and the rails are left out. Distances to points
+/// outside are too short near the edges.
+@must_use
+public fn hull_surface(place: vec3f) -> SurfaceSample_3d {
+    let above = place.y - height_along(deck_row, place.z);
+    let beside = abs(place.x) - half_width(place.z, min(place.y, height_along(deck_row, place.z)));
+    let beyond = max(abs(place.z) - 23.0, first_place.y - place.y);
+    if beyond > 0.0 {
+        return SurfaceSample_3d(beyond, vec3f(0.0), vec3f(0.0));
+    }
+    if above > beside {
+        return SurfaceSample_3d(above, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
+    }
+    return SurfaceSample_3d(beside, vec3f(select(-1.0, 1.0, place.x >= 0.0), 0.0, 0.0), vec3f(0.0));
+}
+
+/// Returns where a line from `start` to `end` crosses the rail on one side, as a share of its
+/// length, or -1 if it doesn't. Give 1 for port and -1 for starboard.
+@must_use
+public fn rail_crossing(start: vec3f, end: vec3f, side: f32) -> f32 {
+    var share = 0.5;
+    for (var i = 0; i < 3; i++) {
+        let along = mix(start.z, end.z, share);
+        let rail = side * half_width(along, height_along(deck_row, along));
+        let across = end.x - start.x;
+        if abs(across) < 1e-3 || abs(along) > 23.0 {
+            return -1.0;
+        }
+        share = (rail - start.x) / across;
+        if share < 0.0 || share > 1.0 {
+            return -1.0;
+        }
+    }
+    return share;
+}
+
+/// Returns the top of the rail below a point on it.
+@must_use
+public fn rail_surface(place: vec3f) -> SurfaceSample_3d {
+    let above = place.y - height_along(rail_row, place.z);
+
+    // A spar further down lies against the side instead.
+    let normal = select(vec3f(0.0), vec3f(0.0, 1.0, 0.0), above > -1.5);
+    return SurfaceSample_3d(above, normal, vec3f(0.0));
 }
 
 /// Returns whether a point in the ship's axes lies inside the hull.

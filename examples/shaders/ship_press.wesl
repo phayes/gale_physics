@@ -3,6 +3,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import gale_physics::dynamics::rigid_body::{RigidLoad_3d, rigid_force_at_3d, rigid_load_add_3d};
 import gale_physics::effects::rigging::rigging_total_load;
+import nibe_gpu::geom::segment::segment_closest_parameter_3d;
 import package::ship_state::{
     bodies,
     cloth_points,
@@ -14,8 +15,8 @@ import package::ship_state::{
     sheet_points,
     sheets,
     ship,
-    spar_count,
-    tethers
+    solid_ropes,
+    spar_count
 };
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_report_exhaustion;
@@ -26,13 +27,12 @@ fn share_of(touched: u32, place: vec3f, holder: u32) -> f32 {
     if touched < spar_count {
         return f32(touched == holder);
     }
-    let rope = touched - spar_count;
-    let first = tethers[rope].points[0];
-    let last = tethers[rope].points[tethers[rope].count - 1u];
-    let start = mounted(first.body, first.point, true);
-    let line = mounted(last.body, last.point, true) - start;
-    let along = clamp(dot(place - start, line) / dot(line, line), 0.0, 1.0);
-    return (1.0 - along) * f32(min(first.body, spar_count) == holder) + along * f32(min(last.body, spar_count) == holder);
+    let rope = solid_ropes[touched - spar_count];
+    let start = mounted(rope.start_body, rope.start, true);
+    let end = mounted(rope.end_body, rope.end, true);
+    let along = segment_closest_parameter_3d(place, start, end);
+    return (1.0 - along) * f32(min(rope.start_body, spar_count) == holder)
+        + along * f32(min(rope.end_body, spar_count) == holder);
 }
 
 // Dispatch one workgroup per spar, and one more for the hull.

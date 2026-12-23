@@ -44,6 +44,17 @@ public const mirrored_hull = 0xfffffffeu;
 /// Smallest body number that stands for a point of a sail.
 public const first_cloth_body = 0x10000u;
 
+/// Ropes that can hold up the masts, and groups of them that are solved together. Some of the last
+/// groups can be empty.
+public const most_ropes = 96u;
+public const pass_count = 24u;
+
+/// States of a joint. A limp joint keeps its two parts together but lets them swing. A torn one
+/// holds nothing.
+public const whole = 0u;
+public const limp = 1u;
+public const torn = 2u;
+
 /// How often the sails and spars pass forces to each other in each frame.
 public const exchanges = 2u;
 
@@ -77,6 +88,8 @@ public struct Ship {
     old_hoisted: array<f32, sheet_count>,
     /// How many of this frame's `exchanges` are done.
     exchange: u32,
+    /// 1 for each rope in `tethers` that has parted, otherwise 0.
+    parted: array<u32, most_ropes>,
 }
 
 /// A spar, with its pose, velocity and spin in the ship's axes.
@@ -85,20 +98,31 @@ public struct Body {
     before: RigidState_3d,
     mass: RigidBody_3d,
     /// 1 for a yard of the fore mast, 2 for any other yard, 3 for the gaff or the boom, 4 for the
-    /// rudder or the wheel, 5 for the upper parts of a mast and 0 for the rest.
+    /// rudder or the wheel, and 5 for a part of a mast or a sprit at the bow, which bend.
     kind: u32,
-    /// Angle in radians that a yard, the gaff or the boom was modelled at. For the upper parts of
-    /// a mast, the bend at which they break. The rudder's axis is here instead.
+    /// Angle in radians that a yard, the gaff or the boom was modelled at.
     turned: f32,
-    more: vec2f,
-    /// Ends of the rod that sails collide with, in the spar's own axes, and its radius.
+    /// What makes the joint go limp: a bend in radians for kind 5, and a torque in newton metres
+    /// for the other spars.
+    snap: f32,
+    /// Force in newtons that tears off a limp joint.
+    tear: f32,
+    /// Ends of the rod that stands for the spar in collisions, in the spar's own axes, and its
+    /// radius. The first end is the one at the joint, if the joint is near an end. For the rudder and
+    /// the wheel, `end` is their axis.
     start: vec3f,
     radius: f32,
     end: vec3f,
-    /// 1 once the spar has broken off and hangs from its ropes.
+    /// State of the joint that holds the spar: `whole`, `limp` or `torn`.
     broken: u32,
     /// Push of the sails that lie against the spar or its ropes, in the ship's axes.
     press: RigidLoad_3d,
+    /// Force and torque in the joint, averaged over a short time.
+    strain: vec2f,
+    /// The body that the joint fixes the spar to, or `hull_body`.
+    below: u32,
+    /// Mass of the sails fastened to the spar, as a multiple of its own.
+    canvas: f32,
 }
 
 /// One sail or flag.
@@ -120,11 +144,20 @@ public struct Sheet {
     kind: u32,
     /// Average distance in metres between neighbouring points.
     spacing: f32,
-    /// Index of the rope that the sail slides on, or `hull_body`. The sail does not collide with it.
+    /// Index in `solid_ropes` of the rope that the sail slides on, or `hull_body`. The sail does not
+    /// collide with it.
     stay: u32,
-    /// Index of the first rope that sails collide with. The ropes before it hold up the masts,
-    /// where one can stand for several side by side.
-    first_solid_rope: u32,
+}
+
+/// A rope that sails collide with. It runs straight from its start to its end.
+public struct SolidRope {
+    start: vec3f,
+    start_body: u32,
+    end: vec3f,
+    end_body: u32,
+    /// Index in `tethers` of the rope that does its work of holding up a mast. That one can stand
+    /// for several side by side.
+    tether: u32,
 }
 
 /// One point of a sail or flag.
@@ -133,8 +166,8 @@ public struct ClothPoint {
     /// Index of what holds this point, or `hull_body` if it moves freely.
     pin: u32,
     velocity: vec3f,
-    /// What this point lies against: a spar's index, `spar_count` plus a rope's index, or
-    /// `hull_body` for nothing.
+    /// What this point lies against: a spar's index, `spar_count` plus an index in `solid_ropes`,
+    /// or `hull_body` for nothing.
     touched: u32,
     /// Push on it in newtons, along the ship's axes.
     touch: vec3f,
@@ -155,6 +188,11 @@ public struct Pin {
     /// The pin that this point moves to when the crew takes the sail in.
     gathers_to: u32,
     sheet: u32,
+    /// Pull in newtons that rips the sail off this point.
+    strength: f32,
+    /// Index in `tethers` of the stay that carries this point, or `hull_body`. The sail comes loose
+    /// when the stay parts.
+    stay: u32,
 }
 
 /// A point of a rope that is only drawn. It lies between its attachments as in `Pin`, moved by
@@ -166,6 +204,8 @@ public struct RopePoint {
     b: u32,
     offset: vec3f,
     share: f32,
+    /// Index in `tethers` of the rope that does its work, or `hull_body`. Both part together.
+    tether: u32,
 }
 
 @group(0) @binding(0) var<uniform> scene: OceanScene;
@@ -176,11 +216,12 @@ public struct RopePoint {
 @group(0) @binding(5) var<storage, read> pins: array<Pin>;
 @group(0) @binding(6) var<storage, read_write> pulls: array<vec4f>;
 @group(0) @binding(7) var<storage, read> joints: array<RiggingJoint>;
-@group(0) @binding(8) var<storage, read> tethers: array<RiggingTether>;
-@group(0) @binding(9) var<storage, read> passes: array<RiggingPass>;
+@group(0) @binding(9) var<uniform> passes: array<RiggingPass, pass_count>;
 @group(0) @binding(10) var<storage, read> rope_points: array<RopePoint>;
 @group(0) @binding(11) var<storage, read_write> rope_places: array<vec4f>;
 @group(0) @binding(12) var<storage, read_write> missing: atomic<u32>;
+@group(0) @binding(13) var<storage, read> tethers: array<RiggingTether>;
+@group(0) @binding(14) var<storage, read> solid_ropes: array<SolidRope>;
 
 /// Returns how much of the frame has passed at the start of the current exchange, or at its end
 /// for `is_now`. After the last exchange, the result is 1 either way.

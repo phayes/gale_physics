@@ -33,11 +33,18 @@ fn strip_corner(vertex: u32) -> vec2f {
     return corners[vertex];
 }
 
+// Returns the end of a segment. The two halves of a parted rope have different numbers in `w`. The
+// segment between them has no length, so nothing is drawn.
+fn segment_end(segment: Segment) -> vec3f {
+    let is_whole = places[segment.first].w == places[segment.second].w;
+    return places[select(segment.first, segment.second, is_whole)].xyz;
+}
+
 @vertex
 fn line_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Point {
     let segment = segments[instance];
     let start = in_scene(places[segment.first].xyz);
-    let end = in_scene(places[segment.second].xyz);
+    let end = in_scene(segment_end(segment));
     let corner = strip_corner(vertex);
     let middle = mix(start, end, corner.x);
     let to_eye = view.eye - middle;
@@ -61,7 +68,7 @@ fn line_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) inst
 fn line_shadow(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
     let segment = segments[instance];
     let start = in_scene(places[segment.first].xyz);
-    let end = in_scene(places[segment.second].xyz);
+    let end = in_scene(segment_end(segment));
     let corner = strip_corner(vertex);
     let sideways = normalize(cross(end - start, sun_direction) + 1e-9);
     return shadow_clip(mix(start, end, corner.x) + corner.y * segment.radius * sideways);

@@ -233,7 +233,6 @@ fn step_ship() {
     set_sails();
 
     // Turn the rudder and the wheel that moves it. They have no weight of their own here.
-    let axis = vec3f(bodies[rudder_body].turned, bodies[rudder_body].more);
-    bodies[rudder_body].now.pose.orientation = quat_from_rotation_vector(-ship.rudder * axis);
+    bodies[rudder_body].now.pose.orientation = quat_from_rotation_vector(-ship.rudder * bodies[rudder_body].end);
     bodies[wheel_body].now.pose.orientation = quat_from_rotation_vector(vec3f(0.0, 0.0, -12.0 * ship.rudder));
 }
