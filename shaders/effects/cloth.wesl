@@ -138,24 +138,21 @@
 //! `gale_physics::dynamics::rigid_body::rigid_force_at_3d`. Measure the offset from the
 //! holder's centre of mass to the pinned point.
 //!
-//! The holder reacts one exchange late, which is safe as long as it is heavy enough. The
-//! table is for sails of 23 by 22 points at 60 frames per second, hung from a yard that
-//! turns about its centre and can rise and sink. It compares the yard's mass with that of
-//! the sail.
+//! The holder reacts one exchange late, so a light holder can start to shake. The table gives
+//! the number of exchanges that kept a yard calm in a simulation. It had sails of 23 by 22
+//! points, 60 frames and 1200 steps per second, and a yard that turns about its centre and
+//! can rise and sink. Drag slowed the yard at a rate of 1 per second.
 //!
-//! | Mass of the yard | Exchanges per frame |
-//! |---|---|
-//! | At least twice the sail's | 1 |
-//! | Between 1 and 2 times the sail's | 2, with a little damping on the yard |
-//! | About half the sail's | 4 |
-//!
-//! With too few exchanges, a sail held tight makes its yard shake, but a sail with 3% of
-//! slack stays calm. Damping that slows the yard's motion with a rate of 1 per second also
-//! ends its slow swinging. Don't average the pull over several frames or add the sail's mass
-//! to the yard. Both make the shaking worse.
+//! | Mass of the yard divided by that of the sail | Sail held tight | Sail with 3% of slack |
+//! |---|---|---|
+//! | 4 or more | 1 per frame | 1 per frame |
+//! | 1.5 to 4 | 2 per frame | 1 per frame |
+//! | 0.5 to 1.5 | 4 per frame | 2 per frame |
 //!
 //! For two exchanges per frame, run the shaders of the sail and the yard in turn, each with
-//! half of the frame's steps.
+//! half of the frame's steps. More damping, adding the sail's mass to the yard or averaging
+//! the pull over several frames does not replace the extra exchanges. Averaging adds delay
+//! and can make the shaking worse.
 //!
 //! ### Read points of other invocations
 //!

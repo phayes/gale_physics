@@ -101,10 +101,10 @@ push the mast. Everything stays on the GPU:
 The pull is the average over the frame, along the scene's axes. It includes the weight of
 the cloth and the wind on it, so don't add those to the yard.
 
-The yard feels the sail one frame late. That works at 60 frames per second if the yard has
-at least twice the mass of its sail. A lighter yard can shake when the sail is tight. Then
-run the two shaders in turn twice per frame, each with half of the steps, and slow the yard
-down a little with damping. The introduction to
+The yard feels the sail one frame late. At 60 frames per second, that works if the yard has
+at least four times the mass of its sail. A lighter yard can shake when the sail is tight.
+Then run the two shaders in turn two or four times per frame, each with its share of the
+steps. Slow the yard down a little with damping in any case. The introduction to
 [`effects::cloth`](reference/effects/cloth.md) gives the limits.
 
 Don't average the pull over several frames to calm the yard. The extra delay makes it shake
