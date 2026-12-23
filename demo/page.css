@@ -44,6 +44,17 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 /* Hints that only apply when the demo fills the window. */
 .embed .wide { display: none; }
 
+/* On narrow screens, a form with the class `low` moves below the scene. It keeps only the controls. */
+@media (max-width: 500px) {
+  html:not(.embed) body:has(form.low) { display: flex; flex-direction: column; }
+  html:not(.embed) canvas:has(~ form.low) { position: static; flex: 1 1 0; min-height: 0; }
+  html:not(.embed) form.low { position: static; width: auto; max-height: 50%; border-radius: 0; background: rgb(24 32 22); }
+  html:not(.embed) form.low > :is(h1, dl, p:not(#message, #notice)) { display: none; }
+  html:not(.embed) form.low input[type=range] { flex: 1; }
+  html:not(.embed) form.low label { justify-content: flex-start; }
+  html:not(.embed) #loading:has(+ form.low) { inset: 0; }
+}
+
 /* In embedded demos up to 500px wide, hide the controls but keep messages visible. */
 @media (max-width: 500px) {
   .embed form { width: auto; right: 16px; }

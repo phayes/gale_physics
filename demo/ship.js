@@ -370,7 +370,13 @@ async function main() {
   }
 
   let frame = 0;
-  controls.restart.addEventListener('click', () => { frame = 0; });
+  controls.restart.addEventListener('click', () => {
+    frame = 0;
+
+    // Start in the wind that the sliders show. The last of a gale could wreck the new ship.
+    wind.speed = Number(controls.wind.value);
+    wind.direction = turn(Number(controls.direction.value));
+  });
   const fitCanvas = drawingTargets(device, canvas, linearFormat, SAMPLES);
   function drawFrame(dt) {
     now = 1 - now;
@@ -381,7 +387,8 @@ async function main() {
     writeScene(dt, frame);
 
     const encoder = device.createCommandEncoder();
-    const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });    const run = (pipeline, bindings, ...workgroups) => {
+    const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });
+    const run = (pipeline, bindings, ...workgroups) => {
       physics.setPipeline(pipeline);
       physics.setBindGroup(0, bindings);
       physics.dispatchWorkgroups(...workgroups);

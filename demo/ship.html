@@ -10,9 +10,9 @@
 </script>
 </head>
 <body>
-<canvas id="view" tabindex="0" role="application" aria-label="A tall ship under full sail on open sea. Change the direction and strength of the wind and watch how she sails. Drag to look around."></canvas>
+<canvas id="view" tabindex="0" role="application" aria-label="A tall ship under full sail on open sea. Change the wind, trim her sails and steer her. Too much sail in a storm breaks her masts. Drag to look around."></canvas>
 <div id="loading" role="status"><span>Loading</span></div>
-<form id="controls">
+<form id="controls" class="low">
   <h1>Gale ship</h1>
   <p id="message" role="alert"></p>
   <p id="notice"></p>
@@ -29,7 +29,7 @@
     <dt>Physics on the GPU</dt><dd id="physics">–</dd>
     <dt>Drawing on the GPU</dt><dd id="drawing">–</dd>
   </dl>
-  <p>You set the sails, so a storm can knock her down. Drag to look around.<span class="wide"> Scroll to move closer or further away.</span></p>
+  <p>Set too much sail in a storm and she comes apart. Drag to look around.<span class="wide"> Scroll to move closer or further away.</span></p>
 </form>
 <script type="module" src="ship.js"></script>
 </body>

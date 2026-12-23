@@ -70,10 +70,11 @@ Done:
 - Wind waves with sharp crests and foam, from calm to storm.
 - Boats and barrels that float, tilt and drift.
 - A demo with a boat to steer.
-- Ships with masts, taut ropes and sails that push the hull, and a demo of one.
+- Ships with masts, taut ropes and sails that push the hull.
+- A demo of a tall ship to trim and steer, whose masts, ropes and sails break in a storm.
 
-Next, add wakes and spray around boats. The ship's wake is only drawn, and disturbs nothing. Breaking waves and splashes may follow, using a small
-3D region of water around the camera.
+Next, add wakes and spray around boats. The ship's wake is only drawn, and disturbs nothing.
+Breaking waves and splashes may follow, using a small 3D region of water around the camera.
 
 ## 6. Neighbours and swarms
 

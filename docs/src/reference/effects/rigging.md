@@ -43,7 +43,7 @@ fn step_rigging(rigging: Rigging, frame: MovingFrame_3d, dt: f32, ctx: Workgroup
         }
         for (var item = ctx.index; item < now.joint_count; item += WORKGROUP_SIZE) {
             let held = rigging_relax_joint(rigging, joints[now.first_joint + item], dt);
-            load = rigid_load_add_3d(load, held);
+            load = rigid_load_add_3d(load, held.frame_load);
         }
         workgroupBarrier();
     }
@@ -130,6 +130,31 @@ Use `RiggingDamping` to slow motion relative to the frame, much like air resista
 0.5 per second removes most of a swing within 5 seconds. Even if you want the swing, use some
 `spin` damping. A long spar held along its axis can spin around it without any joint or rope
 slowing it down. The frame feels no load from damping.
+
+### Let things break
+
+`rigging_relax_tether` returns the tension in a rope, and `rigging_relax_joint` returns the
+force and torque in a joint. Decide in your application how much each part withstands.
+Remember what has broken in your own buffer, because the functions forget it between steps.
+
+- **Cut a rope** by setting its `count` to zero.
+- **Snap a joint** by setting its `bend_limit` to about 2 and opening its twist limits. The
+  parts stay together and swing on it like on a hinge. Do this when the length of `torque` is
+  too great.
+- **Tear a joint off** by leaving out its call to `rigging_relax_joint`. Do this when the
+  length of `force` is too great. Only ropes hold the part now. A part without any falls out
+  of the structure.
+
+A force in a single step can be several times the average, especially right after something
+hits or breaks. Average it over several steps, or break a part only after it was overloaded
+for a few steps in a row. A flexible joint can break on its angle instead. See
+`gale_physics::constraints::joint::joint_angles_3d`.
+
+### Land on the frame
+
+Bodies pass through the frame and through each other. To let a fallen part land on the ground
+or on a deck, give it a few spheres as `RiggingContact`s and call `rigging_relax_contact` for
+each at the end of every step. Two at the ends are enough for a spar.
 
 ### Rules for calling
 
@@ -282,6 +307,51 @@ At rate `r`, free motion falls to about a third every `1 / r` seconds.
 
 - `spin` How quickly spin decays.
 
+### `RiggingContact`
+
+```wesl
+public struct RiggingContact {
+    point: vec3f,
+    body: u32,
+    radius: f32,
+    friction: f32,
+    max_correction: f32
+}
+```
+
+A sphere on a body that can land on a surface. Each contact uses 32 bytes in a buffer.
+
+- `point` Offset from the body's centre of mass to the centre of the sphere, in the body's axes.
+
+- `body` Body index.
+
+- `radius` Nonnegative radius of the sphere, such as half the thickness of a spar.
+
+- `friction` Nonnegative coefficient of friction. Try 0.4 for wood on wood.
+
+- `max_correction` Nonnegative length. It limits how far one step can move the body out of an overlap from
+  earlier steps.
+
+### `RiggingHold`
+
+```wesl
+public struct RiggingHold {
+    force: vec3f,
+    torque: vec3f,
+    frame_load: RigidLoad_3d
+}
+```
+
+What one joint carries during a step. A joint with neither end on the frame gives zero
+`frame_load`.
+
+- `force` Pull on body `a` at the joint, along the frame's axes. Body `b` feels the opposite.
+
+- `torque` Torque on body `a` that stops the joint from bending or twisting further, along the frame's
+  axes. Body `b` feels the opposite. It is zero while the joint moves freely within its limits.
+
+- `frame_load` Force on the frame and torque about its origin.
+
 ### `RiggingPull`
 
 ```wesl
@@ -382,7 +452,7 @@ Combine wind and other applied forces in `load`. Use the frame's axes and measur
 the body's centre of mass. Omit weight because `frame` supplies it. A body with zero inverse
 mass ignores this load and passes none of it to the frame.
 
-Use the same `frame`, `damping` and positive `dt` for every body.
+Use the same `frame` and positive `dt` for every body. The `damping` can differ.
 
 ### `rigging_relax_joint`
 
@@ -392,14 +462,38 @@ public fn rigging_relax_joint(
     rigging: Rigging,
     joint: RiggingJoint,
     dt: f32,
-) -> RigidLoad_3d
+) -> RiggingHold
 ```
 
-Corrects a joint and returns its force on the frame and torque about the frame's origin for
-this step. A joint with neither end on the frame gives zero load.
+Corrects a joint and returns the force and torque it carries and its load on the frame for
+this step.
 
 Call once per joint per step in pass order. No other call in the pass may use either body.
 Give a positive `dt` in seconds. An index beyond the last body refers to the frame.
+
+### `rigging_relax_contact`
+
+```wesl
+@must_use
+public fn rigging_relax_contact(
+    rigging: Rigging,
+    contact: RiggingContact,
+    surface: SurfaceSample_3d,
+    dt: f32,
+) -> RigidLoad_3d
+```
+
+Stops one point of a body at a surface that belongs to the frame, such as the ground or a
+ship's deck. Returns the body's force on the frame and torque about the frame's origin for
+this step. The length of the force tells how hard the body lands. Without contact, the load is
+zero and nothing moves.
+
+Sample `surface` at `rigid_point_position_3d(rigging_load(rigging, contact.body).pose,
+contact.point)`, in frame coordinates. A surface that is still on the frame has zero velocity.
+
+Call once per contact per step, after the joints and ropes. No other invocation may use the
+body until the next barrier. One invocation can handle several contacts of a body one after
+the other. Sample the surface again for each. Give a positive `dt` in seconds.
 
 ### `rigging_relax_tether`
 

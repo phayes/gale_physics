@@ -16,7 +16,7 @@ gameplay physics, use an engine such as Rapier or Jolt.
 
 **[Explore a windy meadow](https://phayes.github.io/gale_physics/demo/)**,
 **[steer a boat through a storm](https://phayes.github.io/gale_physics/demo/ocean.html)** or
-**[watch a tall ship sail](https://phayes.github.io/gale_physics/demo/ship.html)** in a
+**[sail a tall ship, or wreck her](https://phayes.github.io/gale_physics/demo/ship.html)** in a
 browser with WebGPU.
 
 **Status:** early development. Expect breaking changes.
