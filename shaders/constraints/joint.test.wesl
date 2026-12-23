@@ -161,6 +161,13 @@ fn test_joint_single_limit() -> bool {
     return approx_eq_abs_f32(settled_twist(start, hinge(-1.0, 4.0), 3u), -1.0, 1e-3);
 }
 
+// A single limit must also work where the hinge can turn almost all the way round.
+@expects(true)
+fn test_joint_single_limit_far_from_rest() -> bool {
+    let start = quat_from_rotation_vector(-2.6 * up);
+    return approx_eq_abs_f32(settled_twist(start, hinge(-2.5, 4.0), 1u), -2.5, 1e-3);
+}
+
 // This body turns four times as easily about its z axis as about the other two.
 const slim = RigidBody_3d(vec3f(0.25, 0.25, 1.0), 1.0);
 const along_z = vec3f(0.0, 0.0, 1.0);
@@ -210,6 +217,21 @@ fn test_joint_stop_pushes_only_inwards() -> bool {
 fn test_joint_bend_limit_pushes_only_inwards() -> bool {
     let left = settle_slanted(0.102, 0.02, slanted(0.1, -1.0, 0.0));
     return approx_eq_abs_f32(length(left.bend), 0.09001, 2e-5) && abs(left.twist) < 2e-5;
+}
+
+// This tilt is within its limit, but taking out the twist alone would carry it to 0.111.
+@expects(true)
+fn test_joint_bend_limit_holds_what_untwisting_adds() -> bool {
+    let stopped = settle_slanted(-0.099, 0.02, slanted(0.1, -1.0, 0.0));
+    return approx_eq_abs_f32(length(stopped.bend), 0.1, 2e-5) && abs(stopped.twist) < 2e-5;
+}
+
+// Straightening the tilt carries a twist of 3.14 past half a turn, to 3.146. That reads as
+// -3.137186, which is within the limits, so the stop must do nothing.
+@expects(true)
+fn test_joint_straightens_across_half_a_turn() -> bool {
+    let turned = settle_slanted(0.01, 3.14, slanted(0.0, -3.14, 0.1));
+    return approx_eq_abs_f32(turned.twist, -3.137186, 1e-4) && length(turned.bend) < 1e-4;
 }
 
 @expects(true)

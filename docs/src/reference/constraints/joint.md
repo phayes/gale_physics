@@ -172,7 +172,8 @@ public fn joint_angles_3d(
 ) -> JointAngles_3d
 ```
 
-Returns how far `b` has bent and twisted relative to `a`, given both orientations.
+Returns how far `b` has bent and twisted relative to `a`, given both orientations. Only
+`axis` and `rest` in `settings` matter. Neither may be zero.
 
 Near a bend of half a turn the twist has no clear meaning and can jump.
 

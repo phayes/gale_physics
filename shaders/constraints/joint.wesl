@@ -77,6 +77,7 @@
 import gale_physics::dynamics::rigid_body::{RigidBody_3d, RigidPose_3d, rigid_inverse_mass_matrix_3d};
 import nibe_gpu::linalg::matrix::positive_definite_solve_3x3;
 import nibe_gpu::math::consts::{pi, tau};
+import nibe_gpu::math::float::periodic::wrap_to_period_centred_f32;
 import nibe_gpu::transforms::frame::orthonormal_basis;
 import nibe_gpu::transforms::quaternion::{
     quat_conjugate,
@@ -134,7 +135,8 @@ public struct JointAngles_3d {
     twist: f32,
 }
 
-/// Returns how far `b` has bent and twisted relative to `a`, given both orientations.
+/// Returns how far `b` has bent and twisted relative to `a`, given both orientations. Only
+/// `axis` and `rest` in `settings` matter. Neither may be zero.
 ///
 /// Near a bend of half a turn the twist has no clear meaning and can jump.
 @must_use
@@ -177,18 +179,19 @@ public fn joint_twist_3d(a: JointEnd_3d, b: JointEnd_3d, settings: JointSettings
     let angles = joint_angles_3d(a.pose.orientation, b.pose.orientation, settings);
 
     // The first two columns are the directions that hold the bend: both directions across the
-    // axis, or only the way back to the limit. A free direction stays zero.
+    // axis, or only the way back to the limit. Within the limit, the excess is negative. A
+    // free direction stays zero.
     var directions = mat3x3f();
     var excess = vec3f(0.0);
     let bend_angle = length(angles.bend);
     let bend_fixed = settings.bend_limit <= 0.0;
-    let bend_stopped = !bend_fixed && bend_angle > settings.bend_limit;
+    let has_stop = !bend_fixed && bend_angle > 0.0;
     if bend_fixed {
         let basis = orthonormal_basis(angles.axis);
         directions[0] = basis[0];
         directions[1] = basis[1];
         excess = vec3f(dot(angles.bend, basis[0]), dot(angles.bend, basis[1]), 0.0);
-    } else if bend_stopped {
+    } else if has_stop {
         directions[0] = angles.bend / bend_angle;
         excess.x = bend_angle - settings.bend_limit;
     }
@@ -206,25 +209,26 @@ public fn joint_twist_3d(a: JointEnd_3d, b: JointEnd_3d, settings: JointSettings
     // A one on the diagonal keeps a free direction solvable.
     var response = turning_matrix(a, directions) + turning_matrix(b, directions);
     let softness = vec2f(settings.bend_compliance, settings.twist_compliance) / (dt * dt);
-    response[0].x += select(1.0, softness.x, bend_fixed || bend_stopped);
+    response[0].x += select(1.0, softness.x, bend_fixed || has_stop);
     response[1].y += select(1.0, softness.x, bend_fixed);
     response[2].z += select(1.0, softness.y, has_twist);
 
     // Correct the bend alone and see where that leaves the twist.
     let coupling = vec3f(response[0].z, response[1].z, 0.0);
     let bend_response = mat3x3f(vec3f(response[0].xy, 0.0), vec3f(response[1].xy, 0.0), vec3f(0.0, 0.0, 1.0));
-    let bend_only = positive_definite_solve_3x3(bend_response, excess);
+    let bend_excess = select(excess, max(excess, vec3f(0.0)), has_stop);
+    let bend_only = positive_definite_solve_3x3(bend_response, bend_excess);
     let twist_change = dot(coupling, bend_only);
     let twist_excess = twist_past_limits(angles.twist - twist_change, settings);
     if !has_twist || twist_excess == 0.0 {
         return directions * bend_only;
     }
 
-    // The twist must be held too. A stop never pulls, so leave the bend free if holding the
-    // twist already brings it back.
+    // The twist must be held too. A stop never pulls, so leave the bend free if it stays within
+    // its limit while only the twist is held.
     excess.z = twist_change + twist_excess;
     let both = positive_definite_solve_3x3(response, excess);
-    if bend_stopped && both.x < 0.0 {
+    if has_stop && both.x < 0.0 {
         return directions[2] * (twist_past_limits(angles.twist, settings) / response[2].z);
     }
     return directions * both;
@@ -264,15 +268,20 @@ public fn joint_push_3d(a: JointEnd_3d, b: JointEnd_3d, compliance: f32, dt: f32
 // Returns how far a twist is outside the limits, or zero within them. Positive means that it
 // must decrease. Angles go round, so this measures the shorter way back.
 fn twist_past_limits(twist: f32, settings: JointSettings_3d) -> f32 {
-    let inside = twist >= settings.lowest_twist && twist <= settings.highest_twist;
-    if inside || settings.highest_twist - settings.lowest_twist >= tau {
+    let lowest = max(settings.lowest_twist, -pi);
+    let highest = min(settings.highest_twist, pi);
+    let angle = wrap_to_period_centred_f32(twist, tau);
+    let is_free = lowest <= -pi && highest >= pi;
+    if is_free || (angle >= lowest && angle <= highest) {
         return 0.0;
     }
-    let over = twist - min(settings.highest_twist, pi);
-    let under = max(settings.lowest_twist, -pi) - twist;
-    let over_once = over - tau * floor(over / tau);
-    let under_once = under - tau * floor(under / tau);
-    return select(-under_once, over_once, over_once < under_once);
+
+    // Outside the limits, one of these is negative. The way in that direction goes round.
+    let over = angle - highest;
+    let under = lowest - angle;
+    let way_down = select(over, over + tau, over < 0.0);
+    let way_up = select(under, under + tau, under < 0.0);
+    return select(-way_up, way_down, way_down < way_up);
 }
 
 // Returns how the body turns for a twist along each column of `directions`, measured along

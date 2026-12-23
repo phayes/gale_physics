@@ -31,7 +31,10 @@
 //! ### Take several steps for each step of the carrier
 //!
 //! Use the same frame for all of them. Things on board then feel the average acceleration
-//! during the carrier's step, and the spin from its start.
+//! during the carrier's step, and the spin from its start. Gravity and fixed loads keep the
+//! direction from the end of the carrier's step, so they are off by up to the angle that the
+//! carrier turns in one step. For a ship that rolls at 0.3 radians per second with 60 steps per
+//! second, that is 0.005 radians. If the carrier turns fast, give it shorter steps.
 
 import gale_physics::dynamics::rigid_body::{
     RigidBody_3d,
@@ -108,7 +111,7 @@ public fn moving_frame_acceleration_3d(frame: MovingFrame_3d, position: vec3f, v
 /// - With zero inverse inertia, it ignores torques and keeps its spin relative to the frame.
 ///
 /// `dt` must be nonnegative. The step limits of `gale_physics::dynamics::rigid_body` apply
-/// to the body's spin plus the frame's.
+/// to the body's spin plus the frame's, and also to the frame's spin alone.
 @must_use
 public fn moving_frame_rigid_step_3d(
     state: RigidState_3d,

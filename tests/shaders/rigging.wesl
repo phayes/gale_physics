@@ -33,6 +33,8 @@ struct Rig {
     tether_count: u32,
 }
 
+// A mast or yard. All of them can move. The wind on a part that is fixed to the hull belongs in
+// the hull's own loads.
 struct Spar {
     state: RigidState_3d,
     mass: RigidBody_3d,
@@ -52,6 +54,8 @@ struct HullStep {
 @group(0) @binding(3) var<storage, read> tethers: array<RiggingTether>;
 @group(0) @binding(4) var<storage, read> passes: array<RiggingPass>;
 @group(0) @binding(5) var<storage, read_write> hull_loads: array<RigidLoad_3d>;
+
+// For drawing or sound only. Ignore the tensions if `rig_missing` is not zero.
 @group(0) @binding(6) var<storage, read_write> rope_tensions: array<f32>;
 @group(0) @binding(7) var<storage, read_write> rig_missing: atomic<u32>;
 @group(0) @binding(8) var<storage, read> hulls: array<HullStep>;

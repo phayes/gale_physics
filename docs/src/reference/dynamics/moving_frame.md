@@ -37,7 +37,10 @@ the wind into the frame too: subtract the carrier's velocity at that place.
 ### Take several steps for each step of the carrier
 
 Use the same frame for all of them. Things on board then feel the average acceleration
-during the carrier's step, and the spin from its start.
+during the carrier's step, and the spin from its start. Gravity and fixed loads keep the
+direction from the end of the carrier's step, so they are off by up to the angle that the
+carrier turns in one step. For a ship that rolls at 0.3 radians per second with 60 steps per
+second, that is 0.005 radians. If the carrier turns fast, give it shorter steps.
 
 ## Structs
 
@@ -127,7 +130,7 @@ you gave to `moving_frame_3d`.
 - With zero inverse inertia, it ignores torques and keeps its spin relative to the frame.
 
 `dt` must be nonnegative. The step limits of `gale_physics::dynamics::rigid_body` apply
-to the body's spin plus the frame's.
+to the body's spin plus the frame's, and also to the frame's spin alone.
 
 ### `moving_frame_rigid_load_3d`
 

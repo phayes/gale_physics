@@ -427,9 +427,10 @@ predicted pose.
 
 The velocity changes by `inverse_mass * force / dt`, and the spin by the inverse inertia
 applied to `torque`, divided by `dt`. Opposite corrections at the same point of two
-bodies therefore keep their total momentum. Their angular momentum can change slightly if
-a body turns more easily about one axis than another, because the correction also turns
-that axis. Shorter steps reduce this error.
+bodies therefore keep their total momentum. Their angular momentum can change, because
+the spin doesn't follow the body's axes as the correction turns them. The error grows with
+the size of the correction, with the spin and with the difference between the body's
+moments of inertia. Shorter steps reduce it.
 
 The pose turns as in `rigid_turn_3d`, which reduces large turns, but the spin changes by
 the full amount.

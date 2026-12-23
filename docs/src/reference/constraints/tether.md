@@ -141,9 +141,10 @@ get the tension as a force.
   `gale_physics::dynamics::rigid_body::rigid_inverse_mass_along_3d`. If it is zero, nothing
   can move and the result is zero.
 - `compliance` is how far the rope stretches per unit of force. With zero, one correction
-  brings the rope back to its rest length. Use a positive value if the bodies may be unable
-  to shorten the rope, such as a block on a rope stretched straight between two fixed
-  points. With zero, the block could be thrown far away.
+  takes out the stretch, except for a small rest if the bodies move far. Use a positive
+  value if the bodies may be unable to shorten the rope, such as a block on a rope
+  stretched straight between two fixed points. With zero, the block could be thrown far
+  away.
 - `dt` is the length of the step in seconds and must be positive.
 
 Solve once per step. The limits in `gale_physics::solvers::xpbd` apply.
