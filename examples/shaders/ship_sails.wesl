@@ -30,7 +30,7 @@ import gale_physics::fields::wind::Wind;
 import gale_physics::solvers::xpbd::xpbd_multiplier_change_vec3f;
 import nibe_gpu::collectives::reduce::{reduce_max_vec3f, reduce_min_vec3f, reduce_or_u32};
 import nibe_gpu::geom::box::{Box_3d_f32, box_pad_3d, box_ray_interval_3d};
-import nibe_gpu::geom::segment::{segment_closest_parameter_3d, segment_distance_squared_3d};
+import nibe_gpu::geom::segment::segment_closest_parameter_3d;
 import nibe_gpu::math::vector::cross_2d;
 import nibe_gpu::sdf::gradient::sdf_capsule_grad_3d;
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
@@ -42,9 +42,13 @@ import package::ship_state::{
     bodies,
     cloth_points,
     exchanges,
+    first_yard,
     gaff_sail,
     hoisted_at,
     hull_body,
+    is_rigged,
+    mast_sections,
+    mast_yards,
     missing,
     mounted,
     on_board,
@@ -77,6 +81,9 @@ const max_correction = 0.01;
 const near_rods = 4u;
 const near_distance = 1.0;
 const rope_radius = 0.03;
+
+// Each side of the wedge slopes back at 45 degrees.
+const wedge_side = vec2f(0.7071, 0.7071);
 
 // Words that hold one bit for each spar and rope.
 const rod_words = 8u;
@@ -129,6 +136,8 @@ struct NearRod {
     index: u32,
     before: Rod,
     after: Rod,
+    // Direction to push the sail if it slips behind the rod. Zero lets it pass on either side.
+    front: vec3f,
 }
 
 // Sample the rod surface at a cloth point. `share` runs from 0 to 1 over the update.
@@ -138,7 +147,50 @@ fn rod_surface(rod: NearRod, point: vec3f, share: f32, seconds: f32) -> SurfaceS
     let end = mix(rod.before.end, rod.after.end, share);
     let along = segment_closest_parameter_3d(point, start, end);
     let velocity = mix(rod.after.start - rod.before.start, rod.after.end - rod.before.end, along) / seconds;
+
+    // The sail can wrap around the rounded front of the rod. Beyond that curve,
+    // push points forward to the sloping sides of the wedge. Keep the rod ends round.
+    if any(rod.front != vec3f(0.0)) && along > 0.0 && along < 1.0 {
+        let offset = point - mix(start, end, along);
+        let depth = dot(offset, rod.front);
+        let aside = length(offset - depth * rod.front);
+        if wedge_side.x * aside > wedge_side.y * depth {
+            let height = (rod.before.radius - wedge_side.y * aside) / wedge_side.x;
+            return SurfaceSample_3d(depth - height, rod.front, velocity);
+        }
+    }
     return surface_from_grad_3d(sdf_capsule_grad_3d(point, start, end, rod.before.radius), velocity);
+}
+
+// A square sail hangs from a horizontal pole called a yard. Return its mast index,
+// starting at zero at the bow. Use `hull_body` for other sails or if either top
+// corner comes loose or a joint from the yard to the hull is damaged.
+fn mast_behind(sheet: Sheet) -> u32 {
+    let first = sheet.first_pin;
+    let yard = pins[first].a;
+    if sheet.kind != square_sail || !is_rigged(yard) || pulls[first].w * pulls[first + sheet.columns - 1u].w == 0.0 {
+        return hull_body;
+    }
+    return (yard - first_yard) / mast_yards;
+}
+
+// For the mast from `mast_behind` and its supporting ropes, find the direction
+// perpendicular to both the rod and the yard that points towards the bow.
+// Return zero for rods that let the sail pass on either side.
+fn front_of(index: u32, rod: Rod, sheet: Sheet, mast: u32) -> vec3f {
+    var is_behind = false;
+    if index < spar_count {
+        is_behind = index < first_yard && index / mast_sections == mast && is_rigged(index);
+    } else {
+        let rope = solid_ropes[index - spar_count];
+        is_behind = rope.mast == mast && is_rigged(rope.start_body) && is_rigged(rope.end_body);
+    }
+    if mast == hull_body || !is_behind {
+        return vec3f(0.0);
+    }
+    let yard = rod_at(pins[sheet.first_pin].a, sheet, true);
+    let front = normalize(cross(rod.end - rod.start, yard.end - yard.start));
+    return select(-front, front, front.z > 0.0);
 }
 
 // Return the rod's current or previous position relative to the cloth grid's origin.
@@ -160,7 +212,6 @@ fn rod_at(index: u32, sheet: Sheet, is_now: bool) -> Rod {
 
     // Only grid points collide. Allow extra clearance so the cloth between points is less
     // likely to pass through a rod.
-    // two of them stays outside too.
     return Rod(mounted(held_by.x, start, is_now) - sheet.origin, mounted(held_by.y, end, is_now) - sheet.origin,
         length(vec2f(radius, 0.5 * sheet.spacing)));
 }
@@ -255,6 +306,7 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let dt = scene.dt / f32(exchanges * steps);
     let frame = on_board();
     let near = rods_near_sheet(sheet, base, ctx);
+    let mast = mast_behind(sheet);
 
     // Sample the wind and each attachment's path once per exchange. Points tied directly to a
     // yard follow it exactly. Ropes can stretch.
@@ -292,8 +344,9 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             for (var word = 0u; word < rod_words; word++) {
                 for (var bits = near[word]; bits != 0u; bits &= bits - 1u) {
                     let i = 32u * word + countTrailingZeros(bits);
-                    let rod = rod_at(i, sheet, false);
-                    let gap = sqrt(segment_distance_squared_3d(stored.position, rod.start, rod.end)) - rod.radius;
+                    let after = rod_at(i, sheet, true);
+                    let rod = NearRod(i, rod_at(i, sheet, false), after, front_of(i, after, sheet, mast));
+                    let gap = rod_surface(rod, stored.position, 0.0, 1.0).distance;
                     if i == ignored || gap >= near_distance {
                         continue;
                     }
@@ -312,7 +365,7 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
                         rod_counts[own]++;
                     }
                     gaps[slot] = gap;
-                    rods[own][slot] = NearRod(i, rod, rod_at(i, sheet, true));
+                    rods[own][slot] = rod;
                 }
             }
         }

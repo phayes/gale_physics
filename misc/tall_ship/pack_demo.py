@@ -485,6 +485,18 @@ def longest_brace(ship, joints, yard, points):
     return longest
 
 
+def mast_ahead(name):
+    """Return the index of the mast supported by a shroud or backstay.
+
+    Shrouds support a mast from the sides and backstays from behind. Its square
+    sails should stay in front of both. Count masts from zero at the front of
+    the ship. Return `HULL` for other ropes.
+    """
+    if "Shroud" not in name and "Backstay" not in name:
+        return HULL
+    return next(i for i, mast in enumerate(("Fore", "Main", "Mizzen")) if f"_{mast}_" in name)
+
+
 def pack_tethers(pack, ship, joints):
     """Pack the ropes that support the masts and the braces that turn the yards.
 
@@ -540,7 +552,7 @@ def pack_tethers(pack, ship, joints):
     assert len(BODIES) + len(solid) <= MOST_RODS
     ship.solid_ropes = {name: number for number, (name, _) in enumerate(solid)}
     pack.add("solid_ropes", b"".join(
-        point_words(*start) + point_words(*end) + struct.pack("<4I", ship.tethers[name], 0, 0, 0)
+        point_words(*start) + point_words(*end) + struct.pack("<4I", ship.tethers[name], mast_ahead(name), 0, 0)
         for name, (start, end) in solid
     ), 48)
     return passes
@@ -664,10 +676,10 @@ def pack_ropes(pack, ship):
     points, segments = bytearray(), bytearray()
     count = 0
 
-    def add(ends, share, deviation, tether, pin=HULL):
+    def add(ends, share, deviation, tether, length, pin=HULL):
         nonlocal points, count
         points += point_words(*ends[0]) + point_words(*ends[1]) + struct.pack("<4f", *deviation, share)
-        points += struct.pack("<4I", tether, pin, 0, 0)
+        points += struct.pack("<2IfI", tether, pin, length, 0)
         count += 1
 
     def link(radius, colour):
@@ -688,7 +700,8 @@ def pack_ropes(pack, ship):
             edge = [(np.zeros(3), CLOTH + CLOTH_POINTS * index + columns * row) for row in reversed(range(rows))]
             for number, held in enumerate([ends[0], *edge, ends[1]]):
                 # Where the sail tears off, `place_ropes` puts the point back on the rope's own line.
-                add([held, held], float(number > len(edge)), np.zeros(3), tether, ship.pins.get(held[1], HULL))
+                pin = ship.pins.get(held[1], HULL)
+                add([held, held], float(number > len(edge)), np.zeros(3), tether, path_length(line), pin)
                 if number:
                     link(rope["radius"], colour)
             continue
@@ -714,9 +727,9 @@ def pack_ropes(pack, ship):
                 # Draw the ropes used to gather a sail along the cloth surface.
                 if "Buntline" in rope["object"] and point[1] < span[-1][1] - 0.4:
                     on_sail = ship.mount(start["object"], point)
-                    add([on_sail, on_sail], 0.0, np.zeros(3), tether)
+                    add([on_sail, on_sail], 0.0, np.zeros(3), tether, travelled[-1])
                 else:
-                    add(ends, share, deviation, tether, pin)
+                    add(ends, share, deviation, tether, travelled[-1], pin)
                 if number:
                     link(rope["radius"], colour)
 
@@ -731,7 +744,7 @@ def pack_ropes(pack, ship):
         for line in lines:
             for number, point in enumerate(line):
                 share = float(np.clip((point[1] - low) / (high - low), 0, 1))
-                add([ship.on_body(lower, point), ship.on_body(upper, point)], share, np.zeros(3), tether)
+                add([ship.on_body(lower, point), ship.on_body(upper, point)], share, np.zeros(3), tether, high - low)
                 if number:
                     link(ladder["radius"], 1)
     pack.add("rope_points", points, 64)

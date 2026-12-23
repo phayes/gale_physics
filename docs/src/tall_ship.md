@@ -21,6 +21,8 @@ You are the crew: trim the sails, steer, and take in sail before a storm breaks 
   gets in front of them, they press against the masts and stop her.
 - **Hold course** steers for you. Moving the rudder yourself turns it off.
 - **Sails** takes in part of every sail.
+- **Speed** is how fast she moves forwards, and drops below zero when she drifts backwards.
+  **Heading** is where her bow points, measured like **From**.
 
 To turn her through the wind, which sailors call tacking, start with the wind at 12 m/s from 295°
 and both sets of yards at −38°. Let her gather speed, then:
@@ -90,6 +92,10 @@ Start with 480 steps per second. For ropes that hang loose, use
   surface to collide with. For each sail, first pick out the few that are close enough to touch
   it. Pass the push on to the mast or yard, or a sail that blows back against its mast won't slow
   the ship.
+- **Keep each square sail in front of its mast.** Cloth collides only at its grid points, so a sail
+  pressed back hard can slip round the mast and stay there. The demo fills the space behind the
+  mast and its side ropes with a wedge that pushes the sail forward again. It stops once the mast,
+  the yard or the sail's top corners break.
 
 ## Let her break
 

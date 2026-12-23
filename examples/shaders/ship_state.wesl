@@ -20,6 +20,15 @@ import package::ocean_scene::OceanScene;
 
 /// Body indices start with the spars. The rudder and wheel follow them.
 public const spar_count = 26u;
+
+/// Number of sections per mast. Body indices start with the three masts,
+/// ordered from the front of the ship to the back.
+public const mast_sections = 3u;
+/// First body index for the yards, the horizontal poles that carry square sails.
+public const first_yard = 11u;
+/// Number of yards per mast, grouped in the same order as the masts.
+public const mast_yards = 4u;
+
 public const body_count = 28u;
 public const rudder_body = 26u;
 public const wheel_body = 27u;
@@ -164,6 +173,9 @@ public struct SolidRope {
     /// Index of the supporting rope in `tethers`. One simulated rope can represent several
     /// parallel ropes.
     tether: u32,
+    /// Index of the mast whose square sails should stay in front of this rope.
+    /// Count from zero at the front of the ship. Use `hull_body` for other ropes.
+    mast: u32,
 }
 
 /// One point of a sail or flag.
@@ -215,6 +227,9 @@ public struct RopePoint {
     /// Index in `pins` of the sail corner this rope holds. Draw the rope as broken when
     /// the corner tears free. Use `hull_body` if the rope holds no corner.
     pin: u32,
+    /// Original length of this stretch of rope in metres. It limits how far the
+    /// loose ends can hang after a break. For ladder rungs, use the ladder height.
+    length: f32,
 }
 
 @group(0) @binding(0) var<uniform> scene: OceanScene;
@@ -267,6 +282,21 @@ public fn mounted(body: u32, point: vec3f, is_now: bool) -> vec3f {
         return rigid_point_position_3d(bodies[body].now.pose, point);
     }
     return rigid_point_position_3d(bodies[body].before.pose, point);
+}
+
+/// Returns true if all joints connecting `body` to the hull are intact.
+/// Pass the index of a pole such as a mast section or yard. Hull attachments
+/// always return true.
+@must_use
+public fn is_rigged(body: u32) -> bool {
+    var spar = body;
+    for (var i = 0; i < 4 && spar < spar_count; i++) {
+        if bodies[spar].broken != whole {
+            return false;
+        }
+        spar = bodies[spar].below;
+    }
+    return true;
 }
 
 /// Returns the first spar with a torn joint on the path from `body` to the hull, starting
