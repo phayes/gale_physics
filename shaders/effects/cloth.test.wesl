@@ -200,6 +200,55 @@ fn test_cloth_flat_position(ctx: WorkgroupContext) -> vec4<bool> {
     return vec4(corners, middles && sides, inside, past);
 }
 
+// Curve one edge of a rectangle at a time. A sheet that already lies flat in its own cut has
+// nothing to correct, so no point may move by more than rounding. Solving the same places as
+// a plain rectangle must move a point by more than 0.01, or the first check proves nothing.
+@expects(vec2(true))
+@pipeline_override(SCRATCH_SIZE, 121u)
+fn test_cloth_rests_with_one_curved_edge(ctx: WorkgroupContext) -> vec2<bool> {
+    let plain = cloth_rectangle(vec2f(1.0, 0.6));
+    var rests = true;
+    var stirred = true;
+    for (var edge = 0u; edge < 4u; edge++) {
+        var cut = plain;
+        cut.first_row_bulge = select(vec2f(0.0), vec2f(0.0, 0.1), edge == 0u);
+        cut.last_row_bulge = select(vec2f(0.0), vec2f(0.0, 0.1), edge == 1u);
+        cut.first_column_bulge = select(vec2f(0.0), vec2f(0.1, 0.0), edge == 2u);
+        cut.last_column_bulge = select(vec2f(0.0), vec2f(0.1, 0.0), edge == 3u);
+        rests &= largest_correction(cut, cut, ctx) <= 1e-6;
+        stirred &= largest_correction(cut, plain, ctx) > 0.01;
+    }
+    return vec2(rests, stirred);
+}
+
+// Lay a sheet of 5 columns and 4 rows flat in the shape `laid`, solve it once as if it were
+// cut like `cut`, and return how far the point that moved most has moved.
+fn largest_correction(laid: ClothCut, cut: ClothCut, ctx: WorkgroupContext) -> f32 {
+    let pattern = cloth_begin(5u, 4u, laid, ctx);
+    var places = array<vec3f, 20>();
+    for (var p = 0u; p < 20u; p++) {
+        places[p] = vec3f(cloth_flat_position(pattern, p), 0.0);
+    }
+    cloth_end(pattern, ctx);
+
+    let cloth = cloth_begin(5u, 4u, cut, ctx);
+    for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
+        cloth_store(cloth, p, ParticleState_3d(places[p], vec3f(0.0)), false);
+    }
+    cloth_share_pins(cloth, ctx);
+    for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
+        cloth_predict(cloth, p, places[p]);
+    }
+    cloth_relax_xpbd(cloth, ClothMaterial(1.0, 0.0, 0.0, 0.0), 0.1, ctx);
+    var largest = 0.0;
+    for (var p = 0u; p < 20u; p++) {
+        largest = max(largest, distance(cloth_solved(cloth, p), places[p]));
+    }
+    workgroupBarrier();
+    cloth_end(cloth, ctx);
+    return largest;
+}
+
 // Cut a triangle with an area of 6 into 2 by 2 cells. Its fourth corner lies halfway along
 // the long edge, at (1.5, 2). The shoelace formula gives the area of each cell:
 //

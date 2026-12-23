@@ -4,11 +4,12 @@
 
 [Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/cloth.wesl)
 
-Simulate a flag, curtain or other sheet of cloth with one workgroup per sheet.
+Simulate a flag, curtain, sail or other sheet of cloth with one workgroup per sheet.
 
 Model the sheet as a grid of points. Links between neighbours resist stretching.
 Diagonal links resist shear, which would skew a rectangle into a parallelogram.
-Links that skip a point resist bending.
+Links that skip a point resist bending. The sheet can be a rectangle, narrow towards one
+end, or be a triangle.
 
 The workgroup keeps the points in scratch memory during the simulation. Each
 invocation can handle several points, so the grid can have more points than the
@@ -42,8 +43,9 @@ fn step_cloth(cloth: Cloth, material: ClothMaterial, dt: f32, ctx: WorkgroupCont
 
 ### Simulate a sheet
 
-1. Call `cloth_begin`. Read your buffers, and pass every point to `cloth_store`. Then
-   call `cloth_share_pins`.
+1. Call `cloth_begin` with the shape of the sheet, such as
+   `cloth_rectangle(vec2f(1.5, 1.0))`. Read your buffers, and pass every point to
+   `cloth_store`. Then call `cloth_share_pins`.
 2. Take one or more steps as in the example. For wind, call `cloth_normal` before
    solving to find which way each point faces. Pass that direction to
    `gale_physics::dynamics::particle::plate_step`. If the direction is zero, use
@@ -53,6 +55,46 @@ fn step_cloth(cloth: Cloth, material: ClothMaterial, dt: f32, ctx: WorkgroupCont
 
 Number points along each row using `column + row * columns`. Only one invocation
 may store, predict or finish a given point. The example splits this work evenly.
+
+### Cut the sheet to shape
+
+`ClothCut` describes the sheet laid flat, by its four corners and how far each edge
+curves. Every link then rests at the distance between its two points on the flat sheet.
+The mass of a point also follows the cut: a point where the grid is narrow stands for
+less cloth, and is lighter.
+
+```wesl
+import gale_physics::effects::cloth::{ClothCut, cloth_cut};
+
+// A square sail, 14 m wide at the head and 18 m at the foot. The first row is the head.
+// The middle of the foot curves up by 1.5 m.
+fn topsail() -> ClothCut {
+    var cut = cloth_cut(vec2f(-7.0, 0.0), vec2f(7.0, 0.0), vec2f(-9.0, -15.0), vec2f(9.0, -15.0));
+    cut.last_row_bulge = vec2f(0.0, 1.5);
+    return cut;
+}
+
+// A triangle. The fourth corner of the grid lies halfway along the edge from `b` to `c`.
+fn triangle(a: vec2f, b: vec2f, c: vec2f) -> ClothCut {
+    return cloth_cut(a, b, c, 0.5 * (b + c));
+}
+```
+
+Prefer this triangle over one that puts two corners in the same place. Its cells are all
+of a similar size, except the one at the fourth corner, which is nearly a triangle. To
+draw that cell, split it along the diagonal that ends in the fourth corner.
+
+The flat sheet must not fold over itself. An edge that curves into the sheet squeezes the
+rows or columns beside it, so its bulge must stay below a third of the distance to the
+opposite edge. A quarter leaves a reasonable spacing.
+
+Links can be too short to keep their length. The solver leaves every link a little too
+long, and next to a point that alone holds the sheet, the extra length is about
+`100 * acceleration * dt * dt`, however short the link is. Here `acceleration` is how fast
+wind and gravity would speed up a free point. At 1200 steps per second and an acceleration
+of 120, it is about 8 mm. Keep links several times longer than that. Shorter links, down to
+a length of zero, do not make the sheet unstable, but they can stretch to several times
+their length.
 
 ### Read points of other invocations
 
@@ -91,7 +133,18 @@ it.
 | 16 | 0.2% | 0.05% |
 | 32 | 0.4% | 0.1% |
 
-Strong wind pulls harder than gravity, and stretches the sheet further.
+Strong wind pulls harder than gravity, and stretches the sheet further. Points further
+apart stretch less, in proportion: at 1 apart, a tenth of the table.
+
+The next table is for sails of 23 by 22 points, up to 24 m wide, in a wind that pushes
+with 12 times gravity. It gives the extra stretch that 99% of the rows and columns stay
+below. Links next to a corner that alone holds part of the sheet stretch about three
+times as much.
+
+| Sail | 600 steps per second | 1200 steps per second |
+|---|---|---|
+| Square, held along the head and at both lower corners | 3% | 1.2% |
+| Triangular, held along one edge and at the opposite corner | 8% | 4% |
 
 Diagonal links also resist stretching a little. For cloth that drapes freely, give them
 a much larger compliance than the stretch links.
@@ -109,7 +162,7 @@ The other functions are ordinary calls. They ignore points past the end of the s
 ### Memory
 
 A sheet needs 6 words of `workgroup::scratch` per point, plus one word for every 32
-points or part of them. Set the scratch size when you create the pipeline, because the
+points or part of them. The cut takes no scratch memory. Set the scratch size when you create the pipeline, because the
 default of 4 words per invocation is often too small. WebGPU guarantees 16 KB of
 workgroup memory, which is enough for 677 points if nothing else uses it. If the sheet
 does not fit, `cloth_ok` is false and `workgroup::scratch::scratch_report_exhaustion`
@@ -119,13 +172,55 @@ These functions need the WGSL language feature `unrestricted_pointer_parameters`
 
 ## Structs
 
+### `ClothCut`
+
+```wesl
+public struct ClothCut {
+    first_row_start: vec2f,
+    first_row_end: vec2f,
+    last_row_start: vec2f,
+    last_row_end: vec2f,
+    first_row_bulge: vec2f,
+    last_row_bulge: vec2f,
+    first_column_bulge: vec2f,
+    last_column_bulge: vec2f
+}
+```
+
+The shape of a sheet laid flat, before anything pulls on it. Create it with
+`cloth_rectangle` or `cloth_cut`, then set the bulges of any curved edges.
+
+Four corners and four edges describe the sheet, in any flat coordinates that use the
+scene's length unit. Rows and columns divide the edges evenly.
+
+A bulge says how far the middle of an edge lies from the straight line between its two
+corners. The edge follows a parabola through the corners and that point. The curve fades
+quickly into the sheet: halfway to the opposite edge, an eighth of it is left.
+
+- `first_row_start` Corner at the first column of the first row.
+
+- `first_row_end` Corner at the last column of the first row.
+
+- `last_row_start` Corner at the first column of the last row.
+
+- `last_row_end` Corner at the last column of the last row.
+
+- `first_row_bulge` Offset of the middle of the first row. Zero for a straight edge.
+
+- `last_row_bulge` Offset of the middle of the last row. Zero for a straight edge.
+
+- `first_column_bulge` Offset of the middle of the first column. Zero for a straight edge.
+
+- `last_column_bulge` Offset of the middle of the last column. Zero for a straight edge.
+
 ### `Cloth`
 
 ```wesl
 public struct Cloth {
     allocation: Allocation,
     size: vec2u,
-    front: u32
+    front: u32,
+    cut: ClothCut
 }
 ```
 
@@ -139,25 +234,23 @@ A sheet held in scratch memory. Create it with `cloth_begin`.
 - `front` Half of scratch storage holding the positions (0 or 1). `cloth_advance` swaps
   the halves.
 
+- `cut` Shape of the sheet laid flat.
+
 ### `ClothMaterial`
 
 ```wesl
 public struct ClothMaterial {
-    spacing: vec2f,
-    inverse_mass: f32,
+    mass_per_area: f32,
     stretch_compliance: f32,
     shear_compliance: f32,
     bend_compliance: f32
 }
 ```
 
-How the sheet responds to stretching, shearing and bending. Higher compliance lets
-a link change length more easily. Zero makes it rigid.
+How heavy the sheet is, and how it responds to stretching, shearing and bending. Higher
+compliance lets a link change length more easily. Zero makes it rigid.
 
-- `spacing` Spacing at rest between columns (`x`) and between rows (`y`). Both must be
-  positive.
-
-- `inverse_mass` One divided by the mass of each point. Must be positive. Pinned points ignore it.
+- `mass_per_area` Mass of a piece of cloth with an area of 1. Must be positive.
 
 - `stretch_compliance` Length that a link along a row or column gives per unit of force.
 
@@ -169,19 +262,58 @@ a link change length more easily. Zero makes it rigid.
 
 ## Functions
 
+### `cloth_rectangle`
+
+```wesl
+@must_use
+public fn cloth_rectangle(size: vec2f) -> ClothCut
+```
+
+Returns the cut of a rectangular sheet. `size.x` is the distance from the first column to
+the last, and `size.y` from the first row to the last. Both must be positive.
+
+With points `spacing` apart, the size is
+`vec2f(f32(columns - 1u), f32(rows - 1u)) * spacing`.
+
+### `cloth_cut`
+
+```wesl
+@must_use
+public fn cloth_cut(
+    first_row_start: vec2f,
+    first_row_end: vec2f,
+    last_row_start: vec2f,
+    last_row_end: vec2f,
+) -> ClothCut
+```
+
+Returns the cut of a sheet with straight edges between four corners. The first two are
+the ends of the first row and the last two are the ends of the last row. Each pair
+starts at the first column.
+
+The corners must not make the sheet cross itself or fold back. Going around the sheet,
+every corner must turn the same way or not at all. The module introduction explains
+how to cut a triangle.
+
 ### `cloth_begin`
 
 ```wesl
 @must_use
-public fn cloth_begin(columns: u32, rows: u32, ctx: WorkgroupContext) -> Cloth
+public fn cloth_begin(
+    columns: u32,
+    rows: u32,
+    cut: ClothCut,
+    ctx: WorkgroupContext,
+) -> Cloth
 ```
 
-Reserves scratch memory for a sheet of `columns` by `rows` points. Collective.
+Reserves scratch memory for a sheet of `columns` by `rows` points, cut to the shape
+`cut`. Collective.
 
-Every invocation must pass the same `columns` and `rows`, each from 1 to 4096.
-Values outside this range fail without reporting a memory shortage. Check
-`cloth_ok` before using results. Always call `cloth_end` when finished, even if
-`cloth_ok` is false.
+Every invocation must pass the same `columns`, `rows` and `cut`. `columns` and `rows`
+must each be from 1 to 4096. Values outside this range fail without reporting a memory
+shortage. Check `cloth_ok` before using results. Always call `cloth_end` when finished,
+even if `cloth_ok` is false.
 
 ### `cloth_ok`
 
@@ -201,6 +333,39 @@ public fn cloth_count(cloth: Cloth) -> u32
 ```
 
 Returns the number of points, or zero if the sheet could not be created.
+
+### `cloth_flat_position`
+
+```wesl
+@must_use
+public fn cloth_flat_position(cloth: Cloth, point: u32) -> vec2f
+```
+
+Returns where a point lies on the flat sheet, in the coordinates of its `ClothCut`, or
+zero for a point past the end of the sheet. Use it to lay out the sheet before the first
+step, or to place a texture.
+
+If the sheet has a single row, its points lie on the edge of the first row. If it has a
+single column, they lie on the edge of the first column.
+
+### `cloth_mass`
+
+```wesl
+@must_use
+public fn cloth_mass(cloth: Cloth, material: ClothMaterial, point: u32) -> f32
+```
+
+Returns the mass that the solver gives a point, or zero for a point past the end of the
+sheet. Divide a force on the point by it to get an acceleration.
+
+The mass is `material.mass_per_area` times the average area of the grid cells that touch
+the point. Near curved edges the area is an estimate, within about 0.3% for a sail of 23
+by 22 points. A point at an edge counts as much as its neighbours inside, as if the
+sheet had a hem. All points together therefore weigh more than the flat sheet, by a
+factor of about `columns / (columns - 1) * rows / (rows - 1)`.
+
+The result is meant for a sheet with both rows and columns. With a single row, each point
+stands for the full height of the cut. With a single column, it stands for the full width.
 
 ### `cloth_store`
 

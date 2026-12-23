@@ -151,9 +151,6 @@
 //! invocation's own `ctx`. Calls must not depend on a condition that differs between
 //! invocations.
 //!
-//! If you read the size or the cut of the sheet from a buffer, use a uniform or read-only
-//! storage buffer. Browsers reject the shader if they come from a `read_write` buffer.
-//!
 //! The other functions are ordinary calls. They ignore points past the end of the sheet.
 //!
 //! ### Memory
@@ -539,6 +536,13 @@ fn relax_links(cloth: Cloth, links: LinkSet, density: f32, dt: f32, ctx: Workgro
     let lines = max(across, 1u) - min(links.slope, 1u);
     let period = 2u * links.reach;
 
+    // In an evenly spaced sheet all links of a set are alike, so measure them once.
+    let even = evenly_spaced(cloth.cut);
+    let near_end = vec2u(0u, select(0u, 1u, links.slope == 2u));
+    let far_end = vec2u(links.reach, select(0u, 1u, links.slope == 1u));
+    let even_length = flat_distance(cloth, select(near_end, near_end.yx, links.down), select(far_end, far_end.yx, links.down));
+    let even_inverse_mass = 1.0 / (density * cell_area(cloth, vec2u(0u)));
+
     for (var half = 0u; half < 2u; half++) {
         // Count the links per line in this pass, then distribute them across
         // invocations.
@@ -550,24 +554,40 @@ fn relax_links(cloth: Cloth, links: LinkSet, density: f32, dt: f32, ctx: Workgro
             let line = link / per_line;
             let start = first + step / links.reach * period + step % links.reach;
 
-            let a = vec2u(start, line + select(0u, 1u, links.slope == 2u));
-            let b = vec2u(start + links.reach, line + select(0u, 1u, links.slope == 1u));
-            relax_link(cloth, select(a, a.yx, links.down), select(b, b.yx, links.down), links.compliance, density, dt);
+            // Find the two points, swapping rows and columns for links that lead down.
+            let near = vec2u(start, line) + near_end;
+            let far = vec2u(start, line) + far_end;
+            let a = select(near, near.yx, links.down);
+            let b = select(far, far.yx, links.down);
+            var rest_length = even_length;
+            var inverse_masses = vec2f(even_inverse_mass);
+            if !even {
+                rest_length = flat_distance(cloth, a, b);
+                inverse_masses = 1.0 / (density * vec2f(cell_area(cloth, a), cell_area(cloth, b)));
+            }
+            relax_link(cloth, a, b, rest_length, inverse_masses, links.compliance, dt);
         }
         workgroupBarrier();
     }
 }
 
 // Adjust the two endpoints of a link at grid coordinates `a` and `b`.
-fn relax_link(cloth: Cloth, a: vec2u, b: vec2u, compliance: f32, density: f32, dt: f32) {
+fn relax_link(
+    cloth: Cloth,
+    a: vec2u,
+    b: vec2u,
+    rest_length: f32,
+    inverse_masses: vec2f,
+    compliance: f32,
+    dt: f32,
+) {
     let first = a.x + a.y * cloth.size.x;
     let second = b.x + b.y * cloth.size.x;
     let pinned = vec2(cloth_pinned(cloth, first), cloth_pinned(cloth, second));
-    let inverse_masses = 1.0 / (density * vec2f(cell_area(cloth, a), cell_area(cloth, b)));
     let solved = distance_xpbd_3d(
         PointPair_3d(load_vector(other_start(cloth, first)), load_vector(other_start(cloth, second))),
         select(inverse_masses, vec2f(0.0), pinned),
-        flat_distance(cloth, a, b),
+        rest_length,
         compliance,
         dt,
     );
@@ -588,6 +608,11 @@ fn grid_step(cloth: Cloth) -> vec2f {
 fn curved(cut: ClothCut) -> bool {
     return any(vec4f(cut.first_row_bulge, cut.last_row_bulge) != vec4f(0.0))
         || any(vec4f(cut.first_column_bulge, cut.last_column_bulge) != vec4f(0.0));
+}
+
+// Returns whether all cells of the grid are the same, as in a rectangle.
+fn evenly_spaced(cut: ClothCut) -> bool {
+    return all(cut.first_row_end - cut.first_row_start == cut.last_row_end - cut.last_row_start) && !curved(cut);
 }
 
 // Returns how far the curved edges shift a place on the sheet.
