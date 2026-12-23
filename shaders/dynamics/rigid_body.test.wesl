@@ -10,10 +10,12 @@ import gale_physics::dynamics::rigid_body::{
     rigid_force_at_3d,
     rigid_inverse_inertia_3d,
     rigid_inverse_mass_at_3d,
+    rigid_inverse_mass_along_3d,
     rigid_inverse_mass_matrix_3d,
     rigid_load_add_3d,
     rigid_point_position_3d,
     rigid_push_3d,
+    rigid_shift_3d,
     rigid_step_3d,
     rigid_turn_3d
 };
@@ -415,6 +417,62 @@ fn test_rigid_push_keeps_momentum() -> vec4<bool> {
         approx_eq_abs_vec3f(around_a, vec3f(-3.2, -1.8, 2.4), 0.05),
         approx_eq_abs_vec3f(around_a + around_b, vec3f(0.0), 0.05),
     );
+}
+
+// Combined corrections
+
+// The 2 kg body is upright. Pulls of (0, 0, 1) at (1, 0, 0) and (0, 2, 0) at (0, 0, 1) add up to
+// a force of (0, 2, 1). Their torques are (0, -1, 0) and (-2, 0, 0). The force gives (4 + 1) / 2 =
+// 2.5. The torque gives 2² × 1 + 1² × 0.25 = 4.25. The sum is 6.75.
+//
+// A third pull of (0, 0, -1) at (1, 0, 0) cancels the first. Only the second is left, with
+// 4 / 2 + 2² × 1 = 6. Adding up the results for each pull alone would give 7.5 instead.
+@expects(vec2(true))
+fn test_rigid_inverse_mass_along() -> vec2<bool> {
+    let pose = RigidPose_3d(vec3f(4.0), upright);
+    let first = rigid_force_at_3d(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0));
+    let second = rigid_force_at_3d(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 2.0, 0.0));
+    let third = rigid_force_at_3d(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0));
+    let two = rigid_load_add_3d(first, second);
+    return vec2(
+        approx_eq_abs_f32(rigid_inverse_mass_along_3d(pose, uneven, two), 6.75, 1e-5),
+        approx_eq_abs_f32(rigid_inverse_mass_along_3d(pose, uneven, rigid_load_add_3d(two, third)), 6.0, 1e-5),
+    );
+}
+
+// A push of (0.4, 0, 0) kg m moves the 2 kg body by 0.2 m. In a step of 0.1 s, that adds 2 m/s.
+// After a quarter turn about z, the body's x axis lies along the scene's y axis. A twist of
+// 0.02 about y therefore turns it about its own x axis, with a moment of 1 kg m², by 0.02
+// radians and adds 0.2 rad/s.
+//
+// An immovable body keeps every bit of its state.
+@expects(vec4(true))
+fn test_rigid_shift() -> vec4<bool> {
+    let start = RigidState_3d(RigidPose_3d(vec3f(1.0, 2.0, 3.0), quarter), vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 3.0));
+    let correction = RigidLoad_3d(vec3f(0.4, 0.0, 0.0), vec3f(0.0, 0.02, 0.0));
+    let next = rigid_shift_3d(start, uneven, correction, 0.1);
+
+    // The own y axis pointed along −x. A turn by 0.02 about y takes it to (-cos, 0, sin).
+    let own_y = quat_rotate(next.pose.orientation, vec3f(0.0, 1.0, 0.0));
+    let fixed = RigidState_3d(RigidPose_3d(vec3f(1.0), uneven_turn), vec3f(2.0), vec3f(3.0));
+    let same = rigid_shift_3d(fixed, immovable, correction, 0.1);
+    return vec4(
+        approx_eq_abs_vec3f(next.pose.position, vec3f(1.2, 2.0, 3.0), 1e-6)
+            && approx_eq_abs_vec3f(next.velocity, vec3f(3.0, 0.0, 0.0), 1e-6),
+        approx_eq_abs_vec3f(own_y, vec3f(-0.9998, 0.0, 0.0199987), 1e-6),
+        approx_eq_abs_vec3f(next.spin, vec3f(0.0, 0.2, 3.0), 1e-6),
+        all(same.pose.position == fixed.pose.position) && all(same.pose.orientation == fixed.pose.orientation)
+            && all(same.velocity == fixed.velocity) && all(same.spin == fixed.spin),
+    );
+}
+
+// Far from the origin, positions are stored in jumps of 2^-13 m at 1024 m. A shift of 0.00001 m
+// is lost there, but the velocity must still change by 0.00001 / 0.001 = 0.01 m/s.
+@expects(vec2(true))
+fn test_rigid_shift_keeps_small_velocities() -> vec2<bool> {
+    let far = still(RigidPose_3d(vec3f(1024.0, 0.0, 0.0), upright));
+    let next = rigid_shift_3d(far, uneven, RigidLoad_3d(vec3f(0.00002, 0.0, 0.0), vec3f(0.0)), 0.001);
+    return vec2(next.pose.position.x == 1024.0, approx_eq_rel_f32(next.velocity.x, 0.01, 1e-5));
 }
 
 // A joint with a fixed hook

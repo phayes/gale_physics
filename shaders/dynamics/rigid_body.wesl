@@ -355,15 +355,57 @@ public fn rigid_push_3d(pose: RigidPose_3d, body: RigidBody_3d, offset: vec3f, p
 /// correction exceeds half a turn. Repeat the correction to turn further.
 @must_use
 public fn rigid_turn_3d(pose: RigidPose_3d, body: RigidBody_3d, twist: vec3f) -> RigidPose_3d {
-    // Skip a zero turn so rounding can't change an immovable body's orientation.
     let turn = turning_response(pose.orientation, body, twist);
-    if all(turn == vec3f(0.0)) {
-        return pose;
-    }
+    return RigidPose_3d(pose.position, turned_orientation(pose.orientation, turn));
+}
 
-    // Normalising gives an angle of `2 * atan(angle / 2)` for a requested `angle`.
-    let orientation = quat_normalize(quat_mul(vec4f(0.5 * turn, 1.0), pose.orientation));
-    return RigidPose_3d(pose.position, orientation);
+/// Returns the effective inverse mass for a combined push and twist. It measures how
+/// readily the body moves in the direction of `load`.
+///
+/// Use it when one constraint acts on several points of the same body, such as a rope that
+/// runs over two of its pulleys. Add up `rigid_force_at_3d(offset, gradient)` over the
+/// points and pass the total. Use the result as `weight_sum` in
+/// `gale_physics::solvers::xpbd`, adding the results of all bodies. For a single point,
+/// `rigid_inverse_mass_at_3d` gives the same value.
+///
+/// Give `load` along the scene's axes. The result scales with the square of its size.
+@must_use
+public fn rigid_inverse_mass_along_3d(pose: RigidPose_3d, body: RigidBody_3d, load: RigidLoad_3d) -> f32 {
+    return body.inverse_mass * dot(load.force, load.force) + rigid_inverse_inertia_3d(pose, body, load.torque);
+}
+
+/// Returns the state after a push and a twist correct the body's pose during a step. The
+/// velocity and spin change to match.
+///
+/// Use this in place of `rigid_push_3d`, `rigid_turn_3d` and `rigid_correct_3d` when
+/// many constraints correct a body one after another. You then don't need to keep the
+/// predicted pose.
+///
+/// - Give `correction` along the scene's axes. Its `force` is a push in mass times length
+///   and its `torque` a twist in mass times length squared. For a push at a point, use
+///   `rigid_force_at_3d`.
+/// - `dt` is the length of the step in seconds and must be positive.
+///
+/// The velocity changes by `inverse_mass * force / dt`, and the spin by the inverse inertia
+/// applied to `torque`, divided by `dt`. Opposite corrections at the same point of two
+/// bodies therefore keep their total momentum. The pose turns as in `rigid_turn_3d`, which
+/// reduces large turns, but the spin changes by the full amount.
+@must_use
+public fn rigid_shift_3d(
+    state: RigidState_3d,
+    body: RigidBody_3d,
+    correction: RigidLoad_3d,
+    dt: f32,
+) -> RigidState_3d {
+    // Derive the motion from the correction itself. The change in the stored position
+    // carries that position's rounding, which dividing by `dt` would magnify.
+    let movement = body.inverse_mass * correction.force;
+    let turn = turning_response(state.pose.orientation, body, correction.torque);
+    return RigidState_3d(
+        RigidPose_3d(state.pose.position + movement, turned_orientation(state.pose.orientation, turn)),
+        state.velocity + movement / dt,
+        state.spin + turn / dt,
+    );
 }
 
 /// Returns the corrected pose with velocity and spin adjusted to match the correction.
@@ -396,6 +438,17 @@ public fn rigid_correct_3d(predicted: RigidState_3d, corrected: RigidPose_3d, dt
 // `momentum` along the body's axes before the turn.
 fn spin_after_turn(turn: vec4f, body: RigidBody_3d, momentum: vec3f) -> vec3f {
     return body.inverse_inertia * quat_rotate(quat_conjugate(turn), momentum);
+}
+
+// Returns the orientation after a requested `turn` in radians about the scene's axes.
+fn turned_orientation(orientation: vec4f, turn: vec3f) -> vec4f {
+    // Skip a zero turn so rounding can't change an immovable body's orientation.
+    if all(turn == vec3f(0.0)) {
+        return orientation;
+    }
+
+    // Normalising gives an angle of `2 * atan(angle / 2)` for a requested `angle`.
+    return quat_normalize(quat_mul(vec4f(0.5 * turn, 1.0), orientation));
 }
 
 // Returns the requested turn in radians. Both the turn and `torque`, the turning part
