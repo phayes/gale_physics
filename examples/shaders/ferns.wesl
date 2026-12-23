@@ -7,9 +7,9 @@
 import gale_physics::collision::surface::surface_nearest_3d;
 import gale_physics::dynamics::spring::SpringParams;
 import gale_physics::effects::plant::{PlantContactLimits, PlantStem, plant_contact, plant_step};
-import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::animation::spring::SpringState_vec3f;
 import nibe_gpu::transforms::quaternion::{quat_from_rotation_vector, quat_identity, quat_rotate};
+import package::breeze::scene_wind;
 import package::rock::rock_surface;
 import package::scene::{Scene, capsule_surface, field_size, random};
 
@@ -47,7 +47,7 @@ fn step_ferns(@builtin(global_invocation_id) id: vec3u) {
     let base = frond_base(id.x);
 
     // Longer fronds sway more slowly.
-    let wind = wind_velocity(base + stem.direction * stem.length, scene.wind);
+    let wind = scene_wind(scene, base + stem.direction * stem.length);
     let spring = SpringParams(5.0 / stem.length, 0.18);
     var state = plant_step(stem, frond_bends[id.x], quat_identity, wind_drag_rate * wind, spring, scene.dt);
 

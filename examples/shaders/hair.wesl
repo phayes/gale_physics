@@ -7,8 +7,8 @@ import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::constraints::bend::{PointTriple_3d, bend_xpbd_3d};
 import gale_physics::constraints::distance::{PointPair_3d, distance_xpbd_3d};
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
-import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::rand::sample::sphere_direction;
+import package::breeze::scene_wind;
 import package::scene::{Scene, gravity, past_capsule_surface, random};
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -41,7 +41,7 @@ fn step_hair(@builtin(global_invocation_id) id: vec3u) {
     }
     let outward = root_direction(id.x);
     let root = outward * scene.capsule_radius;
-    let wind = wind_velocity(scene.capsule_b + root, scene.wind);
+    let wind = scene_wind(scene, scene.capsule_b + root);
     let dt = scene.dt / f32(steps_per_frame);
 
     // Start new strands straight. Subtract the capsule's movement from existing offsets

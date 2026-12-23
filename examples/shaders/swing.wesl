@@ -20,7 +20,7 @@ import gale_physics::effects::rope::{
     rope_share_masses,
     rope_store
 };
-import gale_physics::fields::wind::wind_velocity;
+import package::breeze::scene_wind;
 import package::scene::{Scene, gravity, past_scene_surface};
 import package::tree::{TreePoint, swing_limb_point};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
@@ -75,7 +75,7 @@ fn step_swing(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
 
     // Reuse the wind at each point's starting position for all substeps in this frame.
-    let wind = wind_velocity(swing_origin + state.position, scene.wind);
+    let wind = scene_wind(scene, swing_origin + state.position);
     let material = RopeMaterial(spacing, 0.0, 0.02);
     let dt = scene.dt / f32(steps_per_frame);
     let radius = swing_radius(ctx.index);

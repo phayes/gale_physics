@@ -18,11 +18,11 @@ import gale_physics::effects::rigged_tree::{
     rigged_tree_pose,
     rigged_tree_step
 };
-import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::animation::spring::SpringState_vec3f;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import nibe_gpu::transforms::affine::Similarity;
 import nibe_gpu::transforms::quaternion::quat_identity;
+import package::breeze::scene_wind;
 import package::scene::{Scene, random};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
@@ -162,7 +162,7 @@ fn step_tree(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let links = rigged_tree_connect(tree, point, ctx);
     let start = rigged_tree_pose(tree, links, point, state.position, root, ctx);
     let sail = select(0.05, 0.25, ctx.index >= first_leafy_point);
-    var force = sail * wind_drag_rate * wind_velocity(start.translation, scene.wind);
+    var force = sail * wind_drag_rate * scene_wind(scene, start.translation);
 
     // The swing pulls the limb along the top of its rope.
     if ctx.index == swing_limb_point {

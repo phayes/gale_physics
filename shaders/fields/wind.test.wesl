@@ -1,8 +1,15 @@
 // The reference sample uses f64 noise from `periodic.py` and `curl.py` in Nibe's
 // `misc/tools/references/noise`. The remaining tests check how the field behaves.
 
-import gale_physics::fields::wind::{Wind, wind_advance, wind_velocity};
-import nibe_gpu::math::float::comparison::approx_eq_abs_vec3f;
+import gale_physics::fields::wind::{
+    Wind,
+    wind_advance,
+    wind_tile_texel,
+    wind_tile_uv,
+    wind_velocity,
+    wind_velocity_from_tile
+};
+import nibe_gpu::math::float::comparison::{approx_eq_abs_vec3f, approx_eq_abs_vec4f};
 
 // Use mean speed 5 and eddies measuring 4 by 2 by 1 to exercise unequal cell widths.
 fn sample_wind(gust_strength: f32, turbulence_strength: f32) -> Wind {
@@ -198,6 +205,81 @@ fn test_wind_advance_keeps_other_fields() -> bool {
         && wind.seed == 9u
         && all(wind.gust_cells == vec3i(4, 2, 1))
         && all(wind.turbulence_cells == vec3i(16, 16, 16));
+}
+
+// With 64 texels across 8 cells, texel (5, 62, 17) is centred at (5.5, 62.5, 17.5) / 8 =
+// (0.6875, 7.8125, 2.1875) cells. Its y neighbours cross the tile's edge. The expected
+// eddy velocity comes from `curl3` in `curl.py` and the gust noise from `n3p` in
+// `periodic.py`, both with seed 9 and a period of 8 on each axis.
+@expects(true)
+fn test_wind_tile_texel_reference() -> bool {
+    let expected = vec4f(0.273054812, -1.09901005, 1.17536051, 0.0675797491);
+    return approx_eq_abs_vec4f(wind_tile_texel(vec3u(5u, 62u, 17u), 64u, 8, 9u), expected, 5e-6);
+}
+
+// The drift is (1, 2, 0.5), so the point is at (4.25, -5.5, 2.25) in the pattern. Gusts
+// measure (16, 16, 8) and eddies (4, 2, 1). A tile of 2 cells is twice as wide. Divide by
+// its width and drop whole tiles. A point one period further on each axis must read the
+// same texels.
+@expects(vec2(true))
+fn test_wind_tile_uv_values() -> vec2<bool> {
+    var wind = sample_wind(2.0, 1.5);
+    wind.gust_cells = vec3i(4, 2, 2);
+    let near = wind_tile_uv(vec3f(5.25, -3.5, 2.75), wind, 2);
+    let far = wind_tile_uv(vec3f(69.25, 28.5, 18.75), wind, 2);
+    let gusts = vec3f(0.1328125, 0.828125, 0.140625);
+    let eddies = vec3f(0.53125, 0.625, 0.125);
+    return vec2(
+        approx_eq_abs_vec3f(near.gusts, gusts, 1e-5) && approx_eq_abs_vec3f(near.eddies, eddies, 1e-5),
+        approx_eq_abs_vec3f(far.gusts, gusts, 1e-5) && approx_eq_abs_vec3f(far.eddies, eddies, 1e-5),
+    );
+}
+
+// Use the noise values and the result of `test_wind_velocity_reference`. The other four
+// components must have no effect, so give them values that would change the result.
+@expects(true)
+fn test_wind_velocity_from_tile_reference() -> bool {
+    let gusts = vec4f(7.0, 8.0, 9.0, 0.213383477);
+    let eddies = vec4f(-0.107715328, -0.611794218, -0.045292780, 10.0);
+    let value = wind_velocity_from_tile(sample_wind(2.0, 1.5), gusts, eddies);
+    return approx_eq_abs_vec3f(value, vec3f(3.30855751, -0.578091198, 4.6614283), 1e-5);
+}
+
+// Blends the eight texels around `uv` as a linear, repeating sampler does.
+fn read_tile(uv: vec3f) -> vec4f {
+    let place = uv * 64.0 - 0.5;
+    let first = vec3i(floor(place));
+    let part = place - floor(place);
+    var sum = vec4f(0.0);
+    for (var i = 0u; i < 8u; i++) {
+        let corner = vec3u(i & 1u, (i >> 1u) & 1u, i >> 2u);
+        let texel = vec3u((first + vec3i(corner) + 64) % 64);
+        let weights = select(1.0 - part, part, corner == vec3u(1u));
+        sum += weights.x * weights.y * weights.z * wind_tile_texel(texel, 64u, 8, 9u);
+    }
+    return sum;
+}
+
+// When the wind has as many gusts and eddies as the tile has cells, both ways of getting
+// the wind follow the same pattern. A separate model in Python puts the error at 4.75% of
+// the eddy speed and 1.3% of the gust strength. That is about 0.071 and 0.025 here, or
+// 0.076 together. The wind itself varies by about 1.7, so a wrong pattern fails.
+@expects(vec2(true))
+fn test_wind_tile_matches_exact_wind() -> vec2<bool> {
+    var wind = sample_wind(2.0, 1.5);
+    wind.gust_cells = vec3i(8);
+    wind.turbulence_cells = vec3i(8);
+    var error = 0.0;
+    var variation = 0.0;
+    for (var i = 0u; i < 256u; i++) {
+        let position = sample_point(i);
+        let uv = wind_tile_uv(position, wind, 8);
+        let exact = wind_velocity(position, wind);
+        let miss = wind_velocity_from_tile(wind, read_tile(uv.gusts), read_tile(uv.eddies)) - exact;
+        error += dot(miss, miss) / 256.0;
+        variation += dot(exact - wind.velocity, exact - wind.velocity) / 256.0;
+    }
+    return vec2(sqrt(error) <= 0.09, sqrt(variation) >= 1.2);
 }
 
 // Follow the mean wind for 5 s to sample the same pattern across a wrap. A fixed

@@ -8,6 +8,8 @@
 // The capsule, wind pattern and balls stay fixed between updates. A moving scene may take
 // longer if more objects collide.
 
+import { bakeWind } from './wind.js';
+
 const SAMPLES = 25;
 const TARGET_MS = 8;
 const MOST_REPEATS = 8192;
@@ -64,7 +66,7 @@ function sceneData(hasMeadow) {
   floats.set([0, 0, 0, 1.25], 36);
   floats.set([64, 64, 64], 40);
   integers[43] = 7;
-  integers.set([10, 10, 10], 44);
+  integers.set([8, 8, 8], 44);
   integers.set([40, 40, 40], 48);
   integers[55] = Number(hasMeadow);
   integers[56] = 1;
@@ -80,8 +82,12 @@ class Benchmark {
     this.readback = device.createBuffer({ size: 16 * SAMPLES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   }
 
+  async module(shader) {
+    return this.device.createShaderModule({ label: shader, code: await loadText(`generated/${shader}.wgsl`) });
+  }
+
   async pipeline(shader, entryPoint) {
-    const module = this.device.createShaderModule({ label: shader, code: await loadText(`generated/${shader}.wgsl`) });
+    const module = await this.module(shader);
     return this.device.createComputePipelineAsync({
       label: entryPoint,
       layout: 'auto',
@@ -95,11 +101,9 @@ class Benchmark {
     return buffer;
   }
 
-  group(pipeline, buffers) {
-    return this.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: Object.entries(buffers).map(([binding, buffer]) => ({ binding: Number(binding), resource: { buffer } })),
-    });
+  group(pipeline, buffers, others = []) {
+    const entries = Object.entries(buffers).map(([binding, buffer]) => ({ binding: Number(binding), resource: { buffer } }));
+    return this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [...entries, ...others] });
   }
 
   // Time `count` batches of `repeats` updates, up to `SAMPLES` batches. Return the batch
@@ -144,7 +148,7 @@ class Benchmark {
     }
   }
 
-  async effect({ shader, entry, count, stride, perGroup, reads, rock, meadow }, rockBuffer) {
+  async effect({ shader, entry, count, stride, perGroup, reads, rock, meadow }, rockBuffer, windEntries) {
     const pipeline = await this.pipeline(shader, entry);
     const buffers = {
       0: this.buffer(SCENE_BYTES, GPUBufferUsage.UNIFORM, sceneData(meadow)),
@@ -155,7 +159,7 @@ class Benchmark {
       data.set(reads.values, reads.at);
       buffers[2] = this.buffer(data.byteLength, GPUBufferUsage.STORAGE, data);
     }
-    const group = this.group(pipeline, { ...buffers, ...(rock ? { 13: rockBuffer } : {}) });
+    const group = this.group(pipeline, { ...buffers, ...(rock ? { 13: rockBuffer } : {}) }, windEntries);
     const result = await this.measure((pass) => {
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, group);
@@ -235,6 +239,7 @@ async function measureAll(adapter, device) {
   const gpu = [vendor, architecture, description].filter(Boolean).join(' ');
   const benchmark = new Benchmark(device, JSON.parse(await loadText('generated/constants.json')));
   const rock = await benchmark.bakeRock();
+  const wind = await bakeWind(device, await benchmark.module('bake_wind'));
   const results = [];
 
   // Skip ropes, flags and trees if the browser lacks the WGSL feature their shaders require.
@@ -243,7 +248,7 @@ async function measureAll(adapter, device) {
   for (const entry of [...effects, ...GRIDS]) {
     status.textContent = `Measuring on ${gpu}: ${entry.name}`;
     const count = entry.count ?? entry.size ** 2;
-    const result = { name: entry.name, count, ...await (entry.size ? benchmark.grid(entry) : benchmark.effect(entry, rock)) };
+    const result = { name: entry.name, count, ...await (entry.size ? benchmark.grid(entry) : benchmark.effect(entry, rock, wind)) };
     if (failure) throw new Error(`${entry.name}: ${failure}`);
     results.push(result);
     addRow(result);

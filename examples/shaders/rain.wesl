@@ -7,7 +7,7 @@
 import gale_physics::collision::contact::{ContactMaterial, contact_resolve_3d};
 import gale_physics::dynamics::drag::quadratic_drag_rate_3d;
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
-import gale_physics::fields::wind::wind_velocity;
+import package::breeze::scene_wind;
 import package::obstacles::obstacle_surface;
 import package::scene::{Scene, field_size, gravity, random};
 
@@ -56,7 +56,7 @@ fn step_rain(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
 
-    let wind = wind_velocity(drop.position, scene.wind);
+    let wind = scene_wind(scene, drop.position);
     let dt = scene.dt / f32(substeps);
     var state = ParticleState_3d(drop.position, drop.velocity);
     var time_left = drop.time_left - scene.dt;

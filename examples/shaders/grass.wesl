@@ -6,9 +6,9 @@
 import gale_physics::collision::surface::surface_nearest_3d;
 import gale_physics::dynamics::spring::{SpringParams, spring_from_stiffness};
 import gale_physics::effects::grass::{GrassContactLimits, GrassShape, grass_contact, grass_curve, grass_step};
-import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::animation::spring::SpringState_vec2f;
 import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
+import package::breeze::scene_wind;
 import package::rock::rock_surface;
 import package::scene::{Scene, capsule_surface, field_size, meadow_share, random};
 
@@ -65,7 +65,7 @@ fn step_grass(@builtin(global_invocation_id) id: vec3u) {
 
     // Sample wind halfway up the upright blade. Scale the acceleration by blade length so the
     // same steady wind bends short and long blades through the same angle.
-    let wind = wind_velocity(shape.root + vec3f(0.0, 0.5 * shape.length, 0.0), scene.wind);
+    let wind = scene_wind(scene, shape.root + vec3f(0.0, 0.5 * shape.length, 0.0));
     let pull = wind_drag_rate * shape.length / average_blade_length * wind;
     var blade = grass_step(shape, blades[id.x], pull, grass_spring(), scene.dt);
 

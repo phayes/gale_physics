@@ -5,9 +5,9 @@
 
 import gale_physics::effects::grass::{GrassContactLimits, grass_contact, grass_curve};
 import gale_physics::effects::vegetation::{VegetationCell, vegetation_shape, vegetation_step};
-import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::curve::bezier::quadratic_bezier_point_vec3f;
 import nibe_gpu::memory::index::unflatten_2d;
+import package::breeze::scene_wind;
 import package::grass::{average_blade_length, grass_spring, wind_drag_rate};
 import package::scene::{Scene, capsule_surface, field_size};
 
@@ -39,7 +39,7 @@ fn step_meadow(@builtin(global_invocation_id) id: vec3u) {
     let shape = vegetation_shape(vec3f(place.x, 0.0, place.y), meadow_length);
 
     // Sample the wind halfway up, as for single blades.
-    let wind = wind_velocity(shape.root + vec3f(0.0, 0.5 * meadow_length, 0.0), scene.wind);
+    let wind = scene_wind(scene, shape.root + vec3f(0.0, 0.5 * meadow_length, 0.0));
     var cell = vegetation_step(shape, cells[id.x], wind_drag_rate * wind, grass_spring(), 0.0, scene.dt);
 
     // Extend contact by about half a cell diagonal to catch the capsule between sample plants.

@@ -33,7 +33,7 @@ import gale_physics::effects::cloth::{
     cloth_solved,
     cloth_store
 };
-import gale_physics::fields::wind::wind_velocity;
+import package::breeze::scene_wind;
 import package::scene::{Scene, gravity, past_scene_surface};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
@@ -85,7 +85,7 @@ fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             let flat = cloth_flat_position(cloth, point);
             state.position = vec3f(flat.x, -flat.y, 0.0);
         }
-        winds[point / WORKGROUP_SIZE] = wind_velocity(flag_corner + state.position, scene.wind);
+        winds[point / WORKGROUP_SIZE] = scene_wind(scene, flag_corner + state.position);
         cloth_store(cloth, point, state, point % flag_columns == 0u);
     }
     cloth_share_pins(cloth, ctx);

@@ -2,6 +2,7 @@
 // `cargo run --example link_demo` before serving the page.
 
 import { GpuTimer, SCRATCH_FEATURE, loadConstants, loadShader, loading, message, openDevice } from './common.js';
+import { bakeWind } from './wind.js';
 
 const canvas = document.querySelector('#view');
 const controls = document.querySelector('#controls');
@@ -231,6 +232,9 @@ async function main() {
   const steps = {};
   await Promise.all(supported.map(async (name) => { steps[name] = await stepPipeline(name); }));
 
+  // Every effect's simulation reads the wind from this texture.
+  const windEntries = await bakeWind(device, await loadShader(device, 'bake_wind'));
+
   // Share one zeroed buffer. `step_campfire` writes it at binding 1 and the other
   // shaders read it at `CAMPFIRE.binding`.
   const campfireBuffer = device.createBuffer({ label: 'campfire', size: CAMPFIRE.bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -242,7 +246,7 @@ async function main() {
   });
   const campfireStepGroup = device.createBindGroup({
     layout: campfireStep.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, { binding: 1, resource: { buffer: campfireBuffer } }],
+    entries: [{ binding: 0, resource: { buffer: sceneBuffer } }, { binding: 1, resource: { buffer: campfireBuffer } }, ...windEntries],
   });
 
   // Bind the fire and rock together so scene shaders can compute firelight and shadows.
@@ -317,11 +321,12 @@ async function main() {
     // Rebuild bindings for all effects so none still refer to a replaced buffer.
     for (const name of supported) {
       const { binding, stepReads = {}, drawReads = {} } = EFFECTS[name];
-      const group = (pipeline, slot, readsRock, readsFire, reads) => device.createBindGroup({
+      const group = (pipeline, slot, readsRock, readsFire, reads, others = []) => device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: sceneBuffer } },
           { binding: slot, resource: { buffer: states[name].buffer } },
+          ...others,
           ...(readsRock ? [rockEntry] : []),
           ...(readsFire ? [campfireEntry] : []),
           ...Object.entries(reads).map(([other, at]) => ({ binding: at, resource: { buffer: states[other].buffer } })),
@@ -329,7 +334,7 @@ async function main() {
       });
 
       // Bind the latest snow and water buffers after recording the grid passes.
-      states[name].step = GRID_READERS[name] ? null : group(steps[name], 1, ROCK.steps.includes(name), CAMPFIRE.steps.includes(name), stepReads);
+      states[name].step = GRID_READERS[name] ? null : group(steps[name], 1, ROCK.steps.includes(name), CAMPFIRE.steps.includes(name), stepReads, windEntries);
       states[name].draw = drawings[name] && group(drawings[name], binding, true, true, drawReads);
     }
   }
@@ -339,6 +344,7 @@ async function main() {
     entries: [
       { binding: 0, resource: { buffer: sceneBuffer } },
       { binding: 1, resource: { buffer: states[name].buffer } },
+      ...windEntries,
       ...(ROCK.steps.includes(name) ? [rockEntry] : []),
       ...(CAMPFIRE.steps.includes(name) ? [campfireEntry] : []),
       ...Object.entries(GRID_READERS[name]).map(([grid, binding]) => (
@@ -424,8 +430,9 @@ async function main() {
     floats.set([...velocity, 0.6 * speed], 32);
     floats.set([...drift, 0.25 * speed], 36);
     floats.set([period, period, period], 40);
+    // Use multiples of `wind_cells` in `breeze.wesl` for both counts.
     integers[43] = 7;
-    integers.set([10, 10, 10], 44);
+    integers.set([8, 8, 8], 44);
     integers.set([40, 40, 40], 48);
     signed.set(snowWindow, 52);
     integers[54] = Number(controls.snow.checked);

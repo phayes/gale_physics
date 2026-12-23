@@ -7,11 +7,11 @@ import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_height_
 import gale_physics::dynamics::particle::{ParticleState_3d, plate_step};
 import gale_physics::effects::ripples::RippleCell;
 import gale_physics::fields::plume::plume_velocity;
-import gale_physics::fields::wind::wind_velocity;
 import nibe_gpu::math::interpolation::bilinear_f32;
 import nibe_gpu::memory::index::flatten_2d;
 import nibe_gpu::rand::sample::sphere_direction;
 import nibe_gpu::transforms::quaternion::{quat_apply_rotation_vector, quat_rotate};
+import package::breeze::scene_wind;
 import package::campfire::{campfire_centre, campfire_plume};
 import package::obstacles::obstacle_surface;
 import package::pond::{pond_covers, pond_grid_place, pond_level, pond_size, pond_spacing};
@@ -96,7 +96,7 @@ fn step_leaves(@builtin(global_invocation_id) id: vec3u) {
     var floor_height = select(0.0, pond_level, pond_covers(scene, leaf.position.xz, 0.0));
     floor_height = select(floor_height, snow_level, snow_covers(scene, leaf.position.xz));
     let shelter = smoothstep(leaf_radius, 1.0, leaf.position.y - floor_height);
-    var wind = shelter * wind_velocity(leaf.position, scene.wind);
+    var wind = shelter * scene_wind(scene, leaf.position);
     if scene.has_fire != 0u {
         wind += plume_velocity(leaf.position - campfire_centre, campfire_plume());
     }

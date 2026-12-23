@@ -3,7 +3,7 @@
 
 import gale_physics::effects::flame::{Flame, FlameState};
 import gale_physics::fields::plume::{Plume, plume_velocity};
-import gale_physics::fields::wind::wind_velocity;
+import package::breeze::scene_wind;
 import package::scene::Scene;
 
 /// The state of the fire. Occupies 64 bytes. Start with zeros.
@@ -68,7 +68,7 @@ public fn campfire_plume() -> Plume {
 /// Returns the wind velocity at `position` without the fire. Grass slows it in the lowest metre.
 @must_use
 public fn campfire_wind(scene: Scene, position: vec3f) -> vec3f {
-    return smoothstep(-0.2, 1.0, position.y) * wind_velocity(position, scene.wind);
+    return smoothstep(-0.2, 1.0, position.y) * scene_wind(scene, position);
 }
 
 /// Returns whether the fire is lit and the ground point at `place` lies inside its ring of stones.
