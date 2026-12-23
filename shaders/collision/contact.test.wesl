@@ -5,15 +5,26 @@
 
 import gale_physics::collision::contact::{
     ContactMaterial,
+    RigidContact_3d,
     contact_correction_2d,
     contact_correction_3d,
     contact_project_3d,
+    contact_project_rigid_3d,
     contact_resolve_2d,
     contact_resolve_3d
 };
 import gale_physics::collision::surface::{SurfaceSample_2d, SurfaceSample_3d};
 import gale_physics::dynamics::particle::{ParticleState_2d, ParticleState_3d, particle_step_3d};
+import gale_physics::dynamics::rigid_body::{
+    RigidBody_3d,
+    RigidLoad_3d,
+    RigidPose_3d,
+    RigidState_3d,
+    rigid_point_position_3d,
+    rigid_step_3d
+};
 import nibe_gpu::math::float::comparison::{approx_eq_abs_vec2f, approx_eq_abs_vec3f};
+import nibe_gpu::transforms::quaternion::quat_from_mat3;
 
 // For results between 4 and 8 this absolute tolerance allows about 8 ULP near 4.
 const tolerance = 4e-6;
@@ -450,4 +461,118 @@ fn test_contact_project_on_slope() -> vec4<bool> {
         abs(free.y - 5.88) <= 5e-3,
         max(held.z, max(slowed.z, free.z)) <= 2e-6,
     );
+}
+
+// Roll a solid ball of 3 kg down the slope of `slide_down` for 1 s, in 600 steps. Return its
+// speed downhill, its spin and the largest gap or overlap after any step.
+fn roll_down(friction: f32) -> vec3f {
+    let normal = vec3f(0.36, 0.8, 0.48);
+    let downhill = vec3f(0.48, -0.6, 0.64);
+    let dt = 1.0 / 600.0;
+    let ball = RigidBody_3d(vec3f(1.0 / (0.4 * 3.0 * radius * radius)), 1.0 / 3.0);
+    var state = RigidState_3d(RigidPose_3d(normal * radius, vec4f(0.0, 0.0, 0.0, 1.0)), vec3f(0.0), vec3f(0.0));
+    var worst_gap = 0.0;
+    for (var i = 0; i < 600; i++) {
+        state = rigid_step_3d(state, ball, RigidLoad_3d(), vec3f(0.0, -9.8, 0.0), dt);
+        let surface = SurfaceSample_3d(dot(state.pose.position, normal), normal, vec3f(0.0));
+        state = contact_project_rigid_3d(state, ball, vec3f(0.0), radius, surface, friction, 1e-6, dt).state;
+        worst_gap = max(worst_gap, abs(dot(state.pose.position, normal) - radius));
+    }
+    return vec3f(dot(state.velocity, downhill), dot(state.spin, cross(normal, downhill)), worst_gap);
+}
+
+// Gravity pulls downhill with 9.8 * 0.6 = 5.88. With enough friction the ball rolls, which takes
+// 2 parts of 7 for the spin and leaves a speed of 4.2 after 1 s. It spins at 4.2 / 0.5 = 8.4.
+// Friction below 2 / 7 * 0.75 lets it slip. At 0.1 the speed is 5.88 - 0.784 = 5.096, and the
+// spin is 0.784 * 0.5 / (0.4 * 0.25) = 3.92. Without friction it slides without turning.
+@expects(vec4(true))
+fn test_contact_rigid_ball_rolls_or_slips() -> vec4<bool> {
+    let rolling = roll_down(0.5);
+    let slipping = roll_down(0.1);
+    let sliding = roll_down(0.0);
+    return vec4(
+        abs(rolling.x - 4.2) <= 5e-3 && abs(rolling.y - 8.4) <= 1e-2,
+        abs(slipping.x - 5.096) <= 5e-3 && abs(slipping.y - 3.92) <= 1e-2,
+        abs(sliding.x - 5.88) <= 5e-3 && abs(sliding.y) <= 1e-3,
+        max(rolling.z, max(slipping.z, sliding.z)) <= 1e-5,
+    );
+}
+
+// A bar of 2 kg with a moment of inertia of 1 falls at 3 m/s and strikes with a point 1 m from its
+// centre. In a step of 0.5 s the point sinks 1.5 m. It gives 1 / 2 + 1 / 1 = 1.5 m per unit of
+// push, so the push is 1. That changes the speed by 1 / 2 / 0.5 = 1 and the spin by 1 / 0.5 = 2.
+// Friction has nothing to stop. The other 0.25 m of overlap is older and capped at 0.15, which
+// lifts the centre by 0.15 / 3 = 0.05 without speed.
+@expects(vec4(true))
+fn test_contact_rigid_off_centre() -> vec4<bool> {
+    let bar = RigidBody_3d(vec3f(1.0), 0.5);
+    let start = RigidPose_3d(vec3f(0.0, 5.0, 0.0), vec4f(0.0, 0.0, 0.0, 1.0));
+    let falling = RigidState_3d(start, vec3f(0.0, -3.0, 0.0), vec3f(0.0));
+    let landed = contact_project_rigid_3d(falling, bar, vec3f(1.0, 0.0, 0.0), 0.0, ground_3d(-1.75), 0.5, 0.15, 0.5);
+    return vec4(
+        approx_eq_abs_vec3f(landed.push, vec3f(0.0, 1.0, 0.0), tolerance)
+            && approx_eq_abs_vec3f(landed.offset, vec3f(1.0, 0.0, 0.0), tolerance),
+        approx_eq_abs_vec3f(landed.state.velocity, vec3f(0.0, -2.0, 0.0), tolerance),
+        approx_eq_abs_vec3f(landed.state.spin, vec3f(0.0, 0.0, 2.0), tolerance),
+        approx_eq_abs_vec3f(landed.state.pose.position, vec3f(0.0, 5.55, 0.0), tolerance),
+    );
+}
+
+// A body that can't turn reacts like the particle in
+// `test_contact_project_moving_surface_carries_particle`.
+@expects(vec2(true))
+fn test_contact_rigid_moving_surface_carries_body() -> vec2<bool> {
+    let block = RigidBody_3d(vec3f(0.0), 0.25);
+    let floor = SurfaceSample_3d(0.0, vec3f(0.0, 1.0, 0.0), vec3f(4.0, 1.0, 0.0));
+    let start = RigidState_3d(RigidPose_3d(vec3f(0.0, 0.5, 0.0), vec4f(0.0, 0.0, 0.0, 1.0)), vec3f(0.0), vec3f(0.0));
+    let held = contact_project_rigid_3d(start, block, vec3f(0.0), radius, floor, 4.0, 10.0, 0.5);
+    let slipping = contact_project_rigid_3d(start, block, vec3f(0.0), radius, floor, 1.0, 10.0, 0.5);
+    return vec2(
+        approx_eq_abs_vec3f(held.state.pose.position, vec3f(2.0, 1.0, 0.0), tolerance)
+            && approx_eq_abs_vec3f(held.state.velocity, vec3f(4.0, 1.0, 0.0), tolerance),
+        approx_eq_abs_vec3f(slipping.state.pose.position, vec3f(0.5, 1.0, 0.0), tolerance)
+            && approx_eq_abs_vec3f(slipping.state.velocity, vec3f(1.0, 1.0, 0.0), tolerance),
+    );
+}
+
+// Lay a log along the slope of `slide_down` on a sphere at each end. Friction above 0.75 holds it.
+// At 0.5 it slides with 1.96 as the particle does. Return the speed downhill after 1 s.
+fn log_down(friction: f32) -> f32 {
+    let normal = vec3f(0.36, 0.8, 0.48);
+    let downhill = vec3f(0.48, -0.6, 0.64);
+    let dt = 1.0 / 600.0;
+    let log = RigidBody_3d(1.0 / vec3f(1.0, 0.05, 1.0), 1.0 / 3.0);
+    let along = quat_from_mat3(mat3x3f(cross(downhill, normal), downhill, normal));
+    var state = RigidState_3d(RigidPose_3d(normal * 0.125, along), vec3f(0.0), vec3f(0.0));
+    for (var i = 0; i < 600; i++) {
+        state = rigid_step_3d(state, log, RigidLoad_3d(), vec3f(0.0, -9.8, 0.0), dt);
+        for (var end = -1.0; end < 2.0; end += 2.0) {
+            let point = vec3f(0.0, end, 0.0);
+            let distance = dot(rigid_point_position_3d(state.pose, point), normal);
+            let surface = SurfaceSample_3d(distance, normal, vec3f(0.0));
+            state = contact_project_rigid_3d(state, log, point, 0.125, surface, friction, 1e-4, dt).state;
+        }
+    }
+    return dot(state.velocity, downhill);
+}
+
+@expects(vec2(true))
+fn test_contact_rigid_log_on_slope() -> vec2<bool> {
+    return vec2(abs(log_down(0.9)) <= 0.02, abs(log_down(0.5) - 1.96) <= 0.05);
+}
+
+// Leave the body alone above the surface, with an unknown direction and when nothing can move it.
+@expects(vec3(true))
+fn test_contact_rigid_without_contact() -> vec3<bool> {
+    let ball = RigidBody_3d(vec3f(1.0), 1.0);
+    let state = RigidState_3d(RigidPose_3d(vec3f(1.0), vec4f(0.0, 0.0, 0.0, 1.0)), vec3f(0.0, -9.0, 2.0), vec3f(3.0));
+    let above = contact_project_rigid_3d(state, ball, vec3f(1.0), radius, ground_3d(0.75), 1.0, 10.0, 0.5);
+    let lost = contact_project_rigid_3d(state, ball, vec3f(1.0), radius, SurfaceSample_3d(-1.0, vec3f(0.0), vec3f(0.0)), 1.0, 10.0, 0.5);
+    let fixed = contact_project_rigid_3d(state, RigidBody_3d(vec3f(0.0), 0.0), vec3f(1.0), radius, ground_3d(-1.0), 1.0, 10.0, 0.5);
+    return vec3(is_untouched(above, state), is_untouched(lost, state), is_untouched(fixed, state));
+}
+
+fn is_untouched(contact: RigidContact_3d, state: RigidState_3d) -> bool {
+    return all(contact.push == vec3f(0.0)) && all(contact.state.pose.position == state.pose.position)
+        && all(contact.state.velocity == state.velocity) && all(contact.state.spin == state.spin);
 }

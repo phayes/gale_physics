@@ -1,6 +1,7 @@
 // Check small structures against independent predictions. See `rigging_mast.test.wesl` for a full
 // ship's mast.
 
+import gale_physics::collision::surface::SurfaceSample_3d;
 import gale_physics::constraints::joint::JointSettings_3d;
 import gale_physics::dynamics::moving_frame::{MovingFrame_3d, moving_frame_3d, moving_frame_rigid_load_3d};
 import gale_physics::dynamics::rigid_body::{
@@ -9,11 +10,14 @@ import gale_physics::dynamics::rigid_body::{
     RigidPose_3d,
     RigidState_3d,
     rigid_load_add_3d,
+    rigid_point_position_3d,
     rigid_step_3d
 };
 import gale_physics::effects::rigging::{
     Rigging,
+    RiggingContact,
     RiggingDamping,
+    RiggingHold,
     RiggingJoint,
     RiggingPoint,
     RiggingPull,
@@ -25,6 +29,7 @@ import gale_physics::effects::rigging::{
     rigging_load,
     rigging_move,
     rigging_ok,
+    rigging_relax_contact,
     rigging_relax_joint,
     rigging_relax_tether,
     rigging_store,
@@ -145,11 +150,11 @@ fn step_small(rigging: Rigging, frame: MovingFrame_3d, damping: RiggingDamping, 
     }
     workgroupBarrier();
     for (var item = ctx.index; item < 2u; item += WORKGROUP_SIZE) {
-        load = rigid_load_add_3d(load, rigging_relax_joint(rigging, small_joint(item), small_dt));
+        load = rigid_load_add_3d(load, rigging_relax_joint(rigging, small_joint(item), small_dt).frame_load);
     }
     workgroupBarrier();
     if ctx.index == 0u {
-        load = rigid_load_add_3d(load, rigging_relax_joint(rigging, small_joint(2u), small_dt));
+        load = rigid_load_add_3d(load, rigging_relax_joint(rigging, small_joint(2u), small_dt).frame_load);
     }
     workgroupBarrier();
     return load;
@@ -376,7 +381,7 @@ fn test_rigging_rides_on_a_light_carrier(ctx: WorkgroupContext) -> vec3<bool> {
         if ctx.index == 0u {
             let ride = moving_frame_rigid_load_3d(rigging_load(rigging, 0u), block, frame);
             rigging_move(rigging, 0u, RigidLoad_3d(), frame, undamped, small_dt);
-            load = rigging_relax_joint(rigging, joint, small_dt);
+            load = rigging_relax_joint(rigging, joint, small_dt).frame_load;
             load.force -= ride.force;
             load.torque -= ride.torque;
         }
@@ -481,17 +486,18 @@ fn test_rigging_rope_on_one_body(ctx: WorkgroupContext) -> vec3<bool> {
 }
 
 // A fixed joint connects immovable body 0 to body 1 at (2, 0, 0). The frame receives the load on
-// body 0. A mass of 1 kg at 2 m gives -19.62 N m about z. Swapping the joint ends should give the
-// same load.
-@expects(vec3(true))
+// body 0. A mass of 1 kg at 2 m gives -19.62 N m about z. The joint at 1.5 m carries the weight
+// 0.5 m away, so its own torque is 4.905 N m. Swapping the joint ends should give the same load
+// and the opposite force and torque in the joint.
+@expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 1058u)
-fn test_rigging_immovable_body_passes_on_its_load(ctx: WorkgroupContext) -> vec3<bool> {
+fn test_rigging_immovable_body_passes_on_its_load(ctx: WorkgroupContext) -> vec4<bool> {
     let fixed = JointSettings_3d(up, 0.0, upright, 0.0, 0.0, 0.0, 0.0, 0.0);
     let joint = RiggingJoint(vec3f(1.0, 0.0, 0.0), 0u, vec3f(-0.5, 0.0, 0.0), 1u, fixed);
     let swapped = RiggingJoint(vec3f(-0.5, 0.0, 0.0), 1u, vec3f(1.0, 0.0, 0.0), 0u, fixed);
     let rigging = rigging_begin(2u, ctx);
-    var load = RigidLoad_3d();
-    var back = RigidLoad_3d();
+    var held = RiggingHold();
+    var back = RiggingHold();
     if ctx.index == 0u {
         let anchor = still(vec3f(0.5, 0.0, 0.0), upright);
         rigging_store(rigging, 0u, anchor, RigidBody_3d(vec3f(0.0), 0.0));
@@ -500,7 +506,7 @@ fn test_rigging_immovable_body_passes_on_its_load(ctx: WorkgroupContext) -> vec3
             rigging_move(rigging, 0u, RigidLoad_3d(vec3f(9.0), vec3f(9.0)), resting_frame, undamped, small_dt);
             rigging_move(rigging, 1u, RigidLoad_3d(), resting_frame, RiggingDamping(5.0, 5.0), small_dt);
             if step % 2u == 0u {
-                load = rigging_relax_joint(rigging, joint, small_dt);
+                held = rigging_relax_joint(rigging, joint, small_dt);
             } else {
                 back = rigging_relax_joint(rigging, swapped, small_dt);
             }
@@ -510,10 +516,54 @@ fn test_rigging_immovable_body_passes_on_its_load(ctx: WorkgroupContext) -> vec3
     let anchor_position = rigging_load(rigging, 0u).pose.position;
     rigging_end(rigging, ctx);
     let first = ctx.index == 0u;
-    return vec3(
-        !first || is_load(load, vec3f(0.0, -9.81, 0.0), vec3f(0.0, 0.0, -19.62)),
-        !first || is_load(back, vec3f(0.0, -9.81, 0.0), vec3f(0.0, 0.0, -19.62)),
+    return vec4(
+        !first || is_load(held.frame_load, vec3f(0.0, -9.81, 0.0), vec3f(0.0, 0.0, -19.62)),
+        !first || is_load(back.frame_load, vec3f(0.0, -9.81, 0.0), vec3f(0.0, 0.0, -19.62)),
+        !first || (is_load(RigidLoad_3d(held.force, held.torque), vec3f(0.0, -9.81, 0.0), vec3f(0.0, 0.0, -4.905))
+            && is_load(RigidLoad_3d(back.force, back.torque), vec3f(0.0, 9.81, 0.0), vec3f(0.0, 0.0, 4.905))),
         all(anchor_position == vec3f(0.5, 0.0, 0.0)),
+    );
+}
+
+// Drop a log of 3 kg flat onto a deck at y = 1. Its spheres of radius 0.1 lie 1 m and 2 m from its
+// centre. It should fall 0.4 m, then lie still at y = 1.1. The deck carries 29.43 N at x = 4, a
+// torque of -117.72 N m about the origin. A contact on the frame does nothing.
+@expects(vec4(true))
+@pipeline_override(SCRATCH_SIZE, 1041u)
+fn test_rigging_contact_carries_the_weight(ctx: WorkgroupContext) -> vec4<bool> {
+    let rigging = rigging_begin(1u, ctx);
+    let steps = 480u;
+    var load = RigidLoad_3d();
+    var none = RigidLoad_3d();
+    var falling = 0.0;
+    if ctx.index == 0u {
+        rigging_store(rigging, 0u, still(vec3f(4.0, 1.5, 0.0), upright), RigidBody_3d(1.0 / vec3f(0.1, 4.0, 4.0), 1.0 / 3.0));
+        for (var step = 0u; step < 2u * steps; step++) {
+            rigging_move(rigging, 0u, RigidLoad_3d(), resting_frame, undamped, 1.0 / 480.0);
+            for (var end = 0u; end < 2u; end++) {
+                let contact = RiggingContact(vec3f(select(2.0, -1.0, end == 0u), 0.0, 0.0), 0u, 0.1, 0.5, 0.001);
+                let place = rigid_point_position_3d(rigging_load(rigging, 0u).pose, contact.point);
+                let deck = SurfaceSample_3d(place.y - 1.0, up, vec3f(0.0));
+                let push = rigging_relax_contact(rigging, contact, deck, 1.0 / 480.0);
+                if step >= steps {
+                    load = rigid_load_add_3d(load, RigidLoad_3d(push.force / f32(steps), push.torque / f32(steps)));
+                }
+            }
+            falling = min(falling, rigging_load(rigging, 0u).velocity.y);
+        }
+        let deck = SurfaceSample_3d(-1.0, up, vec3f(0.0));
+        none = rigging_relax_contact(rigging, RiggingContact(vec3f(0.0), rigging_frame, 0.1, 0.5, 0.001), deck, 0.1);
+    }
+    workgroupBarrier();
+    let state = rigging_load(rigging, 0u);
+    rigging_end(rigging, ctx);
+    let first = ctx.index == 0u;
+    return vec4(
+        !first || falling < -2.7,
+        approx_eq_abs_vec3f(state.pose.position, vec3f(4.0, 1.1, 0.0), 1e-3) && length(state.velocity) < 1e-2,
+        !first || (approx_eq_abs_vec3f(load.force, vec3f(0.0, -29.43, 0.0), 0.05)
+            && approx_eq_abs_vec3f(load.torque, vec3f(0.0, 0.0, -117.72), 0.3)),
+        all(none.force == vec3f(0.0)) && all(none.torque == vec3f(0.0)),
     );
 }
 

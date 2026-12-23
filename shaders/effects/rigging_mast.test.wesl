@@ -110,7 +110,7 @@ fn sail(rigging: Rigging, steps: u32, with_ropes: bool, ctx: WorkgroupContext) -
                 load = rigid_load_add_3d(load, pull.frame_load);
             }
             for (var item = ctx.index; item < now.joint_count; item += WORKGROUP_SIZE) {
-                load = rigid_load_add_3d(load, rigging_relax_joint(rigging, mast_joint(now.first_joint + item), dt));
+                load = rigid_load_add_3d(load, rigging_relax_joint(rigging, mast_joint(now.first_joint + item), dt).frame_load);
             }
             workgroupBarrier();
         }

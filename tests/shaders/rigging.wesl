@@ -1,9 +1,17 @@
 // Give each workgroup one ship. Advance its rigging by 8 steps per frame and report the hull load
 // and each rope's tension.
 
+import gale_physics::collision::surface::SurfaceSample_3d;
 import gale_physics::dynamics::moving_frame::moving_frame_3d;
-import gale_physics::dynamics::rigid_body::{RigidBody_3d, RigidLoad_3d, RigidState_3d, rigid_load_add_3d};
+import gale_physics::dynamics::rigid_body::{
+    RigidBody_3d,
+    RigidLoad_3d,
+    RigidState_3d,
+    rigid_load_add_3d,
+    rigid_point_position_3d
+};
 import gale_physics::effects::rigging::{
+    RiggingContact,
     RiggingDamping,
     RiggingJoint,
     RiggingPass,
@@ -14,6 +22,7 @@ import gale_physics::effects::rigging::{
     rigging_load,
     rigging_move,
     rigging_ok,
+    rigging_relax_contact,
     rigging_relax_joint,
     rigging_relax_tether,
     rigging_store,
@@ -31,6 +40,8 @@ struct Rig {
     body_count: u32,
     pass_count: u32,
     tether_count: u32,
+    // Greatest force in newtons that a joint withstands.
+    joint_strength: f32,
 }
 
 // Each mast or yard can move. Include wind on parts fixed to the hull in the hull's own loads.
@@ -58,6 +69,7 @@ struct HullStep {
 @group(0) @binding(6) var<storage, read_write> rope_tensions: array<f32>;
 @group(0) @binding(7) var<storage, read_write> rig_missing: atomic<u32>;
 @group(0) @binding(8) var<storage, read> hulls: array<HullStep>;
+@group(0) @binding(9) var<storage, read_write> overloaded: atomic<u32>;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
@@ -88,9 +100,21 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
                 }
             }
             for (var item = ctx.index; item < now.joint_count; item += WORKGROUP_SIZE) {
-                load = rigid_load_add_3d(load, rigging_relax_joint(rigging, joints[now.first_joint + item], rig.dt));
+                let held = rigging_relax_joint(rigging, joints[now.first_joint + item], rig.dt);
+                load = rigid_load_add_3d(load, held.frame_load);
+                if step == step_count - 1u && length(held.force) > rig.joint_strength {
+                    atomicAdd(&overloaded, 1u);
+                }
             }
             workgroupBarrier();
+        }
+
+        // Let the lower end of each spar land on the deck.
+        for (var body = ctx.index; body < rigging_count(rigging); body += WORKGROUP_SIZE) {
+            let foot = RiggingContact(vec3f(0.0, -1.0, 0.0), body, 0.1, 0.4, 0.01);
+            let height = rigid_point_position_3d(rigging_load(rigging, body).pose, foot.point).y;
+            let deck = SurfaceSample_3d(height, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
+            load = rigid_load_add_3d(load, rigging_relax_contact(rigging, foot, deck, rig.dt));
         }
     }
 

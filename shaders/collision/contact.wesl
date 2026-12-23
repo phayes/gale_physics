@@ -1,4 +1,5 @@
-//! Let round particles bounce off surfaces and slow their sliding with friction.
+//! Let round particles bounce off surfaces and slow their sliding with friction. Stop rigid
+//! bodies at surfaces with `contact_project_rigid_3d`.
 //!
 //! Move the particle, sample the surface at its new centre, then resolve contact. Draw
 //! the particle before moving it again to avoid introducing another overlap.
@@ -30,8 +31,18 @@
 //! - A particle held on a slope by friction can creep downhill. `contact_project_3d`
 //!   avoids this for particles that don't need to bounce.
 
-import gale_physics::collision::surface::{SurfaceSample_2d, SurfaceSample_3d};
+import gale_physics::collision::surface::{SurfaceSample_2d, SurfaceSample_3d, rigid_point_velocity_3d};
 import gale_physics::dynamics::particle::{ParticleState_2d, ParticleState_3d};
+import gale_physics::dynamics::rigid_body::{
+    RigidBody_3d,
+    RigidState_3d,
+    rigid_force_at_3d,
+    rigid_inverse_mass_matrix_3d,
+    rigid_push_3d,
+    rigid_shift_3d
+};
+import nibe_gpu::linalg::matrix::positive_definite_solve_3x3;
+import nibe_gpu::transforms::quaternion::quat_rotate;
 
 /// Settings for bounce, sliding and overlap at a single contact.
 public struct ContactMaterial {
@@ -286,4 +297,92 @@ public fn contact_project_3d(
         position + (correction + older_overlap),
         ((position - previous) + correction) / dt,
     );
+}
+
+/// A rigid body after contact at one point, and the push that the surface gave it.
+public struct RigidContact_3d {
+    /// The body after contact.
+    state: RigidState_3d,
+    /// Where the push acts, measured from the centre of mass along the scene's axes.
+    offset: vec3f,
+    /// Push on the body along the scene's axes, in mass times length. It is zero without contact.
+    /// Divide by the square of the step length for the force. The surface feels the opposite.
+    push: vec3f,
+}
+
+/// Stops one point of a rigid body at a surface, with friction and without a bounce. The push
+/// also turns the body, so a falling log lands on one end and then drops flat.
+///
+/// Give a body a small sphere at each place that can touch something: one at each end of a log,
+/// or one at each corner of a crate. Move the body with
+/// `gale_physics::dynamics::rigid_body::rigid_step_3d`, then call this for each sphere in turn.
+/// Sample the surface again for each one, because the previous contact moved the body.
+///
+/// - `state` is the body after this step's motion and any earlier corrections. Its velocity must
+///   include those corrections, as `rigid_step_3d` and `rigid_shift_3d` ensure.
+/// - `point` is the centre of the sphere, measured from the centre of mass along the body's own
+///   axes, and `radius` is its nonnegative radius.
+/// - Sample `surface` at `rigid_point_position_3d(state.pose, point)`. For a moving surface, use
+///   its location at the end of the step.
+/// - `friction` is a nonnegative coefficient.
+/// - `max_correction` is a nonnegative length. It limits how much overlap from earlier steps you
+///   can remove in one step.
+/// - `dt` is the length of the step in seconds and must be positive.
+///
+/// The body stays as it is without overlap, with a zero normal or with a zero inverse mass.
+/// Removing overlap from earlier steps moves the body without changing its velocity, so a body
+/// that starts inside an object is not launched out of it.
+///
+/// Friction acts against sliding, with at most `friction` times the push along the normal. It
+/// holds a body still on a slope that isn't too steep for it.
+///
+/// Several contacts on one body share its weight only roughly within a step, and a contact
+/// can move one that was already resolved. Shorter steps reduce both errors. Two moving bodies
+/// can't push each other this way.
+@must_use
+public fn contact_project_rigid_3d(
+    state: RigidState_3d,
+    body: RigidBody_3d,
+    point: vec3f,
+    radius: f32,
+    surface: SurfaceSample_3d,
+    friction: f32,
+    max_correction: f32,
+    dt: f32,
+) -> RigidContact_3d {
+    // The surface pushes on the side of the sphere that faces it.
+    let offset = quat_rotate(state.pose.orientation, point) - radius * surface.normal;
+    let overlap = radius - surface.distance;
+    if overlap < 0.0 || body.inverse_mass <= 0.0 || all(surface.normal == vec3f(0.0)) {
+        return RigidContact_3d(state, offset, vec3f(0.0));
+    }
+
+    // Split this step's motion relative to the surface into approach and sliding.
+    let relative = dt * (rigid_point_velocity_3d(state.velocity, state.spin, offset) - surface.velocity);
+    let approach = -dot(relative, surface.normal);
+    let sliding = relative + surface.normal * approach;
+    let stopped = clamp(approach, 0.0, overlap);
+
+    var push = vec3f(0.0);
+    let response = rigid_inverse_mass_matrix_3d(state.pose, body, offset);
+    if stopped > 0.0 {
+        // Try a push that also stops all sliding. If it needs more friction than there is, let the
+        // point slide and push against its direction as hard as friction allows.
+        push = positive_definite_solve_3x3(response, stopped * surface.normal - sliding);
+        let pressure = dot(push, surface.normal);
+        if length(push - pressure * surface.normal) > friction * pressure {
+            var direction = surface.normal - friction * sliding / max(length(sliding), 1e-30);
+            if dot(surface.normal, response * direction) <= 0.0 {
+                direction = surface.normal;
+            }
+            push = stopped / dot(surface.normal, response * direction) * direction;
+        }
+    }
+    var after = rigid_shift_3d(state, body, rigid_force_at_3d(offset, push), dt);
+
+    // Move out of older overlap without gaining speed.
+    let older_overlap = min(overlap - stopped, max_correction);
+    let out = older_overlap / dot(surface.normal, response * surface.normal);
+    after.pose = rigid_push_3d(after.pose, body, offset, out * surface.normal);
+    return RigidContact_3d(after, offset, push);
 }

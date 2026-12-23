@@ -141,7 +141,7 @@ fn move_rig(ctx: WorkgroupContext) {
                 if bodies[joint.b].broken == 1u {
                     joint.settings.bend_limit = broken_bend;
                 }
-                load = rigid_load_add_3d(load, rigging_relax_joint(rigging, joint, dt));
+                load = rigid_load_add_3d(load, rigging_relax_joint(rigging, joint, dt).frame_load);
             }
             workgroupBarrier();
         }
