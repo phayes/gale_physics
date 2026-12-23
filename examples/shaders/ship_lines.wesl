@@ -33,8 +33,8 @@ fn strip_corner(vertex: u32) -> vec2f {
     return corners[vertex];
 }
 
-// Returns the end of a segment. The two halves of a parted rope have different numbers in `w`. The
-// segment between them has no length, so nothing is drawn.
+// Return the segment's end. Different `w` values mark opposite halves of a broken rope.
+// Collapse the segment between them to leave a visible gap.
 fn segment_end(segment: Segment) -> vec3f {
     let is_whole = places[segment.first].w == places[segment.second].w;
     return places[select(segment.first, segment.second, is_whole)].xyz;
@@ -50,7 +50,7 @@ fn line_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) inst
     let to_eye = view.eye - middle;
     let sideways = normalize(cross(end - start, to_eye) + 1e-9);
 
-    // Draw thin ropes at least one pixel wide, and fade them instead.
+    // Keep thin ropes at least one pixel wide and reduce their opacity to suggest their width.
     let pixel = 2.0 * tan(0.5 * view_angle) * length(to_eye) / scene.picture_height;
     let half_width = max(segment.radius, 0.6 * pixel);
     let position = middle + corner.y * half_width * sideways;
@@ -76,7 +76,7 @@ fn line_shadow(@builtin(vertex_index) vertex: u32, @builtin(instance_index) inst
 
 @fragment
 fn paint_line(point: Point) -> @location(0) vec4f {
-    // Round the strip's normal across its width.
+    // Vary the normal across the strip to make the rope look round.
     let towards = normalize(view.eye - point.position);
     let side = 0.95 * clamp(point.across, -1.0, 1.0);
     let normal = normalize(side * normalize(point.sideways) + sqrt(1.0 - side * side) * towards);

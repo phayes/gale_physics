@@ -80,14 +80,16 @@ Start with 480 steps per second. For ropes that hang loose, use
 
 - **Tie the corners with springs.** A real sail hangs on ropes that stretch. If you hold its
   corners rigidly, a gust pulls on the masts with huge forces and the ship shakes herself apart.
-- **Shorten sails gradually.** Pull the cloth in towards its yard over a few seconds. A ship with every sail set in a storm rolls far over and loses her masts.
+- **Shorten sails gradually.** Pull the cloth in towards its yard over a few seconds. A
+  ship with every sail set in a storm rolls far over and loses her masts.
 - **Swap forces twice per frame.** Move the sails, then the rigging, then both again. The masts
   then answer to a gust sooner, and shake less.
 - **Stop the sails at the masts, yards and ropes.** Treat each as a capsule, a
   cylinder with rounded ends. Nibe's `sdf_capsule_grad_3d` gives the distance to one, and
   [`surface_from_grad_3d`](reference/collision/surface.md#surface_from_grad_3d) turns that into a
-  surface to collide with. For each sail, first pick out the few that are close enough to touch it. Pass the push on to the mast or yard, or a
-  sail that blows back against its mast won't slow the ship.
+  surface to collide with. For each sail, first pick out the few that are close enough to touch
+  it. Pass the push on to the mast or yard, or a sail that blows back against its mast won't slow
+  the ship.
 
 ## Let her break
 

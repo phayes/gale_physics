@@ -1,7 +1,7 @@
-//! Follow the foam that lingers around the boat or the ship.
+//! Keep foam from breaking waves visible as the boat or ship moves.
 //!
-//! As she moves, wrap grid coordinates at the texture edges. Cells still in view keep
-//! their storage locations, so their foam can keep fading.
+//! Wrap the grid at the texture edges so each patch of water still in range keeps its texture
+//! location. Its foam can then fade over several frames.
 
 import gale_physics::effects::ocean::{OceanFoam, OceanSurface, ocean_foam_step, ocean_fold, ocean_surface_add};
 import package::ocean_sample::{stored_surface, tile_uv};
@@ -17,13 +17,13 @@ import package::ocean_scene::{OceanScene, View, foam_cells, foam_spacing};
 public struct FoamCell {
     /// Position on the flat, undisturbed sea in metres.
     rest: vec2f,
-    /// Everything stored for this cell in the previous frame, or zero for a new cell.
+    /// Previous texture sample, or zero for a cell that just entered the grid.
     old: vec4f,
-    /// Foam of breaking crests after this frame.
+    /// Amount of foam from breaking waves after this update.
     foam: f32,
 }
 
-/// Returns the foam of the cell that this texel holds now.
+/// Returns the position and foam history of the grid cell currently mapped to `texel`.
 @must_use
 public fn lingering_foam(texel: vec2i) -> FoamCell {
     let cell = view.foam_first + ((texel - view.foam_first) & vec2i(foam_cells - 1));

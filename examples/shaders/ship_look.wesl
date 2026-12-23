@@ -8,7 +8,7 @@ import package::ocean_sky::{clear_sky, exposed, in_haze, sun, sunlight};
 @group(0) @binding(0) var<uniform> scene: OceanScene;
 @group(0) @binding(1) var<storage, read> view: View;
 
-/// The hull comes first.
+/// The first entry holds the hull's position, orientation and motion.
 @group(0) @binding(2) var<storage, read> hulls: array<RigidState_3d>;
 
 @group(1) @binding(0) var shadow_map: texture_depth_2d;
@@ -17,7 +17,7 @@ import package::ocean_sky::{clear_sky, exposed, in_haze, sun, sunlight};
 
 /// How a surface reflects light.
 public struct Surface {
-    /// Linear colour.
+    /// Surface colour in linear RGB.
     colour: vec3f,
     normal: vec3f,
     roughness: f32,
@@ -32,7 +32,7 @@ public struct Surface {
 /// Direction to the sun.
 public const sun_direction = sun;
 
-// Half the width of the shadow map, and the middle of the ship above her centre, in metres.
+// Shadow map half-width and height of its centre above the ship's centre, both in metres.
 const shadow_reach = 44.0;
 const middle_height = 20.0;
 
@@ -49,8 +49,8 @@ public fn shadow_clip(position: vec3f) -> vec4f {
     return vec4f(place.xy, 0.5 + 0.5 * place.z, 1.0);
 }
 
-/// Returns the share of the sunlight that reaches a point, from 0 to 1. Pass the normal on the
-/// side of the light, to keep a surface from shading itself.
+/// Returns the fraction of sunlight reaching a point, from 0 to 1. Use the normal facing the
+/// light to prevent a surface from casting a shadow on itself.
 @must_use
 public fn sun_reaches(position: vec3f, normal: vec3f) -> f32 {
     let place = shadow_clip(position + 0.05 * normal + 0.05 * sun);
@@ -71,20 +71,21 @@ public fn sun_reaches(position: vec3f, normal: vec3f) -> f32 {
     return total / 9.0;
 }
 
-/// Returns a point of the ship in the scene.
+/// Converts a position from ship coordinates to scene coordinates.
 @must_use
 public fn in_scene(place: vec3f) -> vec3f {
     return rigid_point_position_3d(hulls[0].pose, place);
 }
 
-/// Returns a direction on the ship as a direction in the scene.
+/// Converts a direction from ship axes to scene axes.
 @must_use
 public fn turned_to_scene(direction: vec3f) -> vec3f {
     return quat_rotate(hulls[0].pose.orientation, direction);
 }
 
-/// Returns a normal that follows the bumps of a texture. `bump` holds the slope across and
-/// down the texture. Pass how the position and texture coordinates change between pixels.
+/// Returns a surface normal tilted to match the texture. `bump` gives the slopes across and
+/// down the texture. Supply the changes in position and texture coordinates between
+/// neighbouring pixels.
 @must_use
 public fn bumped(normal: vec3f, bump: vec2f, place_x: vec3f, place_y: vec3f, uv_x: vec2f, uv_y: vec2f) -> vec3f {
     let across = cross(place_y, normal);

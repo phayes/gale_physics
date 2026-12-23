@@ -133,28 +133,29 @@ slowing it down. The frame feels no load from damping.
 
 ### Let things break
 
-`rigging_relax_tether` returns the tension in a rope, and `rigging_relax_joint` returns the
-force and torque in a joint. Decide in your application how much each part withstands.
-Remember what has broken in your own buffer, because the functions forget it between steps.
+Choose how much load each part can take and record broken parts in your own buffer. Gale
+does not remember breaks between steps.
 
-- **Cut a rope** by setting its `count` to zero.
-- **Snap a joint** by setting its `bend_limit` to about 2 and opening its twist limits. The
-  parts stay together and swing on it like on a hinge. Do this when the length of `torque` is
-  too great.
-- **Tear a joint off** by leaving out its call to `rigging_relax_joint`. Do this when the
-  length of `force` is too great. Only ropes hold the part now. A part without any falls out
-  of the structure.
+- **Cut a rope** when the `tension` from `rigging_relax_tether` exceeds its strength. Set
+  the rope's `count` to zero.
+- **Let a joint swing** when the magnitude of `torque` from `rigging_relax_joint` exceeds
+  its limit. Set `bend_limit` to about 2 radians, `lowest_twist` to -4 and `highest_twist`
+  to 4. The ends stay connected.
+- **Detach a joint** when the magnitude of its `force` exceeds its limit. Skip that joint
+  in later calls to `rigging_relax_joint`. Other joints and ropes can still hold the part
+  up.
 
-A force in a single step can be several times the average, especially right after something
-hits or breaks. Average it over several steps, or break a part only after it was overloaded
-for a few steps in a row. A flexible joint can break on its angle instead. See
+An impact can briefly raise the load far above its average. To ignore short spikes, average
+the load over several steps or require several consecutive overloads. For a flexible joint,
+you can use the angle at which it breaks instead. See
 `gale_physics::constraints::joint::joint_angles_3d`.
 
 ### Land on the frame
 
-Bodies pass through the frame and through each other. To let a fallen part land on the ground
-or on a deck, give it a few spheres as `RiggingContact`s and call `rigging_relax_contact` for
-each at the end of every step. Two at the ends are enough for a spar.
+By default, bodies pass through the frame and each other. To catch a falling part on a deck
+or the ground, place a `RiggingContact` sphere at each likely point of contact. For a long
+pole, start with one at each end. Call `rigging_relax_contact` for each sphere after the
+joints and ropes in every step. This leaves collisions between bodies to your application.
 
 ### Rules for calling
 
@@ -319,18 +320,18 @@ public struct RiggingContact {
 }
 ```
 
-A sphere on a body that can land on a surface. Each contact uses 32 bytes in a buffer.
+A sphere that marks where a body can touch a surface. Uses 32 bytes in a buffer.
 
-- `point` Offset from the body's centre of mass to the centre of the sphere, in the body's axes.
+- `point` Offset from the body's centre of mass to the sphere's centre, in the body's axes.
 
-- `body` Body index.
+- `body` Index of the body carrying the sphere.
 
 - `radius` Nonnegative radius of the sphere, such as half the thickness of a spar.
 
 - `friction` Nonnegative coefficient of friction. Try 0.4 for wood on wood.
 
-- `max_correction` Nonnegative length. It limits how far one step can move the body out of an overlap from
-  earlier steps.
+- `max_correction` Maximum depth of overlap from earlier steps to correct per call. Use a nonnegative
+  length.
 
 ### `RiggingHold`
 
@@ -342,15 +343,15 @@ public struct RiggingHold {
 }
 ```
 
-What one joint carries during a step. A joint with neither end on the frame gives zero
-`frame_load`.
+Force and torque at a joint during one step, expressed in the frame's axes.
 
-- `force` Pull on body `a` at the joint, along the frame's axes. Body `b` feels the opposite.
+- `force` Force on body `a` at the joint. Body `b` feels the opposite force.
 
-- `torque` Torque on body `a` that stops the joint from bending or twisting further, along the frame's
-  axes. Body `b` feels the opposite. It is zero while the joint moves freely within its limits.
+- `torque` Torque on body `a` that resists bending and twisting beyond the joint limits. It is
+  zero within the limits. Body `b` feels the opposite torque.
 
-- `frame_load` Force on the frame and torque about its origin.
+- `frame_load` Force on the frame and torque about its origin. Includes loads on bodies fixed to the
+  frame. Both are zero when both ends can move.
 
 ### `RiggingPull`
 
@@ -444,15 +445,17 @@ public fn rigging_move(
 )
 ```
 
-Advances one body for `dt` seconds before joints and ropes act. Call once for each body at the
-start of the step, then call `workgroupBarrier()` before solving joints and ropes. Indices
-beyond the last body have no effect.
+Advances one body for `dt` seconds. Call once per body at the start of the step, then call
+`workgroupBarrier()` before solving joints and ropes. An index beyond the last body has no
+effect.
 
-Combine wind and other applied forces in `load`. Use the frame's axes and measure torque about
-the body's centre of mass. Omit weight because `frame` supplies it. A body with zero inverse
-mass ignores this load and passes none of it to the frame.
+Combine wind and other applied forces in `load`. Use the frame's axes and measure torque
+about the body's centre of mass. Omit weight because `frame` supplies it. For a body with
+zero inverse mass, apply its weight and external loads directly to the frame. This function
+ignores its `load`.
 
-Use the same `frame` and positive `dt` for every body. The `damping` can differ.
+Use the same `frame` and positive `dt` for every body. You can set `damping` separately for
+each body.
 
 ### `rigging_relax_joint`
 
@@ -465,11 +468,11 @@ public fn rigging_relax_joint(
 ) -> RiggingHold
 ```
 
-Corrects a joint and returns the force and torque it carries and its load on the frame for
-this step.
+Adjusts the connected bodies to keep the joint ends together and limit bending and
+twisting. Returns the force and torque on end `a` and the load on the frame for this step.
 
-Call once per joint per step in pass order. No other call in the pass may use either body.
-Give a positive `dt` in seconds. An index beyond the last body refers to the frame.
+Call once per joint per step in pass order. Only the frame can be shared by calls in
+the same pass. An index beyond the last body refers to the frame. Use a positive `dt` in seconds.
 
 ### `rigging_relax_contact`
 
@@ -483,17 +486,18 @@ public fn rigging_relax_contact(
 ) -> RigidLoad_3d
 ```
 
-Stops one point of a body at a surface that belongs to the frame, such as the ground or a
-ship's deck. Returns the body's force on the frame and torque about the frame's origin for
-this step. The length of the force tells how hard the body lands. Without contact, the load is
-zero and nothing moves.
+Corrects a body's motion where a contact sphere meets a surface such as a ship's deck.
+Returns the force on the surface and its torque about the frame's origin for this step.
+If the sphere is clear of the surface, the normal is zero or the body has zero inverse
+mass, the body stays unchanged and the load is zero.
 
-Sample `surface` at `rigid_point_position_3d(rigging_load(rigging, contact.body).pose,
-contact.point)`, in frame coordinates. A surface that is still on the frame has zero velocity.
+Get `pose` from `rigging_load(rigging, contact.body).pose`. Sample `surface` at the
+sphere's centre, `rigid_point_position_3d(pose, contact.point)`, in frame coordinates.
+A surface fixed to the frame has zero velocity in these coordinates.
 
-Call once per contact per step, after the joints and ropes. No other invocation may use the
-body until the next barrier. One invocation can handle several contacts of a body one after
-the other. Sample the surface again for each. Give a positive `dt` in seconds.
+Call once per contact after the joints and ropes in each step. Use a positive `dt` in
+seconds. Handle contacts on the same body in sequence, sampling again after each
+correction. No other invocation may use that body until the next barrier.
 
 ### `rigging_relax_tether`
 
@@ -524,9 +528,10 @@ public fn rigging_total_load(load: RigidLoad_3d, ctx: WorkgroupContext) -> Rigid
 
 Sums the workgroup's loads and returns the total to every invocation.
 
-Each invocation must add its loads from `rigging_relax_joint`, `rigging_relax_tether` and
-`rigging_relax_contact` and pass the sum. Leave out contacts with anything but the frame. For an average across steps, divide by the number of steps first. The frame
-feels the structure's weight, external forces and resistance to motion.
+Each invocation adds the `frame_load` from its calls to `rigging_relax_joint` and
+`rigging_relax_tether`. Add the result of `rigging_relax_contact` only for surfaces that
+belong to the frame. Pass this sum as `load`. To average over several steps, divide by the
+number of steps before calling.
 
 This collective borrows 4 words of `workgroup::scratch` per invocation. If they don't fit,
 `workgroup::scratch::scratch_max_missing` is nonzero and the result is unusable.

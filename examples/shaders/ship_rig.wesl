@@ -1,4 +1,4 @@
-//! Move the ship's masts and yards under the pull of her sails, and break them.
+//! Move the masts and the poles that carry the sails. Let joints and ropes break under load.
 
 public import workgroup::context::WORKGROUP_SIZE;
 import gale_physics::constraints::joint::joint_angles_3d;
@@ -36,6 +36,7 @@ import package::ship_state::{
     bodies,
     exchanges,
     hoisted_at,
+    hull_body,
     joints,
     limp,
     missing,
@@ -59,20 +60,22 @@ import workgroup::scratch::{scratch_max_missing, scratch_report_exhaustion};
 
 const steps_per_second = 480.0;
 
-// How far a limp joint lets a spar hang over, in radians.
+// Maximum bend of a damaged but still connected joint, in radians.
 const limp_bend = 2.2;
 
-// How long a joint is overloaded before it breaks, roughly, in seconds.
+// Time in seconds used to smooth out brief spikes in force and torque.
 const strain_seconds = 0.05;
 
-// Stretch that parts a rope, as a share of its length.
+// Fractional increase in length that breaks a rope.
 const breaking_stretch = 0.05;
 
-// Friction of wood on wood, and how far one step may lift a spar out of the deck, in metres.
+// Wood-on-wood friction coefficient and maximum correction in metres per step for existing
+// overlap with the deck.
 const friction = 0.4;
 const max_correction = 0.005;
 
-// Go limp or tear off if the joint carries too much. `held` is what it carried on average.
+// A joint first loses stiffness, then tears free under excessive force. `held` gives its
+// average force and torque over the steps in this exchange.
 fn break_joint(rigging: Rigging, joint: RiggingJoint, held: RigidLoad_3d, seconds: f32) {
     let spar = joint.b;
     let sizes = vec2f(length(held.force), length(held.torque));
@@ -92,7 +95,7 @@ fn break_joint(rigging: Rigging, joint: RiggingJoint, held: RigidLoad_3d, second
     }
 }
 
-// Returns the worst state of the joints between a spar and the hull: `whole`, `limp` or `torn`.
+// Return the most severe damage along the path from the spar to the hull.
 fn hold_on(spar: u32) -> u32 {
     var worst = whole;
     var body = spar;
@@ -116,8 +119,8 @@ fn sails_left(spar: u32) -> f32 {
     return holding / max(all_pins, 1.0);
 }
 
-// Returns the push of the sea on a spar about its centre, along the ship's axes. Leave out the
-// waves.
+// Return the water's force and torque about the spar's centre in ship coordinates. Treat the
+// sea as flat here.
 fn sea_load(spar: u32, state: RigidState_3d) -> RigidLoad_3d {
     let hull = ship.now;
     let turn = hull.pose.orientation;
@@ -128,7 +131,7 @@ fn sea_load(spar: u32, state: RigidState_3d) -> RigidLoad_3d {
         hull.spin + quat_rotate(turn, state.spin),
     );
 
-    // A square beam floats like a round one with the same area across.
+    // Float the round spar as a square beam of equal cross-sectional area.
     let start = bodies[spar].start;
     let end = bodies[spar].end;
     let size = max(abs(end - start), vec3f(1.77 * bodies[spar].radius));
@@ -143,8 +146,10 @@ fn land(rigging: Rigging, spar: u32, dt: f32) -> RigidLoad_3d {
     let body = bodies[spar];
     var load = RigidLoad_3d();
 
-    // Until a mast tears off, its foot stands inside the ship or another mast.
-    for (var i = select(0u, 1u, body.kind == 5u && body.broken != torn); i < 3u; i++) {
+    // Skip the foot of a mast while it stands inside another mast. The lowest masts start deep
+    // inside the hull, so always skip theirs.
+    let is_inside = body.kind == 5u && (body.broken != torn || body.below == hull_body);
+    for (var i = select(0u, 1u, is_inside); i < 3u; i++) {
         let point = mix(body.start, body.end, 0.5 * f32(i));
         let place = rigid_point_position_3d(rigging_load(rigging, spar).pose, point);
         let contact = RiggingContact(point, spar, body.radius, friction, max_correction);
@@ -163,8 +168,8 @@ fn land(rigging: Rigging, spar: u32, dt: f32) -> RigidLoad_3d {
     return load;
 }
 
-// Returns the load of one held point on a spar about its centre, or on the hull about hers. Use
-// `spar_count` for the hull.
+// Return the force from one sail attachment and its torque about the receiving body's centre.
+// Use `spar_count` for the hull.
 fn pin_load(pin: Pin, force: vec3f, spar: u32) -> RigidLoad_3d {
     var load = RigidLoad_3d();
     if pin.load_hull == 1u || pin.a >= spar_count {
@@ -191,7 +196,7 @@ fn pin_load(pin: Pin, force: vec3f, spar: u32) -> RigidLoad_3d {
 fn sail_load(spar: u32) -> RigidLoad_3d {
     var load = RigidLoad_3d();
     for (var i = 0u; i < arrayLength(&pins); i++) {
-        // While a sail is partly taken in, its corners hang between two places.
+        // As a sail folds, its corners move between their fully raised and gathered positions.
         let pin = pins[i];
         let hoisted = hoisted_at(pin.sheet, true);
         load = rigid_load_add_3d(load, pin_load(pin, hoisted * pulls[i].xyz, spar));
@@ -202,8 +207,8 @@ fn sail_load(spar: u32) -> RigidLoad_3d {
     return load;
 }
 
-// Dispatch one workgroup of at least 64 invocations. Each handles at most one spar, and one rope and
-// one joint of each pass. The one after the spars handles the hull.
+// Dispatch one workgroup with at least 64 invocations. Each handles at most one spar and, per
+// pass, one rope and one joint. Invocation `spar_count` handles the hull.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn move_rig(ctx: WorkgroupContext) {
     let steps = clamp(u32(ceil(scene.dt * steps_per_second / f32(exchanges))), 1u, 8u);
@@ -223,19 +228,20 @@ fn move_rig(ctx: WorkgroupContext) {
         state = hold_on(ctx.index);
         var mass = bodies[ctx.index].mass;
         if state != whole {
-            // The sails pull one exchange late, which would shake a spar lighter than its sail. Let
-            // it carry their mass too, but not their weight, which is part of their pull.
+            // Sail forces arrive one exchange late. Include the sail's mass to keep a light
+            // spar from shaking, then subtract its weight because the sail already pulls down
+            // on the spar.
             let canvas = bodies[ctx.index].canvas * sails_left(ctx.index);
             pull.force -= canvas / mass.inverse_mass * frame.gravity;
             mass = RigidBody_3d(mass.inverse_inertia / (1.0 + canvas), mass.inverse_mass / (1.0 + canvas));
 
-            // A sail that turns a loose spar about its own length only winds itself up on it.
+            // Ignore torque around a loose spar's length. The sail would wrap around it.
             let length_axis = normalize(bodies[ctx.index].end - bodies[ctx.index].start);
             let along = quat_rotate(bodies[ctx.index].now.pose.orientation, length_axis);
             pull.torque -= dot(pull.torque, along) * along;
         }
         if state == torn {
-            // The ship no longer carries it along.
+            // Stop damping the detached spar's motion relative to the ship.
             damping.velocity = 0.0;
         }
         rigging_store(rigging, ctx.index, bodies[ctx.index].now, mass);
@@ -286,8 +292,8 @@ fn move_rig(ctx: WorkgroupContext) {
     }
     workgroupBarrier();
 
-    // The hull's mass includes the spars as she was built. Take that away, so that a mast over the
-    // side weighs her down there, and one that is gone doesn't weigh on her at all.
+    // The hull mass already includes each spar in its original position. Subtract that load so
+    // a fallen spar weighs on the hull only where it still touches or pulls on it.
     var share = RigidLoad_3d(load.force / f32(steps), load.torque / f32(steps));
     if ctx.index == spar_count {
         share = rigid_load_add_3d(share, pull);
@@ -300,7 +306,7 @@ fn move_rig(ctx: WorkgroupContext) {
     }
     let total = rigging_total_load(share, ctx);
 
-    // Let every invocation finish reading the old poses before any of them changes.
+    // Finish reading the old poses across the workgroup before updating them.
     storageBarrier();
     if rigging_ok(rigging) && scratch_max_missing(ctx) == 0u {
         if is_spar {
@@ -308,7 +314,7 @@ fn move_rig(ctx: WorkgroupContext) {
             bodies[ctx.index].now = rigging_load(rigging, ctx.index);
         }
 
-        // Break what carried too much.
+        // Check for joint and rope failures.
         for (var i = 0u; i < pass_count; i++) {
             let now = passes[i];
             if ctx.index < now.joint_count {
@@ -320,7 +326,7 @@ fn move_rig(ctx: WorkgroupContext) {
             }
         }
 
-        // A sail that has ripped off a pin pulls on it one last time.
+        // Clear the pull from torn attachments after applying it one last time.
         for (var i = ctx.index; i < arrayLength(&pins); i += WORKGROUP_SIZE) {
             pulls[i] *= pulls[i].w;
         }

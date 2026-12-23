@@ -1,6 +1,7 @@
-//! The look of the sky and the sea, shared by the demos with a boat and with a ship.
+//! Draw the sky and sea in both the motorboat and tall ship demos.
 //!
-//! The importing shader supplies the entry points and says where its hull is.
+//! The importing shader provides the entry points and describes how the hull affects the
+//! water.
 
 import gale_physics::effects::ocean::{OceanSurface, ocean_fold, ocean_normal, ocean_surface_add};
 import nibe_gpu::math::consts::pi;
@@ -41,13 +42,13 @@ fn sky(direction: vec3f) -> vec3f {
     return mix(base + 12.0 * sunlight * disc, lit, cover * fade * 0.8);
 }
 
-/// A corner of the sky and the direction towards it.
+/// One sky vertex and its viewing direction.
 public struct SkyPoint {
     @builtin(position) clip: vec4f,
     @location(0) direction: vec3f,
 }
 
-/// Returns one corner of a triangle that covers the picture. Draw 3 vertices.
+/// Returns one vertex of a triangle that covers the screen. Draw three vertices.
 @must_use
 public fn sky_corner(i: u32) -> SkyPoint {
     let corner = vec2f(f32(i & 1u), f32(i >> 1u)) * 4.0 - 1.0;
@@ -70,7 +71,7 @@ const patch_cells = 8.0;
 const ring_patches = 16u;
 const finest_cell = 0.25;
 
-/// A point of the water, now and on the flat, undisturbed sea.
+/// A water vertex with positions before and after wave displacement.
 public struct WaterPoint {
     @builtin(position) clip: vec4f,
     @location(0) position: vec3f,
@@ -93,8 +94,7 @@ fn ring_centre(cell: f32) -> vec2f {
     return round(view.eye.xz / snap) * snap;
 }
 
-/// Returns a corner of the water. Draw one instance per patch, with the 9 by 9 points of the
-/// patch as vertices.
+/// Returns one water vertex. Draw one instance per patch using a 9 by 9 grid of vertices.
 @must_use
 public fn water_corner(vertex: u32, instance: u32) -> WaterPoint {
     let ring = instance / (ring_patches * ring_patches);
@@ -123,8 +123,8 @@ public fn water_corner(vertex: u32, instance: u32) -> WaterPoint {
     return WaterPoint(view.clip * vec4f(position, 1.0), position, rest);
 }
 
-// Return a pattern of foam and gaps, from 0 to about 1. Fade out fine bubbles as the area
-// covered by a pixel grows wider than their size. `width` is in metres.
+// Return foam coverage from about 0 to 1. Fade bubbles smaller than the distance a pixel spans
+// on the water (`width` in metres).
 fn foam_pattern(rest: vec2f, width: f32) -> f32 {
     let bend = 0.35 * vec2f(gradient_noise_2d(rest * 1.1, 5u), gradient_noise_2d(rest * 1.1, 6u));
     let place = rest + bend;
@@ -141,8 +141,8 @@ fn foam_pattern(rest: vec2f, width: f32) -> f32 {
 /// discarding any, because it compares neighbouring pixels.
 @must_use
 public fn water_colour(point: WaterPoint, hull: HullEffect) -> vec4f {
-    // Combine slopes and stretch across tiles. Estimate roughness from the variation in slope
-    // lost when several samples blend into one pixel.
+    // Combine wave slopes and stretching from all tiles. Use the slope variation within a
+    // pixel to estimate surface roughness.
     var surface = OceanSurface();
     var roughness = 0.0;
     for (var tile = 0u; tile < 3u; tile++) {
@@ -154,7 +154,7 @@ public fn water_colour(point: WaterPoint, hull: HullEffect) -> vec4f {
     }
     let foam_size = foam_spacing * f32(foam_cells);
 
-    // The hull's waves lie on the displaced sea. Measure their slopes along the flat one.
+    // Convert wake slopes on the moving surface to slopes in the flat grid's coordinates.
     surface.slopes += (1.0 + surface.stretch.xy) * hull.slopes + surface.stretch.z * hull.slopes.yx;
     let stored_foam = textureSample(lingering, repeating, point.rest / foam_size);
     let width = max(length(fwidth(point.rest)), 1e-4);

@@ -1,4 +1,4 @@
-//! Update the foam around the ship: that of the breaking crests and that of her wake.
+//! Update foam from breaking waves and the ship's wake.
 
 import gale_physics::dynamics::rigid_body::RigidState_3d;
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
@@ -10,7 +10,7 @@ import package::ship_hull::hull_gap;
 @group(0) @binding(7) var<storage, read> hulls: array<RigidState_3d>;
 @group(0) @binding(9) var displacement: texture_2d_array<f32>;
 
-// Seconds until about a third of the wake's foam is left.
+// Time in seconds for wake foam to fade to about a third of its initial amount.
 const wake_seconds = 16.0;
 
 @compute @workgroup_size(8, 8)

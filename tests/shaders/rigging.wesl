@@ -33,7 +33,7 @@ import workgroup::scratch::{scratch_max_missing, scratch_report_exhaustion};
 
 const step_count = 8u;
 
-// Largest `pass_count`.
+// Maximum number of passes per step.
 const most_passes = 64u;
 
 struct Rig {
@@ -43,7 +43,7 @@ struct Rig {
     body_count: u32,
     pass_count: u32,
     tether_count: u32,
-    // Greatest force in newtons that a joint withstands.
+    // Count joints above this force in newtons on the final step.
     joint_strength: f32,
 }
 
@@ -112,7 +112,7 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             workgroupBarrier();
         }
 
-        // Let the lower end of each spar land on the deck.
+        // Check the bottom of each spar against the deck at y = 0.
         for (var body = ctx.index; body < rigging_count(rigging); body += WORKGROUP_SIZE) {
             let foot = RiggingContact(vec3f(0.0, -1.0, 0.0), body, 0.1, 0.4, 0.01);
             let height = rigid_point_position_3d(rigging_load(rigging, body).pose, foot.point).y;

@@ -65,12 +65,12 @@ import workgroup::scratch::scratch_report_exhaustion;
 const steps_per_second = 1200.0;
 const air_density = 1.2;
 
-// How canvas rubs on wood, and how far one step may lift it out of a spar, in metres.
+// Friction coefficient for canvas on wood and maximum overlap correction in metres per step.
 const friction = 0.3;
 const max_correction = 0.01;
 
-// Spars and ropes that one point can touch in a frame, and how close they must be at its start,
-// in metres.
+// Keep at most `near_rods` nearby spars or ropes per cloth point. Measure the search distance
+// and rope radius in metres.
 const near_rods = 4u;
 const near_distance = 1.0;
 const rope_radius = 0.03;
@@ -81,16 +81,16 @@ const rod_words = 8u;
 // Seconds that a stretched rope takes to recover most of its length without a load.
 const rope_resist_seconds = 0.02;
 
-// Largest number of points that one of at least 64 invocations handles.
+// Maximum points per invocation. Use at least 64 invocations for 512 points.
 const own_points = 8u;
 
-// What flows past a point: its velocity along the ship's axes as felt on board, and its density.
+// Air or water velocity relative to the ship, in ship axes, and density in kg/m³.
 struct Flow {
     velocity: vec3f,
     density: f32,
 }
 
-// Returns the wind or the water at a place in the ship's axes.
+// Return the flow of air or water at a point in ship coordinates.
 fn flow_on_board(place: vec3f) -> Flow {
     let hull = ship.now;
     let offset = quat_rotate(hull.pose.orientation, place);
@@ -103,24 +103,24 @@ fn flow_on_board(place: vec3f) -> Flow {
     let period = vec3f(512.0);
     let wind = Wind(mean, 0.18 * speed, drift, 0.07 * speed, period, 7u, vec3i(8), vec3i(64));
 
-    // The sea slows the wind near the surface. The weather report gives the wind at 10 m.
+    // Wind slows near the sea surface. The wind control sets the speed at 10 m.
     let height = pow(max(position.y, 1.0) / 10.0, 0.12);
     let moving = hull.velocity + cross(hull.spin, offset);
 
-    // A sail that dips into the sea drags through still water. Leave out the waves.
+    // Ignore waves when calculating drag on submerged cloth.
     let wet = smoothstep(0.5, -0.5, position.y);
     let velocity = (1.0 - wet) * height * wind_velocity(position, wind) - moving;
     return Flow(quat_rotate(quat_conjugate(hull.pose.orientation), velocity), mix(air_density, sea_density, wet));
 }
 
-// A spar or a taut rope as the points of a sheet meet it, measured from the sheet's origin.
+// Represent a spar or taut rope as a rod relative to the cloth grid's origin.
 struct Rod {
     start: vec3f,
     end: vec3f,
     radius: f32,
 }
 
-// A rod close to a point of a sail, at the start and at the end of this dispatch.
+// A nearby rod at the start and end of this update.
 struct NearRod {
     // The spar, or `spar_count` plus the rope's index in `solid_ropes`.
     index: u32,
@@ -128,8 +128,8 @@ struct NearRod {
     after: Rod,
 }
 
-// Returns the surface of a rod near a point. `share` is how much of the dispatch has passed, and
-// `seconds` is how long all of it takes.
+// Sample the rod surface at a cloth point. `share` runs from 0 to 1 over the update.
+// Pass its duration in `seconds`.
 fn rod_surface(rod: NearRod, point: vec3f, share: f32, seconds: f32) -> SurfaceSample_3d {
     let start = mix(rod.before.start, rod.after.start, share);
     let end = mix(rod.before.end, rod.after.end, share);
@@ -138,7 +138,7 @@ fn rod_surface(rod: NearRod, point: vec3f, share: f32, seconds: f32) -> SurfaceS
     return surface_from_grad_3d(sdf_capsule_grad_3d(point, start, end, rod.before.radius), velocity);
 }
 
-// Returns where a rod is now or before the spars last moved.
+// Return the rod's current or previous position relative to the cloth grid's origin.
 fn rod_at(index: u32, sheet: Sheet, is_now: bool) -> Rod {
     var held_by = vec2u(index);
     var start = vec3f();
@@ -155,7 +155,8 @@ fn rod_at(index: u32, sheet: Sheet, is_now: bool) -> Rod {
         end = rope.end;
     }
 
-    // Only the points of the cloth collide. Keep them far enough away that the cloth between
+    // Only grid points collide. Allow extra clearance so the cloth between points is less
+    // likely to pass through a rod.
     // two of them stays outside too.
     return Rod(mounted(held_by.x, start, is_now) - sheet.origin, mounted(held_by.y, end, is_now) - sheet.origin,
         length(vec2f(radius, 0.5 * sheet.spacing)));
@@ -174,7 +175,7 @@ fn rods_near_sheet(sheet: Sheet, base: u32, ctx: WorkgroupContext) -> array<u32,
     }
     let box = Box_3d_f32(reduce_min_vec3f(low, ctx), reduce_max_vec3f(high, ctx));
 
-    // Share the rods out among the invocations. Ropes that have parted are out of the way.
+    // Divide rods among invocations and skip broken ropes.
     var near = array<u32, rod_words>();
     for (var i = ctx.index; i < spar_count + arrayLength(&solid_ropes); i += WORKGROUP_SIZE) {
         if i < spar_count || ship.parted[solid_ropes[i - spar_count].tether] == 0u {
@@ -192,7 +193,7 @@ fn rods_near_sheet(sheet: Sheet, base: u32, ctx: WorkgroupContext) -> array<u32,
     return near;
 }
 
-// Returns the pattern of a sail with only a share of it set. The crew folds the rest away.
+// Return the pattern for the exposed fraction of the sail. The rest is folded away.
 fn shortened(sheet: Sheet, hoisted: f32) -> ClothCut {
     var cut = sheet.cut;
     if sheet.kind == square_sail {
@@ -210,16 +211,16 @@ fn shortened(sheet: Sheet, hoisted: f32) -> ClothCut {
     return cut;
 }
 
-// Returns the area of a pattern in square metres. The curve of the lower edge adds two thirds of
-// the rectangle around it.
+// Return the pattern area in square metres. A curved edge changes the area by two thirds of
+// the area of the parallelogram spanned by the edge and its bulge.
 fn cut_area(cut: ClothCut) -> f32 {
     let straight = 0.5 * cross_2d(cut.last_row_end - cut.first_row_start, cut.last_row_start - cut.first_row_end);
     let curved = 2.0 / 3.0 * cross_2d(cut.last_row_end - cut.last_row_start, cut.last_row_bulge);
     return abs(straight + curved);
 }
 
-// Returns where a held point is at the start or at the end of this exchange, measured from the
-// sheet's origin.
+// Return the attachment position relative to the cloth origin at the start or end of this
+// exchange.
 fn held_place(pin: Pin, origin: vec3f, is_now: bool) -> vec3f {
     let place = pin_place(pin, is_now);
     let hoisted = hoisted_at(pin.sheet, is_now);
@@ -229,9 +230,8 @@ fn held_place(pin: Pin, origin: vec3f, is_now: bool) -> vec3f {
     return mix(pin_place(pins[pin.gathers_to], is_now), place, hoisted) - origin;
 }
 
-// Returns the pull on a rope's far end times `dt * dt`. `offset` is how far the held point is from
-// where the rope is fixed, and `slip` is how much of that it gained in this step. The rope also
-// resists a sudden pull, which stops it from twanging.
+// Return the force on the rope's anchor times `dt * dt`. `offset` is the displacement from the
+// anchor and `slip` is its change this step. Resist sudden changes to damp vibrations.
 fn rope_pull(offset: vec3f, slip: vec3f, give: f32, mass: f32, dt: f32) -> vec3f {
     let resist = rope_resist_seconds / dt;
     let error = (offset + resist * slip) / (1.0 + resist);
@@ -244,7 +244,7 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let sheet = sheets[group.x];
     let base = group.x * sheet_points;
 
-    // A sail keeps its weight when the crew folds it up.
+    // Folding a sail reduces its exposed area but keeps its mass.
     let hoisted = hoisted_at(group.x, true);
     let cut = shortened(sheet, hoisted);
     let material = ClothMaterial(sheet.weight * cut_area(sheet.cut) / cut_area(cut), 1e-6, 1e-4, sheet.bend);
@@ -253,8 +253,8 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let frame = on_board();
     let near = rods_near_sheet(sheet, base, ctx);
 
-    // Find the wind and the path of each held point once. The yards hold their points firmly.
-    // Ropes hold the others and give a little.
+    // Sample the wind and each attachment's path once per exchange. Points tied directly to a
+    // yard follow it exactly. Ropes can stretch.
     var cloth = cloth_begin_with_pull(sheet.columns, sheet.rows, cut, sheet.pin_count, ctx);
     var flows = array<Flow, own_points>();
     var rods = array<array<NearRod, near_rods>, own_points>();
@@ -276,8 +276,8 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             ends[own] = held_place(pins[stored.pin], sheet.origin, true);
             gives[own] = pins[stored.pin].give;
         } else {
-            // Find the spars and ropes that this point can reach. Leave out the stay that a
-            // sail slides on, and the yard for the part of a sail that hangs right below it.
+            // Skip the rope the sail slides along. For points just below a square sail's
+            // supporting pole, skip that pole.
             var ignored = hull_body;
             if sheet.stay != hull_body {
                 ignored = spar_count + sheet.stay;
@@ -324,8 +324,8 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             let state = cloth_load(cloth, point);
             let gravity = moving_frame_acceleration_3d(frame, sheet.origin + state.position, state.velocity);
 
-            // The push of the wind grows with the square of its speed. It falls off less than
-            // the area facing the wind, because air flows around the sail like around a wing.
+            // Wind pressure grows with speed squared. Like a wing, an angled sail can still
+            // generate force when it presents little area to the wind.
             let flow = flows[own];
             let through = flow.velocity - state.velocity;
             let speed = length(through);
@@ -353,7 +353,8 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             }
             var state = ParticleState_3d(solved, (solved - previous) / dt);
 
-            // Stop at the nearest spar or rope, and push it by as much as it slows the cloth.
+            // Resolve contact with the nearest rod. Use the cloth's change in momentum to
+            // estimate the force on the rod.
             if rod_counts[own] > 0u {
                 let share = f32(step + 1u) / f32(steps);
                 let seconds = scene.dt / f32(exchanges);
@@ -388,7 +389,8 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             cloth_points[base + point].touch = touches[own];
             cloth_points[base + point].touched = touched[own];
 
-            // Say how hard the sail pulls on what holds this point. Too hard a pull rips it off.
+            // Record the pull on the attachment. Release it if the force exceeds its strength
+            // or its supporting rope breaks.
             let held_by = cloth_points[base + point].pin;
             if held_by != hull_body {
                 var pull = tensions[own];

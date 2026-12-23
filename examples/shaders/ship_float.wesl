@@ -1,4 +1,4 @@
-//! Float the ship on the waves, steer her and move her sails to the visitor's settings.
+//! Float the ship on the waves and respond to the steering and sail controls.
 
 import gale_physics::collision::surface::rigid_point_velocity_3d;
 import gale_physics::dynamics::rigid_body::{
@@ -27,7 +27,7 @@ import package::ship_state::{
     wheel_body
 };
 
-// A box of the hull, in the ship's axes.
+// One box representing part of the hull, in ship coordinates.
 struct HullPart {
     centre: vec3f,
     size: vec3f,
@@ -46,28 +46,30 @@ struct HullWater {
 
 const longest_step = 1.0 / 120.0;
 
-// The ship weighs 1614 tonnes with everything on board. She rolls more easily than she pitches.
+// The loaded ship has a mass of 1614 tonnes. It rolls from side to side more easily than it
+// tips fore and aft.
 const mass = 1.614e6;
 const hull_mass = RigidBody_3d(1.0 / vec3f(2.4e8, 2.4e8, 3.7e7), 1.0 / mass);
 
-// The middle of the rudder, its height in metres and its area in square metres. A real ship of
-// this size has about 6 square metres and takes several minutes to turn into the wind.
+// Rudder centre and height in metres, and area in square metres. The oversized rudder helps
+// the ship turn quickly in the demo.
 const rudder_place = vec3f(0.0, -1.6, -23.5);
 const rudder_height = 5.0;
 const rudder_area = 40.0;
 
-// The furthest that the rudder turns, and how fast, in radians and radians per second.
+// Maximum rudder angle in radians and turning rate in radians per second.
 const widest_rudder = 0.61;
 const rudder_speed = 0.15;
 
-// The helmsman never steers closer to the wind than this angle.
+// Minimum angle in radians between the automatic course and the direction into the wind.
 const closest_to_wind = 1.2;
 
-// The furthest that the yards turn, and how fast, in radians and radians per second.
+// The yards are the poles that carry the square sails. Limit their angle in radians and their
+// turning rate in radians per second.
 const widest_trim = 0.663;
 const trim_speed = 0.2;
 
-// Share of a sail that the crew sets or takes in per second.
+// Fraction of a sail the crew can raise or gather in per second.
 const furling_speed = 0.25;
 
 // Dispatch enough workgroups for one invocation per box.
@@ -94,8 +96,8 @@ fn turn_between(first: f32, second: f32) -> f32 {
     return wrap_to_period_centred_f32(second - first, tau);
 }
 
-// Returns the water at a box during the frame, at `share` of the way from its start to its end.
-// The motion of a wave fades with depth. Give the height of the place in the ship's axes.
+// Return water height and velocity at a hull box. `share` runs from 0 at the start of the
+// frame to 1 at the end. Wave motion weakens with depth. Give `height` in ship coordinates.
 fn water_at(part: u32, height: f32, share: f32) -> FloatingWater {
     let calmer = exp(0.15 * min(height, 0.0));
     let water = waters[part];
@@ -109,8 +111,8 @@ fn approach(value: f32, goal: f32, step: f32) -> f32 {
     return value + clamp(goal - value, -step, step);
 }
 
-// Return the direction to steer. Keep the course unless it leads too close to the wind. Then
-// follow the wind around on the side where the ship already is.
+// Return the target heading in radians. If the chosen course points too far into the wind,
+// steer as close as allowed on the current side of the wind.
 fn direction_to_steer(heading: f32) -> f32 {
     let windward = atan2(-scene.wind.x, -scene.wind.y);
     var goal = ship.course;
@@ -120,7 +122,7 @@ fn direction_to_steer(heading: f32) -> f32 {
     return goal;
 }
 
-// Turn the rudder to the visitor's setting, or let the helmsman hold the course.
+// Follow the rudder control unless automatic steering is on.
 fn steer(heading: f32, turning: f32, ahead: f32) {
     var wanted = -scene.rudder;
     if scene.hold_course == 1u {
@@ -134,9 +136,9 @@ fn steer(heading: f32, turning: f32, ahead: f32) {
     ship.rudder = approach(ship.rudder, wanted, rudder_speed * scene.dt);
 }
 
-// Move the sails to the visitor's settings, whatever the wind does.
+// Adjust the sails to match the controls, independent of wind direction.
 fn set_sails() {
-    // The staysails and the boom go to the side that the yards of the main mast are turned for.
+    // Use the main yard angle to choose which side carries the triangular sails and the boom.
     ship.old_side = ship.side;
     var side = select(-1.0, 1.0, ship.side >= 0.0);
     if abs(scene.main_trim) > 0.03 {
@@ -144,7 +146,7 @@ fn set_sails() {
     }
     ship.side = approach(ship.side, side, 0.5 * scene.dt);
 
-    // Swing the boom out as the yards come square.
+    // Swing the boom out as the yards turn across the ship.
     let boom = ship.side * mix(1.0, 0.14, abs(scene.main_trim) / widest_trim);
     for (var i = 0u; i < spar_count; i++) {
         let spar = bodies[i];
@@ -165,16 +167,16 @@ fn set_sails() {
     }
 }
 
-// Returns the load of the water on the rudder. `share` is how much of the frame has passed.
+// Return the water's force and torque on the rudder at fraction `share` of the frame.
 fn rudder_load(hull: RigidState_3d, share: f32) -> RigidLoad_3d {
-    // The first box lies at the stern. Only the part of the rudder under water does anything.
+    // Sample the stern box and apply pressure only to the submerged area.
     let water = water_at(0u, rudder_place.y, share);
     let offset = quat_rotate(hull.pose.orientation, rudder_place);
     let depth = water.height - hull.pose.position.y - offset.y;
     let area = rudder_area * saturate(0.5 + depth / rudder_height);
 
-    // The water pushes harder the further it has to turn, until the flow breaks away. The hull
-    // ahead of the rudder takes out about half of any sideways flow.
+    // Halve the drift angle to account for the hull sheltering the rudder. Limit the force
+    // once the water stops following the rudder's surface.
     let moving = rigid_point_velocity_3d(hull.velocity, hull.spin, offset) - water.velocity;
     let through = quat_rotate(quat_conjugate(hull.pose.orientation), moving);
     let ahead = through.z;
@@ -198,7 +200,7 @@ fn step_ship() {
     let heading = atan2(bow.x, bow.z);
     steer(heading, hull.spin.y, dot(hull.velocity, bow));
 
-    // Pass on the whole push of the rig in the previous frame, even if this one is shorter.
+    // Spread the rig's previous impulse over this frame, even if its duration changed.
     let rig = RigidLoad_3d(
         quat_rotate(hull.pose.orientation, ship.rig_load.force) / scene.dt,
         quat_rotate(hull.pose.orientation, ship.rig_load.torque) / scene.dt,
@@ -227,12 +229,12 @@ fn step_ship() {
     }
     ship.now = hull;
     if scene.frame == 0u {
-        // Nothing on board should feel the first step.
+        // Use the same starting and ending pose so the rig feels no sudden change at startup.
         ship.before = hull;
     }
     set_sails();
 
-    // Turn the rudder and the wheel that moves it. They have no weight of their own here.
+    // Rotate the rudder and wheel for display. Neither contributes mass.
     bodies[rudder_body].now.pose.orientation = quat_from_rotation_vector(-ship.rudder * bodies[rudder_body].end);
     bodies[wheel_body].now.pose.orientation = quat_from_rotation_vector(vec3f(0.0, 0.0, -12.0 * ship.rudder));
 }

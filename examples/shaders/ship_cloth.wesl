@@ -24,8 +24,8 @@ fn stored(sheet: u32, column: u32, row: u32) -> vec3f {
     return cloth_points[sheet * sheet_points + row * sheets[sheet].columns + column].position;
 }
 
-// Return the column and row of a corner. The two triangles of a cell meet along the diagonal
-// that ends at the last point, where the edges of a triangular sail run in one line.
+// Return the grid column and row in `xy`. A zero in `z` marks a vertex beyond this sail or
+// flag.
 fn corner_of(sheet: u32, vertex: u32) -> vec3u {
     let cells = vec2u(sheets[sheet].columns, sheets[sheet].rows) - 1u;
     let cell = vertex / 6u;
@@ -34,7 +34,7 @@ fn corner_of(sheet: u32, vertex: u32) -> vec3u {
     return vec3u(place, u32(cell < cells.x * cells.y));
 }
 
-// Draw one instance per sheet, with six vertices per cell of the largest.
+// Draw one instance per sail or flag. Allow six vertices per cell of the largest grid.
 @vertex
 fn cloth_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) sheet: u32) -> Point {
     let corner = corner_of(sheet, vertex);
@@ -42,7 +42,7 @@ fn cloth_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) she
         return Point(vec4f(0.0, 0.0, 2.0, 1.0), vec3f(0.0), vec3f(0.0), vec2f(0.0), 0u);
     }
 
-    // Take the normal from the neighbours on both sides.
+    // Estimate the surface normal from neighbouring cloth points.
     let last = vec2u(sheets[sheet].columns, sheets[sheet].rows) - 1u;
     let low = max(corner.xy, vec2u(1u)) - 1u;
     let high = min(corner.xy + 1u, last);

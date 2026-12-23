@@ -152,4 +152,5 @@ Only the pose in `state` matters. Zero inverse mass and inertia mean the mass is
 the result is zero.
 
 If the carrier's mass already includes the bodies on board, subtract this load from each
-body's actual load. Apply only the difference to the carrier.
+body's actual load. Apply only the difference to the carrier. Pass the pose that the
+carrier's mass assumes, not where the body has moved to since.

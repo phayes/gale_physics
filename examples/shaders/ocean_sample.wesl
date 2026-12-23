@@ -47,9 +47,10 @@ public fn displacement_at(displacement: texture_2d_array<f32>, rest: vec2f, spac
     return total;
 }
 
-/// Returns the height and velocity of the water at a fixed `place` in metres. `share` runs from
-/// 0 for the sea in `before` to 1 for the sea in `now`, `dt` seconds later. Waves shorter than
-/// about twice `spacing` metres are smoothed out.
+/// Estimates water height in metres and velocity in m/s at a fixed horizontal position `place`
+/// in metres. Set `share` from 0 at `before` to 1 at `now`. Pass the positive time between
+/// samples as `dt` in seconds. Waves shorter than about twice `spacing` metres are smoothed
+/// out.
 @must_use
 public fn water_between(
     before: texture_2d_array<f32>,
@@ -59,7 +60,7 @@ public fn water_between(
     share: f32,
     dt: f32,
 ) -> FloatingWater {
-    // Work backwards from the target position to find where the water started.
+    // Find the point on the flat sea that the waves move to `place`.
     var rest = place;
     var first = vec3f(0.0);
     var last = vec3f(0.0);

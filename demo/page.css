@@ -44,7 +44,7 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 /* Hints that only apply when the demo fills the window. */
 .embed .wide { display: none; }
 
-/* On narrow screens, a form with the class `low` moves below the scene. It keeps only the controls. */
+/* On narrow screens outside embeds, move form.low below the scene and keep controls and messages visible. */
 @media (max-width: 500px) {
   html:not(.embed) body:has(form.low) { display: flex; flex-direction: column; }
   html:not(.embed) canvas:has(~ form.low) { position: static; flex: 1 1 0; min-height: 0; }

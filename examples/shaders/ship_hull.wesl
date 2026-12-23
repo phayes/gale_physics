@@ -1,5 +1,5 @@
-//! The shape of the ship's hull, as half its width at each height and distance along it, with the
-//! heights of her deck and rails.
+//! Look up the hull's half-width and the heights of the deck and rails for collisions and
+//! drawing the sea around the ship.
 
 import gale_physics::collision::surface::SurfaceSample_3d;
 import nibe_gpu::math::consts::tau;
@@ -41,9 +41,10 @@ fn height_along(row: i32, along: f32) -> f32 {
     return mix(hull_widths[start], hull_widths[start + 1], cell - f32(first));
 }
 
-/// Returns the surface of the deck or of the hull's side, whichever is nearer to a point inside
-/// the hull. The boats and other things on deck and the rails are left out. Distances to points
-/// outside are too short near the edges.
+/// Returns an approximate distance and normal for the deck or hull side in ship coordinates.
+/// Inside the hull, the nearer surface wins. Outside, distances near edges can be too short.
+/// The sample excludes rails and objects on deck. Beyond the ends or below the hull the normal
+/// is zero.
 @must_use
 public fn hull_surface(place: vec3f) -> SurfaceSample_3d {
     let above = place.y - height_along(deck_row, place.z);
@@ -58,8 +59,9 @@ public fn hull_surface(place: vec3f) -> SurfaceSample_3d {
     return SurfaceSample_3d(beside, vec3f(select(-1.0, 1.0, place.x >= 0.0), 0.0, 0.0), vec3f(0.0));
 }
 
-/// Returns where a line from `start` to `end` crosses the rail on one side, as a share of its
-/// length, or -1 if it doesn't. Give 1 for port and -1 for starboard.
+/// Estimates where the segment crosses the rail as seen from above. Returns a fraction from 0
+/// at `start` to 1 at `end`, or -1 if no crossing is found. Use `side` = 1 for port (left
+/// facing the bow) or -1 for starboard (right).
 @must_use
 public fn rail_crossing(start: vec3f, end: vec3f, side: f32) -> f32 {
     var share = 0.5;
@@ -78,7 +80,8 @@ public fn rail_crossing(start: vec3f, end: vec3f, side: f32) -> f32 {
     return share;
 }
 
-/// Returns the top of the rail below a point on it.
+/// Returns the vertical distance above the rail and an upward normal. At least 1.5 m below the
+/// rail, the normal is zero so the hull side handles contact.
 @must_use
 public fn rail_surface(place: vec3f) -> SurfaceSample_3d {
     let above = place.y - height_along(rail_row, place.z);
@@ -94,8 +97,8 @@ public fn is_inside_hull(place: vec3f) -> bool {
     return place.y > first_place.y && abs(place.z) < last_place.x && abs(place.x) < half_width(place.z, place.y);
 }
 
-/// Returns how high the ship raises the water, in metres, `across` and `along` from her centre
-/// at a speed ahead in m/s. This is a drawing of the waves that a hull makes, not a simulation.
+/// Returns the wake height in metres for drawing. Give `across` and `along` in metres from the
+/// ship's centre and forward `speed` in m/s. These waves do not affect the ship's motion.
 @must_use
 public fn wake_height(across: f32, along: f32, speed: f32) -> f32 {
     let pace = max(speed, 0.0);
@@ -119,8 +122,8 @@ public fn wake_height(across: f32, along: f32, speed: f32) -> f32 {
     return bow + trail;
 }
 
-/// Returns roughly how far a point in the ship's axes is from the side of the hull at its own
-/// height, in metres. The result is negative inside.
+/// Estimates the distance in metres to the hull side at the point's height. Use ship
+/// coordinates. Negative values indicate the inside of the hull.
 @must_use
 public fn hull_gap(place: vec3f) -> f32 {
     // Points below the waterline of a rising bow still count as beside it.

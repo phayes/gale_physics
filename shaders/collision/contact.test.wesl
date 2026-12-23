@@ -463,8 +463,9 @@ fn test_contact_project_on_slope() -> vec4<bool> {
     );
 }
 
-// Roll a solid ball of 3 kg down the slope of `slide_down` for 1 s, in 600 steps. Return its
-// speed downhill, its spin and the largest gap or overlap after any step.
+// Release a 3 kg solid ball on the same slope as `slide_down`. After 600 steps (1 s), return
+// downhill speed in m/s, spin about normal × downhill in rad/s and the largest gap or overlap
+// in metres over all steps.
 fn roll_down(friction: f32) -> vec3f {
     let normal = vec3f(0.36, 0.8, 0.48);
     let downhill = vec3f(0.48, -0.6, 0.64);
@@ -481,10 +482,11 @@ fn roll_down(friction: f32) -> vec3f {
     return vec3f(dot(state.velocity, downhill), dot(state.spin, cross(normal, downhill)), worst_gap);
 }
 
-// Gravity pulls downhill with 9.8 * 0.6 = 5.88. With enough friction the ball rolls, which takes
-// 2 parts of 7 for the spin and leaves a speed of 4.2 after 1 s. It spins at 4.2 / 0.5 = 8.4.
-// Friction below 2 / 7 * 0.75 lets it slip. At 0.1 the speed is 5.88 - 0.784 = 5.096, and the
-// spin is 0.784 * 0.5 / (0.4 * 0.25) = 3.92. Without friction it slides without turning.
+// Without friction the ball slides at 9.8 × 0.6 = 5.88 m/s after 1 s and never spins.
+// For a solid ball, inertia is 0.4 × mass × radius². Rolling without slipping gives a speed of
+// 5.88 / (1 + 0.4) = 4.2 m/s and a spin of 4.2 / 0.5 = 8.4 rad/s.
+// At friction 0.1 the ball slips. Friction slows it by 0.1 × 9.8 × 0.8 = 0.784 m/s, leaving
+// 5.096 m/s and a spin of 0.784 / (0.4 × 0.5) = 3.92 rad/s.
 @expects(vec4(true))
 fn test_contact_rigid_ball_rolls_or_slips() -> vec4<bool> {
     let rolling = roll_down(0.5);
@@ -498,11 +500,11 @@ fn test_contact_rigid_ball_rolls_or_slips() -> vec4<bool> {
     );
 }
 
-// A bar of 2 kg with a moment of inertia of 1 falls at 3 m/s and strikes with a point 1 m from its
-// centre. In a step of 0.5 s the point sinks 1.5 m. It gives 1 / 2 + 1 / 1 = 1.5 m per unit of
-// push, so the push is 1. That changes the speed by 1 / 2 / 0.5 = 1 and the spin by 1 / 0.5 = 2.
-// Friction has nothing to stop. The other 0.25 m of overlap is older and capped at 0.15, which
-// lifts the centre by 0.15 / 3 = 0.05 without speed.
+// The bar falls 3 × 0.5 = 1.5 m this step. At 1 m from the centre, a unit push corrects 0.5 m
+// by lifting the 2 kg bar and 1 m by rotating it (inertia 1 kg m²). So a push of 1 kg m
+// reduces the fall speed by 0.5 / 0.5 = 1 m/s and adds 1 / 0.5 = 2 rad/s of spin.
+// Of the 0.25 m of earlier overlap, only 0.15 m is corrected. The centre rises another 0.15 /
+// 3 = 0.05 m without gaining speed.
 @expects(vec4(true))
 fn test_contact_rigid_off_centre() -> vec4<bool> {
     let bar = RigidBody_3d(vec3f(1.0), 0.5);
@@ -518,8 +520,8 @@ fn test_contact_rigid_off_centre() -> vec4<bool> {
     );
 }
 
-// A body that can't turn reacts like the particle in
-// `test_contact_project_moving_surface_carries_particle`.
+// The block cannot turn. In 0.5 s the floor rises 0.5 m and moves sideways 2 m. Friction of 4
+// carries the block all the way. Friction of 1 carries it only 0.5 m sideways.
 @expects(vec2(true))
 fn test_contact_rigid_moving_surface_carries_body() -> vec2<bool> {
     let block = RigidBody_3d(vec3f(0.0), 0.25);
@@ -535,8 +537,9 @@ fn test_contact_rigid_moving_surface_carries_body() -> vec2<bool> {
     );
 }
 
-// Lay a log along the slope of `slide_down` on a sphere at each end. Friction above 0.75 holds it.
-// At 0.5 it slides with 1.96 as the particle does. Return the speed downhill after 1 s.
+// Rest a log lengthwise down the slope on a sphere at each end. Return its downhill speed
+// after 1 s. Friction above 0.6 / 0.8 holds it still. At 0.5 expect 9.8 × (0.6 - 0.5 × 0.8) =
+// 1.96 m/s.
 fn log_down(friction: f32) -> f32 {
     let normal = vec3f(0.36, 0.8, 0.48);
     let downhill = vec3f(0.48, -0.6, 0.64);
@@ -561,12 +564,13 @@ fn test_contact_rigid_log_on_slope() -> vec2<bool> {
     return vec2(abs(log_down(0.9)) <= 0.02, abs(log_down(0.5) - 1.96) <= 0.05);
 }
 
-// A 1 kg body strikes at 1 m/s while its lowest point, 1 m below its centre, slides at 1 m/s along
-// both x and z. It turns 64 times more easily about x, so that point gives 1 + 1 = 2 m per unit of
-// push along x and 1 + 64 = 65 along z. A push of 0.4 straight against the slide would more than
-// double the energy of 1.5. Pushes of 1 / 2 along x and 1 / 65 along z would stop the slide, and 0.4
-// in that direction is 0.399811 along x and 0.012302 along z. The body keeps 1 minus these as its
-// speed and 64 * 0.012302 = 0.787320 as its spin about x, with an energy of 0.752654.
+// The contact point slides at 1 m/s along both x and z. The body rotates much more easily
+// about x, so equal friction along both axes would spin it up and increase its energy.
+// With a 1 m lever arm, translation and rotation change the point's speed by 1 + 1 along x and
+// 1 + 64 along z per unit of impulse. Stopping it takes impulses of -1/2 and -1/65 N s.
+// Scaling that pair to the friction limit of 0.4 N s gives -0.399811 and -0.012302 N s.
+// For 1 kg these are also the changes in speed along x and z. The spin about x is 64 ×
+// 0.012302 ≈ 0.7873 rad/s. Translation and rotation together leave about 0.753 J.
 @expects(vec3(true))
 fn test_contact_rigid_friction_never_adds_energy() -> vec3<bool> {
     let dt = 1.0 / 1024.0;
@@ -582,10 +586,11 @@ fn test_contact_rigid_friction_never_adds_energy() -> vec3<bool> {
     );
 }
 
-// A 2 kg body falls straight down onto a point 1 m below and 1 m beside its centre. Turning swings
-// the point sideways, so friction acts although nothing slides yet. Per unit of push the point gives
-// 0.5 + 1 = 1.5 m along x and y, and 1 m of each along the other. Friction would need 2 / 3 of the
-// push to stop it. With 0.5, a push of 1 up and 0.5 back stops the fall: 1.5 * 1 - 0.5 * 1 = 1.
+// The contact point starts directly over its landing spot. An upward impulse turns the body
+// and starts the point sliding sideways. With a 1 m offset on each axis, each N s changes the
+// speed by 1.5 m/s along the impulse and 1 m/s on the other axis.
+// Preventing slip needs friction of 1 / 1.5. At 0.5, an impulse of 1 N s up and 0.5 N s back
+// stops the point's fall (1.5 - 0.5 = 1 m/s).
 @expects(true)
 fn test_contact_rigid_friction_without_sliding() -> bool {
     let dt = 1.0 / 1024.0;
@@ -594,7 +599,7 @@ fn test_contact_rigid_friction_without_sliding() -> bool {
     return approx_eq_abs_vec3f(landed.push / dt, vec3f(-0.5, 1.0, 0.0), 1e-5);
 }
 
-// Leave the body alone above the surface, with an unknown direction and when nothing can move it.
+// Expect no push or change of state for a gap, a zero surface normal or a fixed body.
 @expects(vec3(true))
 fn test_contact_rigid_without_contact() -> vec3<bool> {
     let ball = RigidBody_3d(vec3f(1.0), 1.0);

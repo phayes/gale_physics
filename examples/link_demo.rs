@@ -10,7 +10,7 @@ use workgroup::config::WorkgroupConfig;
 // Build the simulation shaders for each effect. The main demo runs `bake_rock` once at
 // startup, draws the scene with `draw` and adds flames with `volume`. The benchmark alone
 // uses `benchmark_water` and `benchmark_ground`. The ocean page uses the `ocean_` shaders. The
-// ship page adds the `ship_` shaders to some of those.
+// ship page shares some of them and adds the `ship_` shaders.
 const SHADERS: [&str; 37] = [
     "meadow",
     "grass",
@@ -58,8 +58,8 @@ const SHADERS: [&str; 37] = [
 // word per 32 points to mark those pinned to the pole. Nibe's Fourier transform uses 4 words
 // per invocation.
 //
-// The largest of the ship's sails has 506 points, 45 of them held. Its forces take 3 words per
-// held point. The rigging takes 17 words for each of the 26 spars.
+// The largest sail uses 506 of 512 points. Reserve 3 words for the force at each of its 45
+// attachments. Rigging needs 17 words for each of the 26 spars.
 const WORKGROUPS: [(&str, u32, u32); 7] = [
     ("tree", 64, 7 * 64),
     ("swing", 32, 3 * 32),

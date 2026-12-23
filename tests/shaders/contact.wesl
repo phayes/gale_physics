@@ -1,4 +1,4 @@
-// Exercise correction and collision response for discs, spheres and rigid bodies.
+// Resolve contacts for discs, spheres and rigid bodies.
 
 import gale_physics::collision::contact::{
     ContactMaterial,
@@ -70,7 +70,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     );
     states[id.x] = state;
 
-    // Drop a log and stop each of its ends at the ground.
+    // Check each end of the falling log against the ground in turn.
     let log = RigidBody_3d(vec3f(12.0, 200.0, 12.0), 1.0);
     logs[id.x] = rigid_step_3d(logs[id.x], log, RigidLoad_3d(), vec3f(0.0, -9.81, 0.0), contact_dt);
     for (var end = -1.0; end < 2.0; end += 2.0) {

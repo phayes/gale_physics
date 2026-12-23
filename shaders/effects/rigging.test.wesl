@@ -485,10 +485,9 @@ fn test_rigging_rope_on_one_body(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(pull.tension == 0.0, same_state(after, start), ctx.index != 0u || held.tension > 0.0);
 }
 
-// A fixed joint connects immovable body 0 to body 1 at (2, 0, 0). The frame receives the load on
-// body 0. A mass of 1 kg at 2 m gives -19.62 N m about z. The joint at 1.5 m carries the weight
-// 0.5 m away, so its own torque is 4.905 N m. Swapping the joint ends should give the same load
-// and the opposite force and torque in the joint.
+// Body 0 is fixed to the frame. The 1 kg mass at x = 2 m puts -9.81 × 2 = -19.62 N m of torque
+// on the frame about z. The joint at x = 1.5 m carries only 9.81 × 0.5 = 4.905 N m. Swapping
+// the ends reverses the joint force and torque but leaves the frame load unchanged.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 1058u)
 fn test_rigging_immovable_body_passes_on_its_load(ctx: WorkgroupContext) -> vec4<bool> {
@@ -525,9 +524,10 @@ fn test_rigging_immovable_body_passes_on_its_load(ctx: WorkgroupContext) -> vec4
     );
 }
 
-// Drop a log of 3 kg flat onto a deck at y = 1. Its spheres of radius 0.1 lie 1 m and 2 m from its
-// centre. It should fall 0.4 m, then lie still at y = 1.1. The deck carries 29.43 N at x = 4, a
-// torque of -117.72 N m about the origin. A contact on the frame does nothing.
+// Drop a 3 kg log with contact spheres 1 m and 2 m from its centre on opposite sides. Their
+// 0.1 m radius leaves the centre at y = 1.1 m after a 0.4 m fall. Once the log settles, the
+// deck supports 3 × 9.81 = 29.43 N at x = 4 m, giving -117.72 N m about z. A sphere on the
+// frame itself adds no load.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 1041u)
 fn test_rigging_contact_carries_the_weight(ctx: WorkgroupContext) -> vec4<bool> {
@@ -567,9 +567,9 @@ fn test_rigging_contact_carries_the_weight(ctx: WorkgroupContext) -> vec4<bool> 
     );
 }
 
-// Strike a deck at 1 m/s with a point 2 m from the centre of a 3 kg log at x = 4. That point gives
-// 1 / 3 + 2 * 2 / 4 = 4 / 3 m per unit of push, so stopping it in 1 / 480 s takes 0.75 * 480 = 360 N.
-// The deck feels it at x = 6, as a torque of -2160 N m about the origin.
+// The end of the log hits the deck at 1 m/s. At 2 m from the centre, the effective inverse
+// mass is 1/3 from translation plus 2²/4 from rotation. Stopping the end in 1/480 s takes 480
+// / (4/3) = 360 N. The force acts at x = 6 m, giving -2160 N m about z.
 @expects(true)
 @pipeline_override(SCRATCH_SIZE, 1041u)
 fn test_rigging_contact_pushes_where_it_touches(ctx: WorkgroupContext) -> bool {

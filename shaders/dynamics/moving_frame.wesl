@@ -166,7 +166,8 @@ public fn moving_frame_rigid_step_3d(
 /// the result is zero.
 ///
 /// If the carrier's mass already includes the bodies on board, subtract this load from each
-/// body's actual load. Apply only the difference to the carrier.
+/// body's actual load. Apply only the difference to the carrier. Pass the pose that the
+/// carrier's mass assumes, not where the body has moved to since.
 @must_use
 public fn moving_frame_rigid_load_3d(state: RigidState_3d, body: RigidBody_3d, frame: MovingFrame_3d) -> RigidLoad_3d {
     // The reaction force equals mass times the acceleration the body would have if released.

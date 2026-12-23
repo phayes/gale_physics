@@ -76,8 +76,7 @@ async function main() {
     render(objects, objectsLayout, 'barrel_vertex', 'paint_object', 'greater', true),
   ]);
 
-  // Select bind group `now` to write this frame's results while keeping the previous frame's
-  // sea available.
+  // Use `now` to select this frame's textures and keep the previous waves and foam available.
   const group = (layout, resources) => bindGroup(device, layout, resources);
   const { displacements, slopes, details, repeating } = sea;
   const floatGroups = [0, 1].map((now) => group(floatLayout, [

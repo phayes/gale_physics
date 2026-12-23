@@ -1,8 +1,9 @@
-//! Everything the ship's compute shaders share: the hull, the spars, the sails and the crew.
+//! Share hull, rigging and sail data across the ship's compute shaders.
 //!
-//! `misc/tall_ship/pack_demo.py` writes the buffers. The ship's axes are x to port, y up and z
-//! towards the bow, measured from her centre of mass. Each spar has its own axes and its own
-//! centre.
+//! `misc/tall_ship/pack_demo.py` prepares the buffers. Measure positions in metres from the
+//! ship's centre of mass. +x points to port (left when facing the bow), +y up and +z towards
+//! the bow. Each spar, such as a mast or a pole supporting a sail, has its own axes and centre
+//! of mass.
 
 import gale_physics::constraints::joint::JointSettings_3d;
 import gale_physics::dynamics::moving_frame::{MovingFrame_3d, moving_frame_3d};
@@ -17,35 +18,35 @@ import gale_physics::effects::cloth::ClothCut;
 import gale_physics::effects::rigging::{RiggingJoint, RiggingPass, RiggingTether};
 import package::ocean_scene::OceanScene;
 
-/// Masts, yards and sprits, followed by the rudder and the wheel.
+/// Body indices start with the spars. The rudder and wheel follow them.
 public const spar_count = 26u;
 public const body_count = 28u;
 public const rudder_body = 26u;
 public const wheel_body = 27u;
 
-/// Points kept for each sail or flag, used or not.
+/// Number of grid points reserved for each sail or flag, including unused space.
 public const sheet_points = 512u;
 
 /// Sails, followed by the flags.
 public const sail_count = 20u;
 public const sheet_count = 24u;
 
-/// How the crew takes in a sheet: up to its yard, down to its lowest corner or in to the mast.
-/// Flags stay up.
+/// Square sails fold up to their poles, triangular sails down to their lowest corner and gaff
+/// sails in towards the mast. Flags stay up.
 public const square_sail = 1u;
 public const triangular_sail = 2u;
 public const gaff_sail = 3u;
 
-/// Body numbers for points that sit on the hull. Points on the mirrored hull move to the other
-/// side with the lower corners of the staysails.
+/// Use `hull_body` for fixed hull attachments. Use `mirrored_hull` for attachments that cross
+/// the ship as the triangular sails change sides.
 public const hull_body = 0xffffffffu;
 public const mirrored_hull = 0xfffffffeu;
 
-/// Smallest body number that stands for a point of a sail.
+/// First body index reserved for cloth points.
 public const first_cloth_body = 0x10000u;
 
-/// Ropes that can hold up the masts, and groups of them that are solved together. Some of the last
-/// groups can be empty.
+/// Maximum number of supporting ropes and number of passes for solving ropes and joints.
+/// Unused passes are empty.
 public const most_ropes = 96u;
 public const pass_count = 24u;
 
@@ -55,7 +56,7 @@ public const whole = 0u;
 public const limp = 1u;
 public const torn = 2u;
 
-/// How often the sails and spars pass forces to each other in each frame.
+/// Number of times the sails and spars exchange forces per frame.
 public const exchanges = 2u;
 
 public const earth_gravity = vec3f(0.0, -9.81, 0.0);
@@ -63,75 +64,75 @@ public const earth_gravity = vec3f(0.0, -9.81, 0.0);
 /// Density of sea water in kilograms per cubic metre.
 public const sea_density = 1025.0;
 
-/// The hull and her crew.
+/// Hull motion, steering, sail settings and rope damage.
 public struct Ship {
-    /// The hull now and at the end of the previous frame, in the scene.
+    /// Current and previous hull states in scene coordinates.
     now: RigidState_3d,
     before: RigidState_3d,
-    /// Load of the sails and spars on the hull over the previous frame, in her own axes. This is
-    /// the load times the frame's length: an impulse in newton seconds, and in newton metre
-    /// seconds for the turning part.
+    /// Impulse from the rig over the frame, in ship axes. Multiply force and torque by the
+    /// time they act to get linear impulse in N s and angular impulse in N m s. The hull uses
+    /// these in the next frame.
     rig_load: RigidLoad_3d,
     /// Direction the crew tries to steer, in radians about the y axis from +z towards +x.
     course: f32,
-    /// Angle of the rudder in radians. Positive values turn the bow to port.
+    /// Rudder angle in radians. Positive values steer to port when moving forward.
     rudder: f32,
-    /// 1 while the crew has set the staysails for wind from port and -1 for wind from starboard,
-    /// at the end of this frame and at its start. It changes gradually while the sails move across.
+    /// Side setting for the triangular sails at the end and start of the frame. It moves
+    /// gradually between 1 for wind from port and -1 for wind from starboard.
     side: f32,
     old_side: f32,
-    /// Turn of each spar from the way it was modelled, in radians.
+    /// Rotation of each spar from its original angle, in radians.
     angles: array<f32, body_count>,
-    /// Share of each sail that is set, from nearly 0 for a furled sail to 1, at the end of this
-    /// frame and at its start. Use `hoisted_at` for the times between.
+    /// Fraction of each sail exposed at the end and start of the frame. Values range from just
+    /// above 0 to 1 (fully raised). Use `hoisted_at` between those times.
     hoisted: array<f32, sheet_count>,
     old_hoisted: array<f32, sheet_count>,
-    /// How many of this frame's `exchanges` are done.
+    /// Number of completed force exchanges this frame.
     exchange: u32,
-    /// 1 for each rope in `tethers` that has parted, otherwise 0.
+    /// 1 for a broken rope in `tethers`, otherwise 0.
     parted: array<u32, most_ropes>,
 }
 
-/// A spar, with its pose, velocity and spin in the ship's axes.
+/// Motion and properties of a spar, rudder or wheel in ship coordinates.
 public struct Body {
     now: RigidState_3d,
     before: RigidState_3d,
     mass: RigidBody_3d,
-    /// 1 for a yard of the fore mast, 2 for any other yard, 3 for the gaff or the boom, 4 for the
-    /// rudder or the wheel, and 5 for a part of a mast or a sprit at the bow, which bend. 0 for the
-    /// yard below the bowsprit, which never turns.
+    /// Yard types are 0 for the fixed yard below the bowsprit, 1 for the front mast's yards
+    /// and 2 for the other movable yards. Use 3 for the gaff or boom, 4 for the rudder or
+    /// wheel and 5 for flexible mast sections and bow spars.
     kind: u32,
-    /// Angle in radians that a yard, the gaff or the boom was modelled at.
+    /// Original angle of the yard, gaff or boom in radians.
     turned: f32,
-    /// What makes the joint go limp: a bend in radians for kind 5, and a torque in newton metres
-    /// for the other spars.
+    /// Threshold for a joint to go limp. Use bend in radians for kind 5 and torque in N m for
+    /// other spars.
     snap: f32,
     /// Force in newtons that tears off a limp joint.
     tear: f32,
-    /// Ends of the rod that stands for the spar in collisions, in the spar's own axes, and its
-    /// radius. For kind 5, the first end is the one at the joint. For the rudder and the wheel, `end`
-    /// is their axis.
+    /// Endpoints and radius of the rod used for collisions, in the spar's own coordinates. For
+    /// kind 5 the rod starts at the joint. For the rudder and wheel, `end` gives the rotation
+    /// axis.
     start: vec3f,
     radius: f32,
     end: vec3f,
-    /// State of the joint that holds the spar: `whole`, `limp` or `torn`.
+    /// Joint condition (`whole`, `limp` or `torn`).
     broken: u32,
-    /// Push of the sails that lie against the spar or its ropes, in the ship's axes.
+    /// Force and torque from sails pressing against the spar or its ropes, in ship axes.
     press: RigidLoad_3d,
-    /// Force and torque in the joint, averaged over a short time.
+    /// Smoothed magnitudes of joint force and torque.
     strain: vec2f,
     /// The body that the joint fixes the spar to, or `hull_body`.
     below: u32,
-    /// Mass of the sails fastened to the spar, as a multiple of its own.
+    /// Total attached sail mass divided by spar mass.
     canvas: f32,
-    /// Where the spar's centre is on the ship as she was built, in the ship's axes.
+    /// Original position of the spar's centre in ship coordinates.
     home: vec3f,
 }
 
 /// One sail or flag.
 public struct Sheet {
     cut: ClothCut,
-    /// Positions in the cloth buffer count from here, in the ship's axes.
+    /// Cloth point positions are relative to this origin in ship coordinates.
     origin: vec3f,
     columns: u32,
     rows: u32,
@@ -139,7 +140,7 @@ public struct Sheet {
     pin_count: u32,
     /// Mass in kilograms per square metre.
     weight: f32,
-    /// Bend compliance of the cloth.
+    /// How easily the cloth bends. Higher values allow more bending.
     bend: f32,
     /// Texture layer.
     layer: u32,
@@ -147,8 +148,8 @@ public struct Sheet {
     kind: u32,
     /// Average distance in metres between neighbouring points.
     spacing: f32,
-    /// Index in `solid_ropes` of the rope that the sail slides on, or `hull_body`. The sail does not
-    /// collide with it.
+    /// Index in `solid_ropes` of the rope the sail slides along, or `hull_body` if none. Skip
+    /// collisions with this rope.
     stay: u32,
 }
 
@@ -158,21 +159,21 @@ public struct SolidRope {
     start_body: u32,
     end: vec3f,
     end_body: u32,
-    /// Index in `tethers` of the rope that does its work of holding up a mast. That one can stand
-    /// for several side by side.
+    /// Index of the supporting rope in `tethers`. One simulated rope can represent several
+    /// parallel ropes.
     tether: u32,
 }
 
 /// One point of a sail or flag.
 public struct ClothPoint {
     position: vec3f,
-    /// Index of what holds this point, or `hull_body` if it moves freely.
+    /// Attachment index in `pins`, or `hull_body` for a free point.
     pin: u32,
     velocity: vec3f,
-    /// What this point lies against: a spar's index, `spar_count` plus an index in `solid_ropes`,
-    /// or `hull_body` for nothing.
+    /// Last object touched. Use a spar index, `spar_count` plus a `solid_ropes` index, or
+    /// `hull_body` for no contact.
     touched: u32,
-    /// Push on it in newtons, along the ship's axes.
+    /// Average force the cloth exerts on contact, in newtons along the ship's axes.
     touch: vec3f,
 }
 
@@ -185,20 +186,19 @@ public struct Pin {
     share: f32,
     /// 1 to pass the pull to the hull instead of the bodies.
     load_hull: u32,
-    /// Distance in metres that the ropes holding this point give per newton. Zero for a point
-    /// laced straight to a yard.
+    /// Rope stretch in metres per newton. Zero attaches the point directly to a yard.
     give: f32,
     /// The pin that this point moves to when the crew takes the sail in.
     gathers_to: u32,
     sheet: u32,
     /// Pull in newtons that rips the sail off this point.
     strength: f32,
-    /// Index in `tethers` of the stay that carries this point, or `hull_body`. The sail comes loose
-    /// when the stay parts.
+    /// Supporting rope index in `tethers`, or `hull_body` if none. The point comes loose when
+    /// the rope breaks.
     stay: u32,
 }
 
-/// A point of a rope that is only drawn. It lies between its attachments as in `Pin`, moved by
+/// A point used to draw a rope. Interpolate between the attachments as in `Pin`, then add
 /// `offset`.
 public struct RopePoint {
     a_point: vec3f,
@@ -207,7 +207,8 @@ public struct RopePoint {
     b: u32,
     offset: vec3f,
     share: f32,
-    /// Index in `tethers` of the rope that does its work, or `hull_body`. Both part together.
+    /// Index of the matching simulated rope in `tethers`, or `hull_body` if none. Both break
+    /// together.
     tether: u32,
 }
 
@@ -217,7 +218,8 @@ public struct RopePoint {
 @group(0) @binding(3) var<storage, read_write> cloth_points: array<ClothPoint>;
 @group(0) @binding(4) var<storage, read> sheets: array<Sheet>;
 @group(0) @binding(5) var<storage, read> pins: array<Pin>;
-/// Force on each pin in newtons, along the ship's axes, and 1 while it holds its sail.
+/// `xyz` gives the force on the pin in newtons along the ship's axes. `w` is 1 while the pin
+/// holds.
 @group(0) @binding(6) var<storage, read_write> pulls: array<vec4f>;
 @group(0) @binding(7) var<storage, read> joints: array<RiggingJoint>;
 @group(0) @binding(9) var<uniform> passes: array<RiggingPass, pass_count>;
@@ -227,8 +229,8 @@ public struct RopePoint {
 @group(0) @binding(13) var<storage, read> tethers: array<RiggingTether>;
 @group(0) @binding(14) var<storage, read> solid_ropes: array<SolidRope>;
 
-/// Returns how much of the frame has passed at the start of the current exchange, or at its end
-/// for `is_now`. After the last exchange, the result is 1 either way.
+/// Returns the fraction of the frame elapsed at the start of this exchange, or at the end if
+/// `is_now` is true. After all exchanges, both give 1.
 @must_use
 public fn frame_share(is_now: bool) -> f32 {
     return min(f32(ship.exchange + u32(is_now)) / f32(exchanges), 1.0);
@@ -240,14 +242,14 @@ public fn hoisted_at(sheet: u32, is_now: bool) -> f32 {
     return mix(ship.old_hoisted[sheet], ship.hoisted[sheet], frame_share(is_now));
 }
 
-/// Returns how the hull's motion in this frame feels on board.
+/// Returns the moving frame used to simulate objects on board the ship.
 @must_use
 public fn on_board() -> MovingFrame_3d {
     return moving_frame_3d(ship.before, ship.now, earth_gravity, scene.dt);
 }
 
-/// Returns where a point of the hull or of a spar is in the ship's axes, now or before the
-/// spars last moved.
+/// Returns an attachment's position in ship coordinates. Set `is_now` to false for its
+/// position before the spars last moved.
 @must_use
 public fn mounted(body: u32, point: vec3f, is_now: bool) -> vec3f {
     if body == mirrored_hull {
@@ -262,7 +264,7 @@ public fn mounted(body: u32, point: vec3f, is_now: bool) -> vec3f {
     return rigid_point_position_3d(bodies[body].before.pose, point);
 }
 
-/// Returns where a held point of a fully set sail belongs, in the ship's axes.
+/// Returns the attachment position in ship coordinates for a fully raised sail.
 @must_use
 public fn pin_place(pin: Pin, is_now: bool) -> vec3f {
     return mix(mounted(pin.a, pin.a_point, is_now), mounted(pin.b, pin.b_point, is_now), pin.share);

@@ -51,8 +51,8 @@ export async function loadConstants() {
 
 export const limit = (value, low, high) => Math.min(Math.max(value, low), high);
 
-// Turn the camera by dragging. In an embedded demo the wheel scrolls the page. Changes `look`,
-// with its angles in radians and its distance in metres.
+// Drag to rotate the camera and use the wheel to zoom. In embedded demos the wheel scrolls the
+// page. Store angles in radians and distance in metres in `look`.
 export function orbit(canvas, look, { nearest, furthest, lowest }) {
   canvas.addEventListener('pointerdown', (event) => canvas.setPointerCapture(event.pointerId));
   canvas.addEventListener('pointermove', (event) => {
@@ -67,8 +67,8 @@ export function orbit(canvas, look, { nearest, furthest, lowest }) {
   }, { passive: false });
 }
 
-// Return a function that fits the canvas to the window and gives the colour and depth textures
-// to draw into, with `sampleCount` samples per pixel.
+// Return a function that sizes the canvas to its displayed area and returns colour and depth
+// textures with `sampleCount` samples per pixel. Reuse them until the size changes.
 export function drawingTargets(device, canvas, format, sampleCount) {
   let targets;
   return () => {
@@ -90,9 +90,9 @@ export function drawingTargets(device, canvas, format, sampleCount) {
   };
 }
 
-// Call `draw(dt)` for every frame while the canvas is in view, with the seconds since the last
-// one. Show the frame rate and the times of the passes about twice per second. If `draw` throws,
-// show the error and stop.
+// Call `draw(dt)` while the canvas is visible. Clamp elapsed seconds to the range from 0.001
+// to `longestStep`. Update frame rate and GPU timings about twice per second. If drawing
+// throws an error, display it and stop.
 export function runFrames({ canvas, device, isLost, timer, longestStep, draw }) {
   let isFirst = true;
   let last = performance.now();
@@ -139,7 +139,7 @@ export function runFrames({ canvas, device, isLost, timer, longestStep, draw }) 
   requestAnimationFrame(tick);
 }
 
-// Show a page's failure in place of the spinner.
+// Remove the spinner and display the first error.
 export function showFailure(error) {
   loading.remove();
   message.textContent ||= error.message;

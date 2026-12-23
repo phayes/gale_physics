@@ -46,7 +46,7 @@ fn speed_ahead() -> f32 {
     return dot(hulls[0].velocity.xz, heading());
 }
 
-// Returns the distances to port and ahead of the ship's centre.
+// Return the offsets in metres from the ship's centre towards port (left) and the bow.
 fn level_with_ship(place: vec2f) -> vec2f {
     let bow = heading();
     let offset = place - hulls[0].pose.position.xz;
@@ -55,14 +55,14 @@ fn level_with_ship(place: vec2f) -> vec2f {
 
 @fragment
 fn paint_water(point: WaterPoint) -> @location(0) vec4f {
-    // Hide the water inside the ship. Beside her, the hull hides part of the reflected sky.
+    // Hide water inside the hull and reduce sky reflections beside it.
     let hull = hulls[0];
     let beside = quat_rotate(quat_conjugate(hull.pose.orientation), point.position - hull.pose.position);
     let gap = max(hull_gap(beside), 0.0);
     let speed = speed_ahead();
     let churned = 0.9 * exp(-gap / 0.6) * saturate(speed / 4.0);
 
-    // Turn the slopes of her waves from the ship's directions to the scene's.
+    // Rotate the wake slopes from ship axes to scene axes.
     let level = level_with_ship(point.position.xz);
     let step = 0.15;
     let to_port = wake_height(level.x + step, level.y, speed) - wake_height(level.x - step, level.y, speed);

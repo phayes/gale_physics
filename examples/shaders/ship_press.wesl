@@ -1,4 +1,4 @@
-//! Add up how hard the sails press on the spars and ropes that they lie against.
+//! Sum the forces and torques that sails exert against poles and ropes.
 
 public import workgroup::context::WORKGROUP_SIZE;
 import gale_physics::dynamics::rigid_body::{RigidLoad_3d, rigid_force_at_3d, rigid_load_add_3d};
@@ -21,8 +21,9 @@ import package::ship_state::{
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_report_exhaustion;
 
-// Returns the load on a spar about its `centre` when a sail pushes on a rod at `place`. Use
-// `spar_count` for the hull. A rope passes the push on at its two ends, more at the nearer one.
+// Return the force and torque about `centre` from a sail pressing at `place`. Set `holder` to
+// the spar index or `spar_count` for the hull. A rope transfers more of the force to the
+// nearer end.
 fn press_load(touched: u32, place: vec3f, force: vec3f, holder: u32, centre: vec3f) -> RigidLoad_3d {
     var load = RigidLoad_3d();
     if touched < spar_count {
@@ -55,7 +56,7 @@ fn press_spar(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 
     var load = RigidLoad_3d();
     for (var point = ctx.index; point < arrayLength(&cloth_points); point += WORKGROUP_SIZE) {
-        // Few points touch anything, so read the rest of a point only when it does.
+        // Skip the remaining point data unless the cloth touches a spar or rope.
         let touched = cloth_points[point].touched;
         if touched != hull_body {
             let place = sheets[point / sheet_points].origin + cloth_points[point].position;

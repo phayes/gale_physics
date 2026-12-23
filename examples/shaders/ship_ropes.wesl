@@ -1,4 +1,4 @@
-//! Find where every rope of the ship runs, for drawing.
+//! Position the ship's ropes for drawing, including the loose ends of broken ropes.
 
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
 import package::ship_state::{
@@ -19,7 +19,8 @@ import package::ship_state::{
     torn
 };
 
-// Returns the place of a rope's end in the ship's axes, on the hull, a spar or a sail.
+// Return the rope attachment's position in ship coordinates. It can move with the hull, a spar
+// or a sail.
 fn held(body: u32, point: vec3f) -> vec3f {
     if body >= first_cloth_body && body < mirrored_hull {
         let index = body - first_cloth_body;
@@ -41,8 +42,8 @@ fn place_ropes(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
 
-    // Let each half stream in the wind from its own end. In a storm it lies almost level, and it
-    // whips up and down.
+    // Keep each half attached at one end. Strong winds lift the loose ends and whip them up
+    // and down.
     let is_second = rope.share > 0.5;
     let hanging = min(rope.share, 1.0 - rope.share) * min(distance(start, end), 24.0);
     let felt = scene.wind - ship.now.velocity.xz;
@@ -53,7 +54,7 @@ fn place_ropes(@builtin(global_invocation_id) id: vec3u) {
     rope_places[id.x] = vec4f(place, select(1.0, 2.0, is_second));
 }
 
-// A rope that is only drawn parts when a spar that it is made fast to comes off.
+// A rope with no simulated tension breaks when either supporting spar tears free.
 fn has_parted(rope: RopePoint) -> bool {
     if rope.tether != hull_body {
         return ship.parted[rope.tether] == 1u;

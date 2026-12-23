@@ -1,14 +1,14 @@
-//! Draw the hull, the spars, the guns and the small parts of the rigging.
+//! Draw the hull, the poles supporting the sails, the guns and the small rigging parts.
 
 import gale_physics::dynamics::rigid_body::rigid_point_position_3d;
 import nibe_gpu::transforms::quaternion::quat_rotate;
 import package::ship_look::{Surface, bumped, in_scene, lit, repeating, shadow_clip, turned_to_scene, view};
 import package::ship_state::{Body, ClothPoint, Sheet, body_count, first_cloth_body, hull_body, sheet_points};
 
-// One copy of a part. Fixed parts and spars share a single copy, and say in each vertex which
-// body carries it.
+// One instance of a model part. Fixed parts and spars share one instance. Each vertex
+// identifies the body it moves with.
 struct Copy {
-    // The rows of a matrix that scales, turns and moves the part.
+    // Rows of the matrix that scales, rotates and positions the part.
     rows: mat3x4f,
     body: u32,
 }
@@ -29,7 +29,7 @@ const lantern_layer = 16u;
 struct Corner {
     @location(0) place: vec4f,
     @location(1) normal: vec4f,
-    // The texture layer, the shade in corners and hollows, and the body.
+    // Texture layer, amount of shade in recesses and body index.
     @location(2) look: vec4u,
     @location(3) uv: vec2f,
 }

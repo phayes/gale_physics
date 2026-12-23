@@ -1,4 +1,4 @@
-// The sea that the ocean and ship pages share: its waves, its foam and how to draw it.
+// Simulate waves and foam and draw the sea for both the ocean and ship demos.
 
 import { loadShader } from './common.js';
 
@@ -15,7 +15,7 @@ const PATCH_CELLS = 8;
 const RINGS = 12;
 const PATCHES = RINGS * 16 * 16;
 
-// Return the triangles of one square patch, as indices into its rows of points.
+// Return triangle indices for a square patch whose vertices are stored row by row.
 function patchIndices() {
   const row = PATCH_CELLS + 1;
   const indices = [];
@@ -39,7 +39,7 @@ export function bindGroup(device, layout, resources) {
   });
 }
 
-// Return a function that starts a compute pipeline from one entry point of a shader.
+// Return a function that creates a compute pipeline for a shader entry point.
 export function computeMaker(device) {
   return (module, entryPoint, layout = 'auto', constants = {}) => device.createComputePipelineAsync({
     label: entryPoint,
@@ -48,9 +48,8 @@ export function computeMaker(device) {
   });
 }
 
-// Create the waves and foam. The two halves of `displacements`, `foam` and each list of bind
-// groups take turns, so that a frame can read what the previous one wrote. `now` says which
-// half belongs to this frame.
+// Keep two sets of wave displacements, foam textures and bind groups. Alternate `now` between
+// 0 and 1 to write the current frame while reading the previous one.
 export async function createSea(device, constants, sceneBuffer) {
   const compute = computeMaker(device);
   const [waves, shrink] = await Promise.all(['ocean_waves', 'ocean_shrink'].map((name) => loadShader(device, name)));
@@ -77,7 +76,7 @@ export async function createSea(device, constants, sceneBuffer) {
   const starts = storage('starts', TILES * POINTS * POINTS * 16);
   const sums = storage('sums', TILES * POINTS * POINTS * 32);
 
-  // Give each surface texture a chain of smaller copies down to one texel per tile.
+  // Build smaller versions of each surface texture down to one pixel per tile.
   const levels = Math.log2(POINTS) + 1;
   const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
   const surfaceTexture = (label, format) => device.createTexture({ label, size: [POINTS, POINTS, TILES], format, mipLevelCount: levels, usage });
@@ -115,8 +114,8 @@ export async function createSea(device, constants, sceneBuffer) {
   const indexBuffer = device.createBuffer({ label: 'patch', size: indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(indexBuffer, 0, indices);
 
-  // Both drawing stages share these bindings. The shader interpolates the 32-bit
-  // displacement samples itself. Give the entries that follow them.
+  // Vertex and fragment shaders share these bindings. The shader interpolates 32-bit
+  // displacement samples itself. Append any extra bindings in `more`.
   const drawLayout = (more) => device.createBindGroupLayout({
     entries: [
       { buffer: { type: 'uniform' } },
@@ -138,7 +137,8 @@ export async function createSea(device, constants, sceneBuffer) {
     repeating,
     drawLayout,
 
-    // Move the waves to the scene's time. `run` dispatches one pipeline.
+    // Update the waves for the current simulation time. Each call to `run` dispatches one
+    // pipeline.
     makeWaves(run, now, windChanges) {
       if (windChanges) run(startWaves, wavesGroups[now], POINTS / 8, POINTS / 8, TILES);
       run(addRows, wavesGroups[now], POINTS, TILES);

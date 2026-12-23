@@ -14,21 +14,21 @@ const SAMPLES = 4;
 const MAX_FRAME_DT = 1 / 30;
 const SHADOW_SIZE = 2048;
 
-// Match `ship_state.wesl`. The sails and spars exchange forces this often in each frame.
+// Number of force exchanges per frame between sails and spars. Match `ship_state.wesl`.
 const EXCHANGES = 2;
 const SPARS = 26;
 const SHIP_BYTES = 880;
 const FIRST_SET = 72;
 const LAST_SET = 120;
 
-// Vertices for the cells of the largest sail.
+// Vertex count for drawing the largest sail grid.
 const SHEET_VERTICES = 22 * 21 * 6;
 
 // Starting speed in m/s and course in radians, about the y axis from +z towards +x.
 const START_SPEED = 4;
 const COURSE = 0;
 
-// Load the ship's buffers and say where each lies in the file.
+// Decompress the ship data and use the offsets in `ship.json` to read each named buffer.
 async function loadShip() {
   const [info, packed] = await Promise.all([fetch('ship/ship.json'), fetch('ship/ship.bin.gz')]);
   if (!info.ok || !packed.ok) fail('The files of the ship are missing from demo/ship/.');
@@ -38,7 +38,7 @@ async function loadShip() {
   return { sections, draws, layers, section };
 }
 
-// Load the pictures and pack them into texture layers with smaller copies.
+// Load the images and build texture layers at progressively smaller sizes for distant views.
 async function loadTextures(device, layers) {
   const compute = computeMaker(device);
   const module = await loadShader(device, 'ship_textures');
@@ -94,7 +94,7 @@ async function loadTextures(device, layers) {
     hullColours: await pack('pack_colours', colours('hull'), [4096, 2048, 1], 1),
     hullSurfaces: await pack('pack_surfaces', surfaces('hull'), [2048, 1024, 1], 1),
 
-    // Cloth has no roughness picture. The shader ignores that channel.
+    // The cloth shader ignores roughness, so cloth needs no roughness map.
     clothColours: await pack('pack_colours', colours('cloth', 'cloth_colour'), [1024, 1024, layers.cloth], 3),
   };
   device.queue.submit([encoder.finish()]);
@@ -144,7 +144,7 @@ async function main() {
   const waters = buffer('waters', count('hull_parts') * 64, STORAGE);
   const missing = buffer('missing', 4, STORAGE);
 
-  // Put the ship back to where and how she was modelled, already under way.
+  // Restore the original rig and sails and start the ship moving along its initial course.
   function resetShip() {
     device.queue.writeBuffer(stored.bodies, 0, ship.section('bodies'));
     device.queue.writeBuffer(stored.cloth, 0, ship.section('cloth'));
@@ -175,7 +175,7 @@ async function main() {
     ].map((entry, binding) => ({ binding, visibility: fragmentStage, ...entry })),
   });
 
-  // Give the numbers of the storage buffers that a shader reads besides the scene.
+  // Pass the binding numbers for read-only storage buffers. Binding 0 holds the scene.
   const storageLayout = (bindings) => device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: vertexStage | fragmentStage, buffer: { type: 'uniform' } },
@@ -239,8 +239,7 @@ async function main() {
     shadow(lines, linesLayout, 'line_shadow'),
   ]);
 
-  // Select bind group `now` to write this frame's results while keeping the previous frame's
-  // sea available.
+  // Use `now` to select this frame's textures and keep the previous waves and foam available.
   const { displacements, slopes, details, repeating } = sea;
   const group = (pipeline, resources) => bindGroup(device, pipeline.getBindGroupLayout(0), resources);
   const at = (binding, use) => ({ at: binding, use });
@@ -310,7 +309,7 @@ async function main() {
   };
   controls.addEventListener('input', showSettings);
 
-  // Whoever takes the wheel sends the helmsman away.
+  // Moving the rudder control turns off automatic steering.
   controls.rudder.addEventListener('input', () => { controls.hold.checked = false; });
   showSettings();
   // Start further away in a narrow window, so that the whole ship fits.
@@ -326,8 +325,8 @@ async function main() {
   const cloudDrift = [0, 0];
   let time = 0;
 
-  // Ease the wind towards the sliders, so the sea builds up instead of jumping. Return true
-  // while it changes.
+  // Change wind speed and direction gradually so the waves build smoothly. Return true if the
+  // wind needed adjustment this frame.
   function moveWind(dt) {
     const speed = Number(controls.wind.value);
     let turning = turn(Number(controls.direction.value)) - wind.direction;
@@ -340,8 +339,8 @@ async function main() {
   }
 
   function writeScene(dt, frame) {
-    // The slider tells where the wind comes from, clockwise from ahead of the ship's first
-    // course. Seen from above, +x lies to the left of +z.
+    // The slider measures where wind comes from, clockwise from the initial heading (+z).
+    // Convert to the direction it blows towards, with +x to the left of +z.
     const toward = [wind.speed * Math.sin(wind.direction), -wind.speed * Math.cos(wind.direction)];
     cloudDrift[0] += 0.0012 * toward[0] * dt;
     cloudDrift[1] += 0.0012 * toward[1] * dt;
@@ -373,7 +372,7 @@ async function main() {
   controls.restart.addEventListener('click', () => {
     frame = 0;
 
-    // Start in the wind that the sliders show. The last of a gale could wreck the new ship.
+    // Apply the selected wind immediately so a previous storm cannot damage the new ship.
     wind.speed = Number(controls.wind.value);
     wind.direction = turn(Number(controls.direction.value));
   });
@@ -406,7 +405,7 @@ async function main() {
     run(stepFoam, foamGroups[now], ...sea.foamGroups);
     physics.end();
 
-    // Draw the ship as the sun sees her. Nearer the sun means a greater depth.
+    // Draw the shadow map from the sun's viewpoint. Larger depth values are closer to the sun.
     const shade = encoder.beginRenderPass({
       colorAttachments: [],
       depthStencilAttachment: { view: shadowMap, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },

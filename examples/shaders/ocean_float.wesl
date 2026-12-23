@@ -43,7 +43,7 @@ const longest_step = 1.0 / 120.0;
 // Estimate water height and velocity at a fixed position. `share` runs from 0 in the previous
 // frame to 1 in the current frame. Smooth ripples shorter than about twice `spacing` metres.
 fn water_at(place: vec2f, spacing: f32, share: f32) -> FloatingWater {
-    // The first frame has no earlier sea.
+    // Use the same wave positions twice on the first frame so water velocity starts at zero.
     if scene.frame == 0u {
         return water_between(new_displacement, new_displacement, place, spacing, 1.0, scene.dt);
     }

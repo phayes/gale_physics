@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/gale_physics/blob/master/shaders/collision/contact.wesl)
 
-Let round particles bounce off surfaces and slow their sliding with friction. Stop rigid
-bodies at surfaces with `contact_project_rigid_3d`.
+Let round particles bounce off surfaces and use friction to slow their slide.
+For objects that can also turn, such as a rolling ball or a tipping crate, use
+`contact_project_rigid_3d`. It handles friction without adding a bounce.
 
 Move the particle, sample the surface at its new centre, then resolve contact. Draw
 the particle before moving it again to avoid introducing another overlap.
@@ -77,14 +78,15 @@ public struct RigidContact_3d {
 }
 ```
 
-A rigid body after contact at one point, and the push that the surface gave it.
+Result of resolving one contact between a rigid body and a surface.
 
-- `state` The body after contact.
+- `state` Updated pose, velocity and spin.
 
-- `offset` Where the push acts, measured from the centre of mass along the scene's axes.
+- `offset` Vector from the original centre of mass to the point of contact, in scene coordinates.
 
-- `push` Push on the body along the scene's axes, in mass times length. It is zero without contact.
-  Divide by the square of the step length for the force. The surface feels the opposite.
+- `push` Push on the body in scene coordinates, in units of mass times length. It is zero
+  without contact and excludes corrections for earlier overlap. Divide by `dt * dt`
+  for the force on the body. The surface feels the opposite force.
 
 ## Functions
 
@@ -274,33 +276,34 @@ public fn contact_project_rigid_3d(
 ) -> RigidContact_3d
 ```
 
-Stops one point of a rigid body at a surface, with friction and without a bounce. The push
-also turns the body, so a falling log lands on one end and then drops flat.
+Corrects a rigid body's motion where it meets a surface. Friction resists sliding and a
+push off centre can turn the body. There is no bounce.
 
-Give a body a small sphere at each place that can touch something: one at each end of a log,
-or one at each corner of a crate. Move the body with
-`gale_physics::dynamics::rigid_body::rigid_step_3d`, then call this for each sphere in turn.
-Sample the surface again for each one, because the previous contact moved the body.
+Place a small sphere wherever the body can touch the surface, for example at each end of a
+log. Advance the body with `gale_physics::dynamics::rigid_body::rigid_step_3d`. Then call
+this function once per sphere. Use the returned `state` to sample the surface for the next
+sphere.
 
-- `state` is the body after this step's motion and any earlier corrections. Its velocity must
-  include those corrections, as `rigid_step_3d` and `rigid_shift_3d` ensure.
-- `point` is the centre of the sphere, measured from the centre of mass along the body's own
-  axes, and `radius` is its nonnegative radius.
-- Sample `surface` at `rigid_point_position_3d(state.pose, point)`. For a moving surface, use
-  its location at the end of the step.
-- `friction` is a nonnegative coefficient.
-- `max_correction` is a nonnegative length. It limits how much overlap from earlier steps you
-  can remove in one step.
-- `dt` is the length of the step in seconds and must be positive.
+- `body` supplies the mass and resistance to rotation. Use the same properties as in the
+  motion step.
+- Pass the latest `state`. Its velocity and spin must reflect earlier motion corrections
+  this step, as they do after `rigid_step_3d` and `rigid_shift_3d`.
+- `point` is the offset from the centre of mass to the sphere's centre in the body's axes.
+  Use a nonnegative `radius` in the same length units.
+- Sample `surface` at `rigid_point_position_3d(state.pose, point)`. For a moving surface,
+  use its position and velocity at the end of the step. Give a unit normal pointing
+  out of the surface, or zero if the direction is unknown.
+- `friction` is a nonnegative coefficient. It limits the sideways push to this multiple of
+  the push perpendicular to the surface. Zero allows free sliding.
+- `max_correction` is the maximum depth of earlier overlap to correct per call. Use a
+  nonnegative length.
+- `dt` is the positive step duration in seconds.
 
-The body stays as it is without overlap, with a zero normal or with a zero inverse mass.
-Removing overlap from earlier steps moves the body without changing its velocity, so a body
-that starts inside an object is not launched out of it. A body that reaches the surface partway
-through a step keeps some of its speed towards it until the next step.
+The state stays unchanged if the sphere is clear of the surface, the surface normal is zero
+or the body has zero inverse mass. Correcting earlier overlap changes only the pose, so a
+body that starts inside the surface gains no speed from that correction. A body that lands
+partway through a step may keep some inward speed until the next step.
 
-Friction acts against sliding, with at most `friction` times the push along the normal. It
-holds a body still on a slope that isn't too steep for it.
-
-Several contacts on one body share its weight only roughly within a step, and a contact
-can move one that was already resolved. Shorter steps reduce both errors. Two moving bodies
-can't push each other this way.
+One contact can disturb another, and several contacts may share the weight unevenly.
+Shorter steps help. Only the body responds, so use this for surfaces whose motion the body
+cannot change.

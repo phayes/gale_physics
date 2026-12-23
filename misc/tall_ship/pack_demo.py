@@ -1,14 +1,15 @@
-"""Pack the ship for the web demo.
+"""Build the tall ship demo assets in `demo/ship/`.
 
     python3 misc/tall_ship/pack_demo.py [FOLDER] [--no-textures]
 
-Reads `gale.glb` and `ship.json` from FOLDER, or from beside this script, and writes `demo/ship/`: one file of
-buffers that the demo copies straight to the GPU, a JSON file that says what each buffer
-holds, and the textures. Needs NumPy and Pillow.
+Install NumPy and Pillow first. Put `gale.glb` and `ship.json` in FOLDER or
+beside this script. The script writes the GPU buffers to `ship.bin.gz` and
+their layout and drawing information to `ship.json`. Use `--no-textures`
+to leave existing WebP images untouched.
 
-Positions in the buffers are in metres from the ship's centre of mass, with +X to port, +Y up
-and +Z towards the bow. The parts of each spar are in the spar's own axes, measured from its
-own centre of mass.
+Measure positions in metres from the ship's centre of mass. +X points to
+port (left when facing the bow), +Y up and +Z towards the bow. Parts attached
+to a spar use that spar's axes and centre of mass.
 """
 
 import gzip
@@ -24,7 +25,8 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent.parent / "demo" / "ship"
 
-# Match `ship_state.wesl`. Other numbers from `CLOTH` up stand for a point of a sail.
+# Match the body IDs in `ship_state.wesl`. IDs from `CLOTH` up to but excluding `HULL_MIRRORED`
+# identify cloth points.
 HULL = 0xFFFFFFFF
 HULL_MIRRORED = 0xFFFFFFFE
 CLOTH = 0x10000
@@ -37,21 +39,23 @@ MOST_ROPES, PASSES = 96, 24
 MOST_RODS = 8 * 32
 
 PINE_DENSITY = 600.0
-# Moment of inertia of a spar about its length, as a share of the one across it.
+# Set resistance to spinning around a spar's length as a fraction of its resistance to turning
+# end over end.
 LEAST_ROLL = 0.03
 PINE_STIFFNESS = 1e10
 PINE_BREAKING_STRETCH = 0.007
-# Newtons per square metre of a spar's radius squared. A limp joint tears off above these. The one
-# for twisting counts per metre of the yard's length and makes its joint go limp.
+# Multiply mast or yard strength in N/m² by radius squared to get the force that tears a
+# damaged joint free. For the torque limit, multiply the twist coefficient by radius squared
+# and yard length, then add `LEAST_TWIST`.
 MAST_STRENGTH = 1.5e7
 YARD_STRENGTH = 5e6
 YARD_TWIST_STRENGTH = 2e5
-# Newton metres that even the smallest yard withstands.
+# Base torque limit in N m for a yard joint.
 LEAST_TWIST = 8e3
-# Newtons that rip a sail off one of its ropes or lacings.
+# Force in newtons that tears a sail free at one attachment.
 SAIL_STRENGTH = 4.5e4
-# Newtons per square metre. Tarred standing ropes are set up hard and stretch less than the
-# ropes that run through blocks.
+# Rope stiffness in N/m². Stays support the masts and stretch less than ropes that run through
+# pulleys.
 ROPE_STIFFNESS = 6e8
 STAY_STIFFNESS = 1.5e9
 
@@ -65,10 +69,11 @@ BODIES = MASTS + ["Bowsprit", "Jibboom"] + YARDS + ["Yard_Spritsail", "Gaff_Span
 BODY = {name: i for i, name in enumerate(BODIES)}
 assert len(BODIES) == RUDDER
 
-# How the crew takes in each kind of sheet, matching `ship_state.wesl`.
+# Sail and flag types in the order used by `ship_state.wesl` to decide how each folds.
 KINDS = ["flag", "square", "triangular", "gaff"]
 
-# Height in the ship's axes where the deck holds each lower mast.
+# Height in metres where the deck supports each lower mast, before shifting the origin to the
+# centre of mass.
 PARTNERS = {"Fore": 8.0, "Main": 7.0, "Mizzen": 9.0}
 
 
@@ -101,7 +106,7 @@ class Model:
         return Image.open(io.BytesIO(self.view(source["bufferView"]))).convert("RGB")
 
     def matrix(self, name):
-        """Return the rotation and scale, and the position of a node on the ship."""
+        """Return the node's combined rotation and scale matrix and its translation."""
         node = self.nodes[name]
         turn = rotation(node.get("rotation", [0, 0, 0, 1])) * np.array(node.get("scale", [1, 1, 1]))
         return turn, np.array(node.get("translation", [0, 0, 0]), float)
@@ -139,7 +144,11 @@ def quaternion(m):
 # ---- Spars ----
 
 class Spar:
-    """A stiff mast section or yard. `axes` holds its own axes as columns, with x along it."""
+    """A rigid pole such as a mast section or yard.
+
+    The columns of `axes` give the local directions in ship coordinates.
+    A yard runs along local x, a mast along y and other spars along z.
+    """
 
     def __init__(self, model, name, origin):
         turn, place = model.matrix(name)
@@ -148,8 +157,8 @@ class Spar:
         near = points.mean(0)
         corners = np.concatenate([p[t] for p, t in solids]) - near
 
-        # Add up the tetrahedra between the origin and each triangle to get the mass, the
-        # centre and the second moments of the solid.
+        # Treat each mesh triangle and the origin as a tetrahedron. Sum their contributions to
+        # the spar's mass, centre of mass and resistance to rotation.
         a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
         volumes = np.einsum("ij,ij->i", a, np.cross(b, c)) / 6
         volume = volumes.sum()
@@ -160,8 +169,8 @@ class Spar:
         spread = PINE_DENSITY * (moments - volume * np.outer(self.centre, self.centre))
         self.centre += near
 
-        # The length runs along the direction of the largest spread. Masts and sprits stay
-        # upright in the ship's axes, and yards turn about the vertical.
+        # Find the longest axis from the spread of the vertices. Keep mast axes aligned with
+        # the ship and project each yard's long axis onto the horizontal plane.
         _, vectors = np.linalg.eigh(spread)
         along = vectors[:, 2]
         if name.startswith("Mast"):
@@ -181,9 +190,8 @@ class Spar:
         self.length = np.ptp((points - self.centre) @ along)
         self.radius = np.sqrt(volume / (np.pi * self.length))
 
-        # A broken spar hangs from ropes that pull beside its middle. One this thin would spin about
-        # its length thousands of times a minute, too fast for the solver. Count the ropes and
-        # fittings around it generously to slow that down.
+        # Ropes pulling off-centre can spin a broken spar too fast for the simulation. Allow
+        # for the mass of surrounding fittings by increasing its resistance to rolling.
         own = self.axes.T @ spread @ self.axes
         self.inertia = np.trace(own) - np.diag(own)
         self.inertia[self.inertia.argmin()] = LEAST_ROLL * self.inertia.max()
@@ -195,8 +203,10 @@ class Spar:
 # ---- Attachments ----
 
 def add_backstays(ropes):
-    """Add the backstays that the model leaves out. Without them, the wind bends the highest
-    masts far over. They run from the ship's sides to where the stays meet those masts."""
+    """Add the missing ropes that brace the upper masts against the wind.
+
+    These backstays run from the sides of the ship to the upper masts.
+    """
     named = {rope["object"]: rope for rope in ropes}
     for mast, last, part_names in (("Fore", 1, ("Topgallant", "Royal")), ("Main", 3, ("Royal",)), ("Mizzen", 2, ("Topgallant", "Royal"))):
         for side, sign in (("Port", 1), ("Starboard", -1)):
@@ -228,8 +238,8 @@ class Ship:
         self.sheet_points = [self.reorder(sheet, sheet["points"]) for sheet in self.sheets]
         add_backstays(data["ropes"])
         self.ropes = {rope["object"]: rope for rope in data["ropes"]}
-        # The places in the buffers of each rope that holds up a mast and of each that sails collide
-        # with, filled in by `pack_tethers`.
+        # `pack_tethers` maps rope names to buffer indices for mast support and sail
+        # collisions.
         self.tethers, self.solid_ropes = {}, {}
         self.deadeye_bodies = {}
         for rope in data["ropes"]:
@@ -240,7 +250,7 @@ class Ship:
                 )
 
     def reorder(self, sheet, points):
-        """Put the points row by row and measure them from the centre of mass."""
+        """Return points in row order. Measure 3D positions from the ship's centre of mass."""
         columns, rows = sheet["grid"]
         points = np.array(points, float).reshape(columns, rows, -1).transpose(1, 0, 2).reshape(columns * rows, -1)
         return points - self.origin if points.shape[1] == 3 else points
@@ -266,7 +276,7 @@ class Ship:
         return HULL
 
     def mount(self, name, point):
-        """Return the attachment of a point on an object: a position and what carries it."""
+        """Return the local offset and ID of the body or cloth point carrying this attachment."""
         if name in self.sheet_index:
             sheet = self.sheet_index[name]
             gaps = np.linalg.norm(self.sheet_points[sheet] - point, axis=1)
@@ -279,7 +289,7 @@ class Ship:
 
 
 def order_passes(held):
-    """Group constraints so that no two in a pass share a body, as in `build_rigging.rs`."""
+    """Use each moving body at most once per pass, as in `examples/build_rigging.rs`."""
     held = [frozenset(body for body in bodies if body < CLOTH) for bodies in held]
     uses = {body: sum(body in bodies for bodies in held) for body in range(len(BODIES))}
     order = sorted(range(len(held)), key=lambda i: -max((uses[body] for body in held[i]), default=0))
@@ -314,7 +324,7 @@ def point_words(point, last):
 
 
 def canvas_on(ship, body):
-    """Return the mass of the sails and flags that a spar holds, whole ones even if it shares them."""
+    """Count the full mass in kg of each sail or flag attached to this spar, even if shared."""
     total = 0.0
     for index, sheet in enumerate(ship.sheets):
         columns, _ = sheet["grid"]
@@ -330,20 +340,20 @@ def canvas_on(ship, body):
 
 
 def sheet_weight(sheet):
-    """Return the mass per square metre. Flags are light, and sails are heavy canvas."""
+    """Return fabric mass in kg/m². Flags use lighter cloth than sails."""
     return 0.25 if sheet["kind"] == "flag" else 0.8
 
 
 def pack_bodies(pack, ship, joints):
     out = bytearray()
     for name, spar in zip(BODIES, ship.spars):
-        # Say how this spar moves: 1 for the yards of the fore mast, 2 for other yards, 3 for the
-        # gaff and boom and 5 for a part of a mast or a sprit, which bend.
+        # Match the movement types in `Body` in `ship_state.wesl`. The yard below the bowsprit
+        # keeps the default type 0.
         kind, modelled = 0, 0.0
         snap = LEAST_TWIST + YARD_TWIST_STRENGTH * spar.length * spar.radius**2
         tear = YARD_STRENGTH * spar.radius**2
         if name not in YARDS:
-            # These fittings also hold the spar level.
+            # Allow more torque for fittings that also keep the spar level.
             snap *= 4
         if name in YARDS:
             kind = 1 if "Fore" in name else 2
@@ -353,8 +363,8 @@ def pack_bodies(pack, ship, joints):
             aft = -spar.axes[:, 2]
             modelled = np.arctan2(-aft[0], -aft[2])
         elif not name.startswith("Yard"):
-            # Masts and sprits break where the wood stretches too far. Give the bend there as an
-            # angle at the joint, as in `pack_joints`.
+            # Convert the wood's breaking strain to the bend angle at the joint, using the same
+            # beam model as `join_spars`.
             kind = 5
             snap, tear = PINE_BREAKING_STRETCH * spar.length / (3 * spar.radius), MAST_STRENGTH * spar.radius**2
         out += 2 * (point_words(spar.centre, 0) + struct.pack("<4f", *spar.rest) + bytes(32))
@@ -372,7 +382,7 @@ def pack_bodies(pack, ship, joints):
         out += bytes(32) + struct.pack("<2fIf", 0.0, 0.0, below, canvas_on(ship, BODY[name]) / spar.mass)
         out += point_words(spar.centre, 0)
 
-    # The rudder and the wheel turn without mass.
+    # The rudder and wheel rotate for display without contributing mass.
     for name, axis in (("Rudder", [0.0, 0.9961, -0.0878]), ("Wheel", [0.0, 0.0, 1.0])):
         place = ship.model.matrix(name)[1] - ship.origin
         out += 2 * (point_words(place, 0) + struct.pack("<4f", 0, 0, 0, 1) + bytes(32)) + bytes(16)
@@ -382,15 +392,15 @@ def pack_bodies(pack, ship, joints):
 
 
 def join_spars(ship):
-    """Return the joints as the two parts, the place and how far the joint bends and twists."""
+    """Return each joint's two bodies, attachment position and flexibility in bending and twisting."""
     spars = ship.spars
     joints = []
 
     def join(a, b, point, bend, twist):
         joints.append((a, b, np.asarray(point, float), bend, twist))
 
-    # The mast sections overlap. Join each to the one below in the middle of the overlap.
-    # A stiff spar on a springy joint then leans as far as a beam bends under a push at its end.
+    # Join overlapping mast sections at the midpoint of the overlap. Let each joint bend enough
+    # to approximate a wooden beam loaded at its tip.
     def give(spar):
         return spar.length / (3 * PINE_STIFFNESS * np.pi * spar.radius**4 / 4)
 
@@ -414,7 +424,7 @@ def join_spars(ship):
     join(HULL, bowsprit, root, give(spars[bowsprit]), 1e-8)
     join(bowsprit, jibboom, overlap(bowsprit, jibboom), give(spars[jibboom]), 1e-6)
 
-    # Two ropes from the ends of each yard hold its angle. Work out how much they give.
+    # Estimate how far a yard can turn as the ropes at its two ends stretch.
     hinges = {hinge["object"]: np.array(hinge["pivot"]) - ship.origin for hinge in ship.data["hinges"]}
     parts = {"Course": "Lower", "Crossjack": "Lower", "Topsail": "Topmast", "Topgallant": "Topgallant", "Royal": "Topgallant"}
     for name in YARDS:
@@ -448,10 +458,11 @@ def pack_joints(pack, ship, joints):
 
 
 def pack_tethers(pack, ship):
-    """Pack the ropes that hold up the masts. The other ropes are only drawn.
+    """Pack the ropes that support the masts and those that sails can touch.
 
-    Neighbouring shrouds between the same two parts act as one rope of the same strength, because
-    the solver handles ropes on the same mast one after another.
+    Combine parallel support ropes on the same side into at most two groups
+    per pair of bodies. Each group keeps the total cross-sectional area of
+    its ropes, so fewer ropes need to be solved in sequence.
     """
     ropes, shrouds, solid = [], {}, []
     for rope in ship.data["ropes"]:
@@ -466,8 +477,8 @@ def pack_tethers(pack, ship):
         else:
             ropes.append((mounts, points, rope["radius"], [rope["object"]]))
 
-        # Sails collide with the real ropes. They never reach those that run through a pulley
-        # or hold the bowsprit.
+        # Keep separate collision shapes for individual ropes within reach of a sail, even when
+        # several ropes share the load in the simulation.
         if len(mounts) == 2 and not any(word in rope["object"] for word in ("Bobstay", "Bowsprit", "Martingale", "Futtock")):
             solid.append((rope["object"], mounts))
     for (first, second, _), group in shrouds.items():
@@ -502,7 +513,7 @@ def pack_tethers(pack, ship):
 
 
 def pack_sheets(pack, ship):
-    """Pack the sails and flags, their starting points and what holds them."""
+    """Pack sail and flag grids, initial point positions and attachments."""
     sheets, starts, pins = bytearray(), bytearray(), bytearray()
     pin_count = 0
     for index, sheet in enumerate(ship.sheets):
@@ -520,8 +531,8 @@ def pack_sheets(pack, ship):
         pin_of = {point: first + number for number, point in enumerate(held)}
         pin_count += len(held)
         for point in held:
-            # Say where this point goes when the crew takes the sail in: up to the yard, down to
-            # the lowest corner or in to the mast.
+            # Choose where each point gathers when the sail folds up to a yard, down to a
+            # corner or in towards a mast.
             i, j = point % columns, point // columns
             gathered = {"square": i, "triangular": 0, "gaff": columns * j}.get(sheet["kind"], point)
             stay = HULL
@@ -547,15 +558,15 @@ def pack_sheets(pack, ship):
 
 
 def pack_pin(ship, sheet, point, place):
-    """Say what one held point of a sail follows, and what feels its pull."""
+    """Pack the attachments a cloth point follows and where it transfers its load."""
     columns, rows = sheet["grid"]
     i, j = point % columns, point // columns
     name, corners, edges = sheet["object"], sheet["corners"], sheet.get("edges", {})
     load = 0
     share = 0.0
 
-    # Corners hang on ropes that give a little, up to where they are made fast on deck. Give
-    # the stretch in metres per newton. A sail is laced straight to its yard.
+    # Measure rope stretch in metres per newton along the full path to the deck. Points tied
+    # directly to a yard have zero stretch.
     def stretch(rope_name, more=0.0):
         rope = ship.ropes[rope_name]
         return (rope["length"] + more) / (ROPE_STIFFNESS * np.pi * rope["radius"] ** 2)
@@ -566,8 +577,8 @@ def pack_pin(ship, sheet, point, place):
         if j == 0:
             ends = [ship.on_body(yard, place)] * 2
         else:
-            # The lower corners hang below the next yard. Those of the lowest sail swing
-            # with its yard, while their ropes pull on the hull.
+            # Attach lower corners to the yard below when present. On the lowest sail they move
+            # with their own yard but pull on the hull.
             corner = corners["clew_port" if i == 0 else "clew_starboard"]["object"]
             load = int(corner not in BODY)
             give = stretch(name.replace("Sail", "Rope_Sheet") + ("_Port" if i == 0 else "_Starboard"))
@@ -583,15 +594,15 @@ def pack_pin(ship, sheet, point, place):
                 for end, point in (("start", high), ("end", low))
             ]
 
-            # The stay gives sideways like the string of a bow, with 30 kN of tension in it. All
-            # points along it share that. The halyard at the top runs down to the deck.
+            # Model sideways deflection of the supporting rope under 30 kN of tension. Its top
+            # attachment also allows for the length of the lifting rope down to the deck.
             give = rows * np.linalg.norm(line) / (8 * 3e4)
             if j == rows - 1:
                 give = stretch(name.replace("Sail", "Rope_Halyard"), more=high[1] - 6.0)
             elif j == 0:
                 give = 2e-5
         else:
-            # The sheet moves to the other side when the wind does.
+            # Mirror the corner attachment when the sail moves across the ship.
             ends = [(place, HULL_MIRRORED)] * 2
             give = stretch(name.replace("Sail", "Rope_Sheet") + "_Starboard")
     elif sheet["kind"] == "gaff":
@@ -614,7 +625,7 @@ def pack_pin(ship, sheet, point, place):
 # ---- Ropes to draw ----
 
 def pack_ropes(pack, ship):
-    """Pack every rope as points that follow whatever holds their ends."""
+    """Pack the points used to draw ropes as their attachments move."""
     points, segments = bytearray(), bytearray()
     count = 0
 
@@ -641,7 +652,7 @@ def pack_ropes(pack, ship):
             ends = [ship.mount(rope[end]["object"], line[i]) for end, i in (("start", 0), ("end", -1))]
             edge = [(np.zeros(3), CLOTH + CLOTH_POINTS * index + columns * row) for row in reversed(range(rows))]
             for number, held in enumerate([ends[0], *edge, ends[1]]):
-                # A stay that parts comes off its lower end and stays with the sail.
+                # A broken support rope stays with the sail and comes loose at the lower end.
                 add([held, held], float(number > len(edge)), np.zeros(3), tether)
                 if number:
                     link(rope["radius"], colour)
@@ -659,7 +670,7 @@ def pack_ropes(pack, ship):
             travelled = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(span, axis=0), axis=1))])
             for number, (point, share) in enumerate(zip(span, travelled / travelled[-1])):
                 deviation = point - (span[0] + share * (span[-1] - span[0]))
-                # Ropes that gather in a sail lie on it.
+                # Draw the ropes used to gather a sail along the cloth surface.
                 if "Buntline" in rope["object"] and point[1] < span[-1][1] - 0.4:
                     on_sail = ship.mount(start["object"], point)
                     add([on_sail, on_sail], 0.0, np.zeros(3), tether)
@@ -668,8 +679,7 @@ def pack_ropes(pack, ship):
                 if number:
                     link(rope["radius"], colour)
 
-    # The steps of a rope ladder move with the ropes that carry it, from the hull or the lower
-    # mast at the bottom to the mast above at the top.
+    # Attach each ladder rung to the side ropes so it moves with them as the mast bends.
     for ladder in ship.data["ratlines"]:
         _, mast, part, side = ladder["object"].split("_")
         tether = ship.tethers[f"Rope_{'Topmast_' if part == 'Topmast' else ''}Shroud_{mast}_{side}_1"]
@@ -693,7 +703,8 @@ def hull_widths(ship):
     """Return half the width of the hull at each height and distance along it."""
     vertices = np.array(ship.data["buoyancy_hull"]["vertices"]) - ship.origin
     stations = np.unique(vertices[:, 2].round(1))
-    # The stern slopes, so its points do not share one station.
+    # The sloping stern spreads vertices across several distances along the hull. Skip slices
+    # with too few points to estimate the width.
     sections = []
     for z in stations:
         section = vertices[abs(vertices[:, 2] - z) < 0.05]
@@ -711,7 +722,7 @@ def hull_widths(ship):
 
 
 def tops_along(ship, names, zs):
-    """Return the greatest height of some parts of the ship at each distance along her."""
+    """Return the height of the selected parts' top edge along the hull."""
     points = np.concatenate([
         positions @ ship.model.matrix(name)[0].T + ship.model.matrix(name)[1] - ship.origin
         for name in names for positions, *_ in ship.model.parts(ship.model.nodes[name]["mesh"])
@@ -727,10 +738,9 @@ def pack_hull(pack, ship):
     tops = [tops_along(ship, names, zs) for names in (("Decks",), ("Hull_Planking", "Hull_Trim"))]
     pack.add("hull_widths", np.concatenate([widths, tops]).astype("<f4").tobytes(), 4)
 
-    # Split the hull into slices along its length, each with three layers on both sides. The
-    # upper layers reach above the water, so the ship floats up when she sinks deeper and
-    # comes back up after the wind has laid her on her side. Start at the stern, where the
-    # rudder uses the water at the first box.
+    # Divide the hull lengthwise into slices with three layers on each side. Boxes above the
+    # waterline add buoyancy when the ship sinks deeper or tilts. Start at the stern so the
+    # rudder can sample the first box.
     water = -ship.origin[1]
     edges = np.linspace(zs[0], zs[-1], 13)
     layers = [(ys[0], water - 1.8), (water - 1.8, water + 2.6), (water + 2.6, water + 5.0)]
@@ -738,14 +748,14 @@ def pack_hull(pack, ship):
     for low_z, high_z in zip(edges, edges[1:]):
         inside = (zs >= low_z) & (zs < high_z)
         for low, high in layers:
-            # Only the part under water shapes a layer that the waterline crosses.
+            # For a layer crossing the waterline, estimate width from the submerged part alone.
             level = (ys >= low) & (ys <= (min(high, water) if low < water else high))
             width = widths[np.ix_(level, inside)].mean()
             if width > 0.05:
                 boxes.append([width, low, high, low_z, high_z])
     boxes = np.array(boxes)
 
-    # Widen the boxes until they carry the ship at her waterline.
+    # Scale box widths to match the volume of water displaced at the model's waterline.
     under = np.maximum(np.minimum(boxes[:, 2], water) - boxes[:, 1], 0.0)
     lengths = boxes[:, 4] - boxes[:, 3]
     boxes[:, 0] *= ship.data["hull"]["displaced_volume"] / (2 * boxes[:, 0] * under * lengths).sum()
@@ -757,7 +767,7 @@ def pack_hull(pack, ship):
             out += struct.pack("<4f4f", *centre, 0.0, width, high - low, high_z - low_z, 0.0)
     pack.add("hull_parts", out, 32)
 
-    # Report how well the boxes stand in for the hull.
+    # Report where buoyancy acts and how strongly the hull tends to right itself.
     volumes = 2 * boxes[:, 0] * under * lengths
     heights = (volumes * (boxes[:, 1] + 0.5 * under)).sum() / volumes.sum()
     along = (volumes * 0.5 * (boxes[:, 3] + boxes[:, 4])).sum() / volumes.sum()
@@ -796,7 +806,7 @@ def pack_vertices(positions, normals, uvs, shade, layer, body, scale):
 
 
 def pack_meshes(pack, ship):
-    """Pack the ship's parts. Fixed parts and spars form one mesh, and the rest repeat."""
+    """Combine fixed parts and spars into one mesh and reuse meshes for repeated parts."""
     model = ship.model
     vertices, indices, instances, draws = [], [], bytearray(), []
     vertex_count = index_count = 0
@@ -816,7 +826,7 @@ def pack_meshes(pack, ship):
             vertex_count += len(positions)
             index_count += triangles.size
 
-    # Give parts that appear once the axes of the body that carries them.
+    # Store unique parts in the local coordinates of the body they move with.
     scale = 50.0
     for mesh, names in uses.items():
         if len(names) > 1:
@@ -843,7 +853,7 @@ def pack_meshes(pack, ship):
     instances += np.array([[scale, 0, 0, 0], [0, scale, 0, 0], [0, 0, scale, 0]], "<f4").tobytes()
     instances += struct.pack("<4I", HULL, 0, 0, 0)
 
-    # Small rigging parts move with the end of the rope that they sit on.
+    # Move small fittings with the rope ends they attach to.
     rope_ends = []
     for rope in ship.data["ropes"]:
         for end in [rope["start"]] + rope["via"] + [rope["end"]]:
@@ -890,7 +900,7 @@ def write_textures(model):
     def linear_to_srgb(value):
         return 12.92 * value if value < 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
 
-    # Return a material's colour, normal and roughness pictures at one size.
+    # Return colour, normal and combined roughness and metal maps at the requested size.
     def pictures(name, size):
         material = materials[name]
         surface = material["pbrMetallicRoughness"]
@@ -908,7 +918,7 @@ def write_textures(model):
             rough = Image.new("RGB", size, (255, round(255 * surface.get("roughnessFactor", 1)), round(255 * surface.get("metallicFactor", 1))))
         return colour, normal, rough
 
-    # Lay the small textures out on one sheet per kind.
+    # Combine the small textures into one image per map type.
     cell, columns = 512, 5
     rows = -(-len(SMALL) // columns)
     sheets = [Image.new("RGB", (columns * cell, rows * cell)) for _ in range(3)]
@@ -931,7 +941,7 @@ def write_textures(model):
 
 
 def sail_uvs(ship):
-    """Return each sheet's texture coordinates row by row, padded to a full sheet."""
+    """Return texture coordinates in row order, padded to `CLOTH_POINTS` per sail or flag."""
     out = np.zeros((len(ship.sheets), CLOTH_POINTS, 2), "<f4")
     for index, sheet in enumerate(ship.sheets):
         mesh = ship.model.nodes[sheet["object"]]["mesh"]

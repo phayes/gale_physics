@@ -1,4 +1,4 @@
-//! Follow a boat or ship with the camera and keep the foam grid centred on her.
+//! Follow the vessel with the camera and keep the foam grid centred on its hull.
 
 import gale_physics::dynamics::rigid_body::RigidState_3d;
 import nibe_gpu::transforms::frame::look_at_basis;
@@ -12,10 +12,9 @@ import package::ocean_scene::{OceanScene, View, foam_cells, foam_spacing, view_a
 @group(0) @binding(2) var displacement: texture_2d_array<f32>;
 @group(0) @binding(3) var<storage, read> objects: array<RigidState_3d>;
 
-// These settings suit the motorboat. The ship's page replaces them. `bow` is the direction of
-// the bow along the hull's z axis and `target_height` is where to look, in metres above the
-// centre of mass. The camera catches up with turns and heaving over the two times in seconds,
-// and stays `clearance` metres above the waves.
+// The ship demo overrides these motorboat defaults. Set `bow` to 1 for a bow facing +z or -1
+// for -z. Measure `target_height` above the centre of mass and desired `clearance` above waves
+// in metres. Longer turn and heave times in seconds smooth out turns and vertical motion.
 override bow = -1.0;
 override target_height = 1.0;
 override turn_seconds = 1.5;
