@@ -83,8 +83,7 @@ fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             if all(normal == vec3f(0.0)) {
                 moved = particle_step_3d(state, gravity, wind, 0.5, dt);
             }
-            let free = state.position + moved.velocity * dt;
-            cloth_predict(cloth, point, select(free, state.position, cloth_pinned(cloth, point)));
+            cloth_predict(cloth, point, moved.velocity, dt);
         }
         cloth_relax_xpbd(cloth, material, dt, ctx);
 

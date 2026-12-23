@@ -8,7 +8,7 @@ import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d, pl
 import gale_physics::effects::cloth::{
     ClothMaterial,
     cloth_advance,
-    cloth_begin,
+    cloth_begin_with_pull,
     cloth_count,
     cloth_cut,
     cloth_end,
@@ -16,12 +16,16 @@ import gale_physics::effects::cloth::{
     cloth_flat_position,
     cloth_load,
     cloth_mass,
+    cloth_move_pin,
     cloth_normal,
     cloth_ok,
     cloth_pinned,
     cloth_predict,
+    cloth_pull,
+    cloth_pull_ok,
     cloth_rectangle,
     cloth_relax_xpbd,
+    cloth_restart_pull,
     cloth_share_pins,
     cloth_solved,
     cloth_store
@@ -35,6 +39,8 @@ const flag_points = flag_columns * flag_rows;
 
 @group(0) @binding(0) var<storage, read_write> flag_states: array<ParticleState_3d>;
 @group(0) @binding(1) var<storage, read_write> flag_missing: atomic<u32>;
+@group(0) @binding(2) var<storage, read> pole_velocities: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> flag_pulls: array<vec4f>;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
@@ -50,7 +56,7 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 
     // Pin the first column. A zero position tells the shader to start that point on the
     // flat sheet.
-    var cloth = cloth_begin(flag_columns, flag_rows, cut, ctx);
+    var cloth = cloth_begin_with_pull(flag_columns, flag_rows, cut, flag_rows, ctx);
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
         var state = flag_states[base + point];
         if all(state.position == vec3f(0.0)) {
@@ -75,8 +81,10 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             if all(normal == vec3f(0.0)) {
                 moved = particle_step_3d(state, gravity, wind, 1.0, dt);
             }
-            let free = state.position + moved.velocity * dt;
-            cloth_predict(cloth, point, select(free, state.position, cloth_pinned(cloth, point)));
+            cloth_predict(cloth, point, moved.velocity, dt);
+
+            // Carry the pinned points along with the pole.
+            cloth_move_pin(cloth, point, state.position + dt * pole_velocities[group.x].xyz, dt);
         }
         cloth_relax_xpbd(cloth, material, dt, ctx);
         for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
@@ -90,11 +98,20 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             cloth_finish(cloth, point, contact_project_3d(solved, previous, 0.01, ground, 0.4, 0.1, dt));
         }
         cloth = cloth_advance(cloth);
+
+        // Leave the first half of the frame out of the pull on the pole.
+        if step == 4u {
+            cloth_restart_pull(cloth, ctx);
+        }
     }
 
+    // Save the pull on each point of the first column for the shader that moves the pole.
     if cloth_ok(cloth) {
         for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
             flag_states[base + point] = cloth_load(cloth, point);
+            if cloth_pull_ok(cloth) && cloth_pinned(cloth, point) {
+                flag_pulls[group.x * flag_rows + point / flag_columns] = vec4f(cloth_pull(cloth, material, point), 0.0);
+            }
         }
     }
     cloth_end(cloth, ctx);

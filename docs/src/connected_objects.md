@@ -83,6 +83,33 @@ Set `ClothMaterial.mass_per_area` to the mass of one square unit of fabric, for
 example 0.8 kg/m² for sailcloth. Where the pattern narrows, each grid point
 represents less fabric and has less mass.
 
+## Let a sail push its yard
+
+A yard is the crossbar that a square sail hangs from. `cloth_pull` returns the force
+that the sheet puts on each pinned point, so the sail can push its yard and the yard can
+push the mast. Everything stays on the GPU:
+
+1. In the sail's shader, create the sheet with `cloth_begin_with_pull` and the largest
+   number of points that you pin.
+2. Read the yard's pose at the start and end of the frame from a buffer. In every step,
+   move the pinned points part of the way with `cloth_move_pin`.
+3. After the last step, write `cloth_pull` for each pinned point to a buffer.
+4. In a later pass, the yard's shader reads those forces. It turns each into a load with
+   `rigid_force_at_3d`, adds the loads up and takes its own steps with the total.
+5. The new pose of the yard goes to the sail in the next frame.
+
+The pull is the average over the frame, along the scene's axes. It includes the weight of
+the cloth and the wind on it, so don't add those to the yard.
+
+The yard feels the sail one frame late. That works at 60 frames per second if the yard has
+at least twice the mass of its sail. A lighter yard can shake when the sail is tight. Then
+run the two shaders in turn twice per frame, each with half of the steps, and slow the yard
+down a little with damping. The introduction to
+[`effects::cloth`](reference/effects/cloth.md) gives the limits.
+
+Don't average the pull over several frames to calm the yard. The extra delay makes it shake
+more.
+
 ## Keep positions near the origin
 
 Store the points of a rope or cloth relative to something nearby, such as the fixed
@@ -103,6 +130,7 @@ you create the pipeline. It is counted in words of 4 bytes:
 | `rope` | 3 per point | 32 points: 96 |
 | `rigged_tree` | 7 per point | 32 points: 224 |
 | `cloth` | 6 per point, plus 1 for every 32 points, rounded up | 32 × 16 points: 3,088 |
+| `cloth` with its pull | 1 more for every 32 points, 3 for each pinned point and 1 | 23 × 22 points, 25 of them pinned: 3,144 |
 
 Every WebGPU device offers at least 16,384 bytes of workgroup memory. The allocator
 uses 32 of them, so `SCRATCH_SIZE` can be up to 4,088 if your shader declares no other

@@ -13,7 +13,7 @@
 //! import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
 //! import gale_physics::effects::cloth::{
 //!     Cloth, ClothMaterial, cloth_advance, cloth_count, cloth_finish, cloth_load,
-//!     cloth_pinned, cloth_predict, cloth_relax_xpbd, cloth_solved
+//!     cloth_predict, cloth_relax_xpbd, cloth_solved
 //! };
 //! import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 //!
@@ -22,8 +22,7 @@
 //!     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
 //!         let state = cloth_load(cloth, point);
 //!         let moved = particle_step_3d(state, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.5, dt);
-//!         let free = state.position + moved.velocity * dt;
-//!         cloth_predict(cloth, point, select(free, state.position, cloth_pinned(cloth, point)));
+//!         cloth_predict(cloth, point, moved.velocity, dt);
 //!     }
 //!     cloth_relax_xpbd(cloth, material, dt, ctx);
 //!     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
@@ -105,6 +104,59 @@
 //! about 8 to 21 mm. Shorter links can stretch to several times their rest length. Even a
 //! link of zero length does not make the sheet unstable.
 //!
+//! ### Let the sheet push what holds it
+//!
+//! A sail pushes its yard. To find that force on every pinned point, create the sheet with
+//! `cloth_begin_with_pull` and read `cloth_pull` after the last step of the frame. The result
+//! is the average over all those steps.
+//!
+//! ```wesl
+//! import gale_physics::effects::cloth::{
+//!     Cloth, ClothMaterial, cloth_count, cloth_move_pin, cloth_pinned, cloth_pull
+//! };
+//! import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+//!
+//! @group(0) @binding(0) var<storage, read_write> pulls: array<vec4f>;
+//!
+//! // Carry the pinned points along with a holder that moves by `movement` in a frame of
+//! // `steps` steps. Call this in every step, right after the loop with `cloth_predict`.
+//! // `start` holds the position of each point at the start of the frame.
+//! fn follow_holder(cloth: Cloth, start: vec3f, movement: vec3f, point: u32, step: u32, steps: u32, dt: f32) {
+//!     let part = f32(step + 1u) / f32(steps);
+//!     cloth_move_pin(cloth, point, start + part * movement, dt);
+//! }
+//!
+//! // After the last step, save the pull for the shader that moves the holder.
+//! fn save_pulls(cloth: Cloth, material: ClothMaterial, ctx: WorkgroupContext) {
+//!     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
+//!         pulls[point] = vec4f(cloth_pull(cloth, material, point), 0.0);
+//!     }
+//! }
+//! ```
+//!
+//! In the holder's shader, turn each force into a load with
+//! `gale_physics::dynamics::rigid_body::rigid_force_at_3d`. Measure the offset from the
+//! holder's centre of mass to the pinned point.
+//!
+//! The holder reacts one exchange late, which is safe as long as it is heavy enough. The
+//! table is for sails of 23 by 22 points at 60 frames per second, hung from a yard that
+//! turns about its centre and can rise and sink. It compares the yard's mass with that of
+//! the sail.
+//!
+//! | Mass of the yard | Exchanges per frame |
+//! |---|---|
+//! | At least twice the sail's | 1 |
+//! | Between 1 and 2 times the sail's | 2, with a little damping on the yard |
+//! | About half the sail's | 4 |
+//!
+//! With too few exchanges, a sail held tight makes its yard shake, but a sail with 3% of
+//! slack stays calm. Damping that slows the yard's motion with a rate of 1 per second also
+//! ends its slow swinging. Don't average the pull over several frames or add the sail's mass
+//! to the yard. Both make the shaking worse.
+//!
+//! For two exchanges per frame, run the shaders of the sail and the yard in turn, each with
+//! half of the frame's steps.
+//!
 //! ### Read points of other invocations
 //!
 //! When reading another invocation's point, make sure it cannot change during the
@@ -117,6 +169,8 @@
 //!   `cloth_advance`. Then call `workgroupBarrier()` before any `cloth_predict`.
 //! - Call `cloth_solved` for other points only right after `cloth_relax_xpbd`. Then call
 //!   `workgroupBarrier()` before any `cloth_finish`.
+//! - Call `cloth_pull` for other points only between `cloth_relax_xpbd` and the next
+//!   `cloth_predict`. Then call `workgroupBarrier()` before that `cloth_predict`.
 //!
 //! Every invocation must reach these barriers, including those that read nothing.
 //!
@@ -168,8 +222,8 @@
 //!
 //! ### Rules for calling
 //!
-//! `cloth_begin`, `cloth_share_pins`, `cloth_relax_xpbd`, `cloth_advance` and `cloth_end`
-//! are collective. Every invocation in the workgroup must call them in the same order,
+//! `cloth_begin`, `cloth_begin_with_pull`, `cloth_share_pins`, `cloth_restart_pull`,
+//! `cloth_relax_xpbd`, `cloth_advance` and `cloth_end` are collective. Every invocation in the workgroup must call them in the same order,
 //! including invocations without a point. All arguments must be the same, apart from each
 //! invocation's own `ctx`. Calls must not depend on a condition that differs between
 //! invocations.
@@ -188,6 +242,10 @@
 //! per group of 32 points, rounding up for a partial group. The cut needs no scratch
 //! memory.
 //!
+//! `cloth_begin_with_pull` takes another word per group of 32 points, 3 words for each of
+//! its `max_pins` and 1 word more. For 23 by 22 points that makes 3052 words without the
+//! pull, 3144 with 25 pins and 3204 with 45.
+//!
 //! WebGPU guarantees 16 KB of workgroup memory. That leaves room for 677 points if nothing
 //! else uses it. If the sheet does not fit, `cloth_ok` returns false. Call
 //! `workgroup::scratch::scratch_report_exhaustion` to report how many more words you need.
@@ -195,8 +253,9 @@
 //! These functions require support for the WGSL language feature
 //! `unrestricted_pointer_parameters`.
 
-import gale_physics::constraints::distance::{PointPair_3d, distance_xpbd_3d};
+import gale_physics::constraints::distance::{PointPair_3d, distance_error_3d};
 import gale_physics::dynamics::particle::ParticleState_3d;
+import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
 import nibe_gpu::collections::bitset::{bitset_mask, bitset_test, bitset_word_count, bitset_word_index};
 import nibe_gpu::curve::bezier_patch::{
     BilinearPatch_vec2f,
@@ -215,9 +274,10 @@ const max_side = 4096u;
 // Smallest sine of the angle between a row and a column that gives a usable normal.
 const min_normal_sine = 1e-5;
 
-// Temporary value in a pinned point's velocity slot until `cloth_share_pins` records
-// the pin.
-const pin_mark = 0xffffffffu;
+// Bit of the x velocity that marks a pinned point until `cloth_share_pins` records the pin.
+// It is the last bit of the significand, so clearing it changes the value by at most one
+// unit in the last place.
+const pin_mark = 1u;
 
 /// The pattern of the cloth laid flat and unstretched. Start with `cloth_rectangle` or
 /// `cloth_cut`, then set a bulge for each edge you want to curve.
@@ -260,6 +320,8 @@ public struct Cloth {
     front: u32,
     /// Flat pattern that determines link rest lengths and the area each point represents.
     cut: ClothCut,
+    /// Number of pinned points whose pull the sheet can record. Zero records none.
+    pull_room: u32,
 }
 
 /// The cloth's mass per unit area and how easily it stretches, shears and bends. Higher
@@ -327,14 +389,46 @@ public fn cloth_cut(
 /// Each dimension must be from 1 to 4096 inclusive. An invalid dimension makes `cloth_ok`
 /// return false without reporting a memory shortage. Check `cloth_ok` before using the
 /// results and always call `cloth_end`, even if creation failed.
+///
+/// To find the force on the pinned points, use `cloth_begin_with_pull` instead.
 @must_use
 public fn cloth_begin(columns: u32, rows: u32, cut: ClothCut, ctx: WorkgroupContext) -> Cloth {
+    return cloth_begin_with_pull(columns, rows, cut, 0u, ctx);
+}
+
+/// Reserves a sheet like `cloth_begin` that also records how hard it pulls on its pinned
+/// points. Read the result with `cloth_pull`. This is a collective call. Every invocation
+/// must pass the same values.
+///
+/// `max_pins` is the largest number of points you will pin. Each takes 3 more words of
+/// scratch memory. If you pin more, `cloth_pull_ok` returns false. Zero records no pull and
+/// takes no extra memory.
+@must_use
+public fn cloth_begin_with_pull(
+    columns: u32,
+    rows: u32,
+    cut: ClothCut,
+    max_pins: u32,
+    ctx: WorkgroupContext,
+) -> Cloth {
     // Request zero words for invalid dimensions so failure leaves the shortage count
     // unchanged.
     let valid = columns >= 1u && columns <= max_side && rows >= 1u && rows <= max_side;
     let count = select(0u, columns * rows, valid);
-    let allocation = scratch_acquire(6u * count + bitset_word_count(count), ctx);
-    return Cloth(allocation, select(vec2u(0u), vec2u(columns, rows), allocation.length > 0u), 0u, cut);
+
+    // The pull needs a pin count per word of pin bits, a vector per pin and the elapsed
+    // time.
+    let pull_room = min(max_pins, count);
+    let pull_words = select(0u, bitset_word_count(count) + 3u * pull_room + 1u, pull_room > 0u);
+    let allocation = scratch_acquire(6u * count + bitset_word_count(count) + pull_words, ctx);
+    let created = allocation.length > 0u;
+    return Cloth(
+        allocation,
+        select(vec2u(0u), vec2u(columns, rows), created),
+        0u,
+        cut,
+        select(0u, pull_room, created),
+    );
 }
 
 /// Returns whether the sheet was created. All invocations receive the same answer. If it is
@@ -384,19 +478,22 @@ public fn cloth_mass(cloth: Cloth, material: ClothMaterial, point: u32) -> f32 {
     if point >= cloth_count(cloth) {
         return 0.0;
     }
-    let place = vec2u(point % cloth.size.x, point / cloth.size.x);
-    return material.mass_per_area * cell_area(cloth, place);
+    return material.mass_per_area * point_area(cloth, point);
 }
 
 /// Sets the position and velocity of a point before the first step.
 ///
-/// Set `pinned` to true to keep the point exactly where `cloth_predict` puts it
-/// during the solve. A pinned point starts with zero velocity regardless of `state`.
-/// Store every point before calling `cloth_share_pins`.
+/// Set `pinned` to true to hold the point in place during the solve. Move it with
+/// `cloth_move_pin`. Pass the velocity a pinned point really has, or zero if its holder
+/// stands still. Store every point before calling `cloth_share_pins`.
+///
+/// The x component of the velocity can change in its last bit.
 public fn cloth_store(cloth: Cloth, point: u32, state: ParticleState_3d, pinned: bool) {
     if point < cloth_count(cloth) {
+        let velocity = bitcast<vec3u>(state.velocity);
+        let marked = (velocity.x & ~pin_mark) | select(0u, pin_mark, pinned);
         store_words(position_start(cloth, point), bitcast<vec3u>(state.position));
-        store_words(other_start(cloth, point), select(bitcast<vec3u>(state.velocity), vec3u(pin_mark), pinned));
+        store_words(other_start(cloth, point), vec3u(marked, velocity.yz));
     }
 }
 
@@ -411,19 +508,27 @@ public fn cloth_share_pins(cloth: Cloth, ctx: WorkgroupContext) {
     for (var word = ctx.index; word < bitset_word_count(count); word += WORKGROUP_SIZE) {
         var bits = 0u;
         for (var bit = 0u; bit < 32u && word * 32u + bit < count; bit++) {
-            let marked = scratch[other_start(cloth, word * 32u + bit)] == pin_mark;
+            let marked = (scratch[other_start(cloth, word * 32u + bit)] & pin_mark) != 0u;
             bits |= select(0u, bitset_mask(bit), marked);
         }
-        scratch[cloth.allocation.first + 6u * count + word] = bits;
+        scratch[pin_bits_start(cloth) + word] = bits;
     }
     workgroupBarrier();
 
-    // Replace the marks with a velocity of zero.
+    // Remove the marks from the velocities.
     for (var point = ctx.index; point < count; point += WORKGROUP_SIZE) {
-        if cloth_pinned(cloth, point) {
-            store_words(other_start(cloth, point), vec3u(0u));
+        scratch[other_start(cloth, point)] &= ~pin_mark;
+    }
+
+    // Count the pins before each word, so that every pin can find its record.
+    if cloth.pull_room > 0u && ctx.index == 0u {
+        var pins = 0u;
+        for (var word = 0u; word < bitset_word_count(count); word++) {
+            scratch[pin_ranks_start(cloth) + word] = pins;
+            pins += countOneBits(scratch[pin_bits_start(cloth) + word]);
         }
     }
+    clear_pull(cloth, ctx);
     workgroupBarrier();
 }
 
@@ -434,7 +539,7 @@ public fn cloth_pinned(cloth: Cloth, point: u32) -> bool {
     if point >= count {
         return false;
     }
-    return bitset_test(scratch[bitset_word_index(cloth.allocation.first + 6u * count, point)], point);
+    return bitset_test(scratch[bitset_word_index(pin_bits_start(cloth), point)], point);
 }
 
 /// Returns a point's position and velocity at the start of the current step, or zero for a
@@ -489,15 +594,44 @@ public fn cloth_normal(cloth: Cloth, point: u32) -> vec3f {
     return normal / sine;
 }
 
-/// Stores a point's predicted position before the links pull it into place. This
-/// overwrites the velocity returned by `cloth_load`.
+/// Predicts where a point goes before the links pull it into place. Call it once for every
+/// point before each `cloth_relax_xpbd`. This overwrites the velocity returned by
+/// `cloth_load`.
 ///
-/// Call it for every point before each `cloth_relax_xpbd`. For a pinned point, pass the
-/// place where it should be: its current position, or a new one to drag the cloth along.
-public fn cloth_predict(cloth: Cloth, point: u32, position: vec3f) {
-    if point < cloth_count(cloth) {
-        store_words(other_start(cloth, point), bitcast<vec3u>(position));
+/// Pass the velocity that wind, weight and drag would give the point by the end of the step
+/// if nothing held it. Do the same for a pinned point: it stays in place, but the pull needs
+/// the wind and weight on its own share of the cloth.
+///
+/// `dt` is the length of the step in seconds and must be positive. Pass the same value to
+/// `cloth_relax_xpbd`.
+public fn cloth_predict(cloth: Cloth, point: u32, velocity: vec3f, dt: f32) {
+    if point >= cloth_count(cloth) {
+        return;
     }
+    let position = load_vector(position_start(cloth, point));
+    if !cloth_pinned(cloth, point) {
+        store_words(other_start(cloth, point), bitcast<vec3u>(position + velocity * dt));
+        return;
+    }
+
+    // The holder stops the pinned point's cloth, so it takes up all of its momentum.
+    store_words(other_start(cloth, point), bitcast<vec3u>(position));
+    add_pull(cloth, point, velocity * point_area(cloth, point));
+}
+
+/// Moves a pinned point to `position` during the coming step, dragging the cloth along.
+/// Call it at most once per step, after `cloth_predict` for that point and before
+/// `cloth_relax_xpbd`. Pass the same `dt` as to those. Free points and points past the end of
+/// the sheet are left alone.
+///
+/// Spread a movement evenly over the steps of a frame. A jump in one step jerks the cloth.
+public fn cloth_move_pin(cloth: Cloth, point: u32, position: vec3f, dt: f32) {
+    if !cloth_pinned(cloth, point) {
+        return;
+    }
+    let velocity = (position - load_vector(position_start(cloth, point))) / dt;
+    store_words(other_start(cloth, point), bitcast<vec3u>(position));
+    add_pull(cloth, point, -velocity * point_area(cloth, point));
 }
 
 /// Adjusts the predicted positions to bring links back towards their rest lengths.
@@ -512,6 +646,10 @@ public fn cloth_predict(cloth: Cloth, point: u32, position: vec3f) {
 public fn cloth_relax_xpbd(cloth: Cloth, material: ClothMaterial, dt: f32, ctx: WorkgroupContext) {
     let density = material.mass_per_area;
     workgroupBarrier();
+    if cloth.pull_room > 0u && ctx.index == 0u {
+        let time = pull_time_index(cloth);
+        scratch[time] = bitcast<u32>(bitcast<f32>(scratch[time]) + dt);
+    }
     relax_links(cloth, LinkSet(false, 1u, 0u, material.stretch_compliance), density, dt, ctx);
     relax_links(cloth, LinkSet(true, 1u, 0u, material.stretch_compliance), density, dt, ctx);
     relax_links(cloth, LinkSet(false, 1u, 1u, material.shear_compliance), density, dt, ctx);
@@ -531,8 +669,69 @@ public fn cloth_solved(cloth: Cloth, point: u32) -> vec3f {
     return load_vector(other_start(cloth, point));
 }
 
+/// Returns whether the sheet records the pull on every pinned point. It is false if you
+/// pinned more points than the `max_pins` of `cloth_begin_with_pull`, or if that function did
+/// not create the sheet. Call it after `cloth_share_pins`.
+///
+/// Browsers cannot tell that every invocation gets the same answer, so don't use it to skip
+/// collective calls.
+@must_use
+public fn cloth_pull_ok(cloth: Cloth) -> bool {
+    if cloth.pull_room == 0u {
+        return false;
+    }
+    let last = bitset_word_count(cloth_count(cloth)) - 1u;
+    let pins = scratch[pin_ranks_start(cloth) + last] + countOneBits(scratch[pin_bits_start(cloth) + last]);
+    return pins <= cloth.pull_room;
+}
+
+/// Returns the force that the sheet puts on whatever holds a pinned point, along the scene's
+/// axes. It is the average over all steps since `cloth_share_pins` or `cloth_restart_pull`.
+/// With metres and kilograms, it is in newtons.
+///
+/// The force includes everything that reaches the holder at this point:
+///
+/// - the pull of the links between the point and free points,
+/// - the wind and weight on the point's own share of the cloth, and
+/// - the force needed to speed up or slow down that share when the pin moves.
+///
+/// Don't add the weight of the cloth to the holder, because the pull contains it. For a
+/// sheet at rest, the pulls of all pins add up to the sheet's weight plus the wind on it.
+/// Links between two pinned points add nothing.
+///
+/// Pass the `material` you solved with. You can call this for any point after
+/// `cloth_relax_xpbd` until the next `cloth_predict`. Call `workgroupBarrier()` before that
+/// `cloth_predict` if you read points of other invocations.
+///
+/// Returns zero for a free point, before the first step, for a sheet without
+/// a pull record, and for a pin without room. Check `cloth_pull_ok` for the last two.
+@must_use
+public fn cloth_pull(cloth: Cloth, material: ClothMaterial, point: u32) -> vec3f {
+    if cloth.pull_room == 0u || !cloth_pinned(cloth, point) {
+        return vec3f(0.0);
+    }
+    let record = pull_index(cloth, point);
+    let time = bitcast<f32>(scratch[pull_time_index(cloth)]);
+    if record >= cloth.pull_room || time <= 0.0 {
+        return vec3f(0.0);
+    }
+    return load_vector(pulls_start(cloth) + 3u * record) * (material.mass_per_area / time);
+}
+
+/// Forgets the pull recorded so far, so that `cloth_pull` averages over the steps that
+/// follow. A new sheet needs no such call. Call this collective between `cloth_advance` and
+/// `cloth_predict`. It waits for all invocations before and after.
+public fn cloth_restart_pull(cloth: Cloth, ctx: WorkgroupContext) {
+    workgroupBarrier();
+    clear_pull(cloth, ctx);
+    workgroupBarrier();
+}
+
 /// Sets a point's position and velocity at the end of the step. Call it for every point
 /// after `cloth_relax_xpbd`, then call `cloth_advance`.
+///
+/// Give a pinned point the velocity it moved with, like any other point. The pull on a
+/// moving pin is wrong if its velocity is.
 ///
 /// After finishing a point, wait for `cloth_advance` before reading it again. Until
 /// then, `cloth_load` and `cloth_solved` can read the wrong values.
@@ -551,7 +750,7 @@ public fn cloth_finish(cloth: Cloth, point: u32, state: ParticleState_3d) {
 @must_use
 public fn cloth_advance(cloth: Cloth) -> Cloth {
     workgroupBarrier();
-    return Cloth(cloth.allocation, cloth.size, 1u - cloth.front, cloth.cut);
+    return Cloth(cloth.allocation, cloth.size, 1u - cloth.front, cloth.cut, cloth.pull_room);
 }
 
 /// Releases the sheet's scratch memory. Collective. Call it once for every `cloth_begin`,
@@ -618,35 +817,78 @@ fn relax_links(cloth: Cloth, links: LinkSet, density: f32, dt: f32, ctx: Workgro
                 rest_length = flat_distance(cloth, a, b);
                 inverse_masses = 1.0 / (density * vec2f(cell_area(cloth, a), cell_area(cloth, b)));
             }
-            relax_link(cloth, a, b, rest_length, inverse_masses, links.compliance, dt);
+            relax_link(cloth, a, b, rest_length, inverse_masses, density, links.compliance, dt);
         }
         workgroupBarrier();
     }
 }
 
 // Move the points at `a` and `b` towards their rest separation. A pinned endpoint has zero
-// inverse mass, so it stays in place.
+// inverse mass, so it stays in place, and the pull on it is recorded. `density` is the mass
+// per unit area.
 fn relax_link(
     cloth: Cloth,
     a: vec2u,
     b: vec2u,
     rest_length: f32,
     inverse_masses: vec2f,
+    density: f32,
     compliance: f32,
     dt: f32,
 ) {
     let first = a.x + a.y * cloth.size.x;
     let second = b.x + b.y * cloth.size.x;
     let pinned = vec2(cloth_pinned(cloth, first), cloth_pinned(cloth, second));
-    let solved = distance_xpbd_3d(
-        PointPair_3d(load_vector(other_start(cloth, first)), load_vector(other_start(cloth, second))),
-        select(inverse_masses, vec2f(0.0), pinned),
-        rest_length,
-        compliance,
-        dt,
-    );
-    store_words(other_start(cloth, first), bitcast<vec3u>(solved.a));
-    store_words(other_start(cloth, second), bitcast<vec3u>(solved.b));
+    let points = PointPair_3d(load_vector(other_start(cloth, first)), load_vector(other_start(cloth, second)));
+    let weights = select(inverse_masses, vec2f(0.0), pinned);
+    let error = distance_error_3d(points, rest_length);
+    let change = xpbd_multiplier_change_f32(error.value, weights.x + weights.y, compliance, 0.0, dt);
+
+    // The movement is a mass times a distance. Dividing it by `dt` gives the push on
+    // `second`. The push on `first` is the opposite.
+    let movement = error.direction * change;
+    store_words(other_start(cloth, first), bitcast<vec3u>(points.a - movement * weights.x));
+    store_words(other_start(cloth, second), bitcast<vec3u>(points.b + movement * weights.y));
+    if cloth.pull_room > 0u && (pinned.x || pinned.y) {
+        let push = movement / (dt * density);
+        if pinned.x {
+            add_pull(cloth, first, -push);
+        }
+        if pinned.y {
+            add_pull(cloth, second, push);
+        }
+    }
+}
+
+// The pull of each pin is recorded as an impulse, force times time, divided by the mass per
+// unit area. This way `cloth_predict` needs no material. `cloth_pull` multiplies by it.
+// Only the owner of a point adds to its record in `cloth_predict` and `cloth_move_pin`. In
+// each solving pass, a point belongs to at most one link.
+fn add_pull(cloth: Cloth, point: u32, amount: vec3f) {
+    if cloth.pull_room == 0u {
+        return;
+    }
+    let record = pull_index(cloth, point);
+    if record < cloth.pull_room {
+        let start = pulls_start(cloth) + 3u * record;
+        store_words(start, bitcast<vec3u>(load_vector(start) + amount));
+    }
+}
+
+// Clears the records and the elapsed time without waiting.
+fn clear_pull(cloth: Cloth, ctx: WorkgroupContext) {
+    if cloth.pull_room > 0u {
+        for (var word = ctx.index; word <= 3u * cloth.pull_room; word += WORKGROUP_SIZE) {
+            scratch[pulls_start(cloth) + word] = 0u;
+        }
+    }
+}
+
+// Returns the number of pinned points before `point`, which is the index of its record.
+fn pull_index(cloth: Cloth, point: u32) -> u32 {
+    let word = point / 32u;
+    let before = scratch[pin_bits_start(cloth) + word] & (bitset_mask(point) - 1u);
+    return scratch[pin_ranks_start(cloth) + word] + countOneBits(before);
 }
 
 // The coordinates in `at` run from 0 to 1 across and down the grid. At each `at.x`, blend
@@ -730,6 +972,35 @@ fn cell_area(cloth: Cloth, place: vec2u) -> f32 {
             + 3.0 * arch.x * (at.y * at.y * cut.last_row_bulge - near.y * near.y * cut.first_row_bulge);
     }
     return abs(slope_x.x * slope_y.y - slope_x.y * slope_y.x) * step.x * step.y;
+}
+
+// Returns the mean area of the flat cells touching the point with this index.
+fn point_area(cloth: Cloth, point: u32) -> f32 {
+    return cell_area(cloth, vec2u(point % cloth.size.x, point / cloth.size.x));
+}
+
+// After the two halves of 3 words per point come the pin bits, one per point. A sheet that
+// records its pull then has the number of pins before each word of bits, 3 words for each
+// recorded pin and the time over which they add up.
+
+// Returns the index of the first word of pin bits.
+fn pin_bits_start(cloth: Cloth) -> u32 {
+    return cloth.allocation.first + 6u * cloth_count(cloth);
+}
+
+// Returns the index of the first count of earlier pins.
+fn pin_ranks_start(cloth: Cloth) -> u32 {
+    return pin_bits_start(cloth) + bitset_word_count(cloth_count(cloth));
+}
+
+// Returns the index of the first pull record.
+fn pulls_start(cloth: Cloth) -> u32 {
+    return pin_ranks_start(cloth) + bitset_word_count(cloth_count(cloth));
+}
+
+// Returns the index of the elapsed time.
+fn pull_time_index(cloth: Cloth) -> u32 {
+    return pulls_start(cloth) + 3u * cloth.pull_room;
 }
 
 // Returns the first scratch word index for the point's position.
