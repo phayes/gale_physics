@@ -74,10 +74,12 @@ fn crumpled_reference(point: u32) -> vec3f {
     }
 }
 
-// At every workgroup size, the solved positions must match the reference. Each
-// free point must move, both pinned points must stay exactly in place and the
-// original positions must remain available unchanged. Cells of 0.25 by 0.2 have an area of
-// 0.05, so a mass of 10 per area gives the reference's inverse mass of 2.
+// Each cell has area 0.25 × 0.2 = 0.05. At 10 mass units per unit area, each point has mass
+// 0.5 and inverse mass 2, as in the sequential reference.
+//
+// Every workgroup size must reproduce the reference positions. Each free point must move
+// and both pins must stay exactly at their predicted positions. The original positions must
+// still be available unchanged.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool> {
@@ -106,7 +108,7 @@ fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool
     return vec4(created, matches, moves, kept);
 }
 
-// A lopsided sheet with four different corners and four differently curved edges.
+// Give each edge of an asymmetric sheet a different curve so that swaps are visible.
 fn lopsided() -> ClothCut {
     return ClothCut(
         vec2f(0.1, 0.05),
@@ -120,9 +122,9 @@ fn lopsided() -> ClothCut {
     );
 }
 
-// The same double-precision program solves the lopsided sheet with 5 columns and 4 rows. It
-// finds each rest length by subtracting two points of the flat sheet. It finds each mass
-// from numerical derivatives of the flat sheet and a mass of 10 per area.
+// The double-precision reference solves the same 5 columns and 4 rows with this cut. It
+// subtracts flat positions to find each link's rest length. It estimates local cell areas
+// from numerical derivatives of the flat positions and multiplies by 10 to get the masses.
 fn lopsided_reference(point: u32) -> vec3f {
     switch point {
         case 0u: { return vec3f(0.0); }
@@ -148,9 +150,9 @@ fn lopsided_reference(point: u32) -> vec3f {
     }
 }
 
-// Solving the lopsided sheet must match the reference at every workgroup size. The
-// rectangle's reference differs by at least 0.02 at every free point. Giving every point the
-// same mass would move each by at least 1e-3.
+// Compare every workgroup size with the reference for the curved sheet. At every free
+// point, using the rectangle would shift the result by at least 0.02. Giving all points
+// equal mass would shift each free point by at least 1e-3.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_relax_follows_the_cut(ctx: WorkgroupContext) -> vec2<bool> {
@@ -173,9 +175,9 @@ fn test_cloth_relax_follows_the_cut(ctx: WorkgroupContext) -> vec2<bool> {
     return vec2(created, matches);
 }
 
-// Slant every row and column, so that the two diagonals of a cell differ in length although
-// all cells are the same. Binary fractions make opposite edges exactly equal in `f32`. The
-// reference program gives these positions at 10 per area.
+// Slant the rows and columns so all cells are identical but each cell's diagonals have
+// different lengths. Binary fractions keep opposite edges exactly equal in `f32`. The
+// reference positions use a mass per unit area of 10.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_relax_slanted_sheet(ctx: WorkgroupContext) -> vec2<bool> {
@@ -199,13 +201,13 @@ fn test_cloth_relax_slanted_sheet(ctx: WorkgroupContext) -> vec2<bool> {
     return vec2(created, matches);
 }
 
-// Join two points with a strip 2 long and 0.25 wide. At 2 per area each point weighs
-// 2 * 2 * 0.25 = 1. Pin the first and stretch the strip to 3. With a compliance of 1 and a
-// step of 1, the link gives back half of its extra length of 1, so the free point stops at
-// 2.5. The strip must do the same as a single row and as a single column.
+// A strip with two points has one cell, 2 long and 0.25 wide. Each point gets the full cell
+// mass of 2 × 2 × 0.25 = 1. Pin the first point and stretch the link to 3. With compliance
+// 1 and a step of 1 second, the correction removes half the excess length, (3 - 2) / 2 =
+// 0.5. The free point ends at 2.5 for both a single row and a single column.
 //
-// A strip can also taper. With parallel sides of 2 and 4 that are 1 apart, the whole cut has
-// an area of 3, whether its two points form a row or a column.
+// The tapered strip has parallel sides of length 2 and 4 separated by 1. Its area is (2 +
+// 4) / 2 × 1 = 3. At unit density the point mass is 3 in either orientation.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 13u)
 fn test_cloth_strips(ctx: WorkgroupContext) -> vec3<bool> {
@@ -224,7 +226,8 @@ fn test_cloth_strips(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// Returns whether a strip of two points has the right shape and mass and solves correctly.
+// Check both flat positions and masses, then stretch the strip along z and check both
+// endpoints after one correction.
 fn strip_solves(columns: u32, rows: u32, size: vec2f, end: vec2f, ctx: WorkgroupContext) -> bool {
     let cloth = cloth_begin(columns, rows, cloth_rectangle(size), ctx);
     let material = ClothMaterial(2.0, 1.0, 0.0, 0.0);
@@ -247,11 +250,13 @@ fn strip_solves(columns: u32, rows: u32, size: vec2f, end: vec2f, ctx: Workgroup
     return created && shaped && solved;
 }
 
-// The corners must land where the cut puts them, and the middle of a curved edge at the
-// average of its corners plus its bulge: (0.5, 0) + (0.02, -0.06) for the first row and
-// (0.6, 0.65) + (-0.03, 0.08) for the last. Point 8 lies three quarters along and a third
-// down. With straight edges it would be at (0.78333333, 0.19166667). The four bulges then
-// add (0.02916667, -0.00347222). Points past the end read as zero.
+// Curving an edge leaves its corners fixed. Add the bulge to the average of the two corners
+// to find each midpoint. For the first row this gives (0.5, 0) + (0.02, -0.06). For the
+// last row it gives (0.6, 0.65) + (-0.03, 0.08).
+//
+// Point 8 lies three quarters across the grid and one third down. Interpolating between
+// straight edges gives (0.78333333, 0.19166667). The four bulges together add (0.02916667,
+// -0.00347222). A point past the end must return zero.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_flat_position(ctx: WorkgroupContext) -> vec4<bool> {
@@ -266,7 +271,7 @@ fn test_cloth_flat_position(ctx: WorkgroupContext) -> vec4<bool> {
     let past = all(cloth_flat_position(cloth, 20u) == vec2f(0.0));
     cloth_end(cloth, ctx);
 
-    // The odd number of rows puts points in the middle of the first and last column.
+    // Three rows put points 2 and 3 at the midpoints of the two columns.
     let tall = cloth_begin(2u, 3u, lopsided(), ctx);
     let sides = approx_eq_abs_vec2f(cloth_flat_position(tall, 2u), vec2f(-0.05, 0.385), 1e-6)
         && approx_eq_abs_vec2f(cloth_flat_position(tall, 3u), vec2f(1.17, 0.295), 1e-6);
@@ -274,9 +279,10 @@ fn test_cloth_flat_position(ctx: WorkgroupContext) -> vec4<bool> {
     return vec4(corners, middles && sides, inside, past);
 }
 
-// Curve one edge of a rectangle at a time. A sheet that already lies flat in its own cut has
-// nothing to correct, so no point may move by more than rounding. Solving the same places as
-// a plain rectangle must move a point by more than 0.01, or the first check proves nothing.
+// Curve each edge in turn. When the flat positions match the cut, every link is at its rest
+// length, so only rounding can move the points. With the same positions and a rectangular
+// cut, at least one point must move by more than 0.01. This rules out a solver that never
+// moves anything.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_rests_with_one_curved_edge(ctx: WorkgroupContext) -> vec2<bool> {
@@ -295,8 +301,8 @@ fn test_cloth_rests_with_one_curved_edge(ctx: WorkgroupContext) -> vec2<bool> {
     return vec2(rests, stirred);
 }
 
-// Lay a sheet of 5 columns and 4 rows flat in the shape `laid`, solve it once as if it were
-// cut like `cut`, and return how far the point that moved most has moved.
+// Return the largest distance any point moves in one solve. Lay out 5 columns and 4 rows
+// using `laid`, then use `cut` to set the rest lengths and masses.
 fn largest_correction(laid: ClothCut, cut: ClothCut, ctx: WorkgroupContext) -> f32 {
     let pattern = cloth_begin(5u, 4u, laid, ctx);
     var places = array<vec3f, 20>();
@@ -323,15 +329,16 @@ fn largest_correction(laid: ClothCut, cut: ClothCut, ctx: WorkgroupContext) -> f
     return largest;
 }
 
-// Cut a triangle with an area of 6 into 2 by 2 cells. Its fourth corner lies halfway along
-// the long edge, at (1.5, 2). The shoelace formula gives the area of each cell:
+// The triangle has area 3 × 4 / 2 = 6. Put the fourth grid corner at (1.5, 2), halfway
+// along the longest side. Divide the triangle into 2 by 2 cells. Applying the shoelace
+// formula to each cell's corners gives these areas.
 //
-// - at the right angle, 2.25
-// - next to each of the two other corners, 1.5
-// - at the fourth corner, 0.75
+// - The cell at the right angle has area 2.25.
+// - The cells at the other two triangle corners each have area 1.5.
+// - The cell at the fourth grid corner has area 0.75.
 //
-// They add up to 6. A mass of 2 per area doubles the average over the cells that touch each
-// point.
+// The areas sum to 6. For each point, average the areas of the cells that touch it and
+// multiply by the mass per unit area of 2.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_mass_of_a_triangle(ctx: WorkgroupContext) -> vec3<bool> {
@@ -346,7 +353,7 @@ fn test_cloth_mass_of_a_triangle(ctx: WorkgroupContext) -> vec3<bool> {
     let past = cloth_mass(cloth, material, 9u) == 0.0;
     cloth_end(cloth, ctx);
 
-    // Numerical derivatives of the lopsided sheet give these masses at 10 per area.
+    // For the curved sheet, multiply cell areas from numerical derivatives by 10.
     let curved = cloth_begin(5u, 4u, lopsided(), ctx);
     let heavy = ClothMaterial(10.0, 0.0, 0.0, 0.0);
     let bulging = approx_eq_abs_f32(cloth_mass(curved, heavy, 0u), 0.56274851, 1e-5)
@@ -443,9 +450,9 @@ fn test_cloth_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
     return vec2(created, guarded);
 }
 
-// Reject zero sizes and sizes above 4096 without reporting a memory shortage.
-// Operations on a rejected sheet must have no effect. Check for overflow too:
-// 641 * 6700417 is 2^32 + 1, which wraps to a sheet of 1 point that would fit.
+// A dimension of zero or more than 4096 must fail without a memory shortage. Updating a
+// rejected sheet must leave it empty. The product 641 × 6700417 = 2^32 + 1 wraps to 1 in
+// `u32`, so checking only the product would let a one-point sheet fit.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_rejects_bad_sizes(ctx: WorkgroupContext) -> vec3<bool> {
@@ -571,7 +578,8 @@ fn hang_sheet(steps: u32, dt: f32, ctx: WorkgroupContext) -> Hanging {
     }
     cloth_share_pins(cloth, ctx);
 
-    // Cells of 0.1 by 0.1 at 1 per area give each point a mass of 0.01.
+    // Each point has mass 0.1 × 0.1 × 1 = 0.01 from the cell dimensions and mass per unit
+    // area.
     let material = ClothMaterial(1.0, 1e-3, 1e3, 1e3);
     var furthest = 1.0;
     for (var i = 0u; i < steps; i++) {
@@ -631,19 +639,23 @@ fn test_cloth_hangs_and_settles(ctx: WorkgroupContext) -> vec4<bool> {
 const sail_points = 506u;
 
 struct Sail {
-    // Where the first point of interest ended.
+    // Final position of the point selected by `first`.
     first: vec3f,
-    // Where the second one ended.
+    // Final position of the point selected by `second`.
     second: vec3f,
-    // Largest relative change in length of any row, column or diagonal link.
+    // Largest fractional change in length, counting both stretch and compression, among
+    // links between immediate neighbours along rows, columns and diagonals.
     strain: f32,
-    // Whether the sheet was created and held points kept their exact place.
+    // True if the sheet was created and every pin ends exactly where it started.
     held: bool,
 }
 
-// Fill a sail of 23 by 22 points with a steady push of 100 along z for `steps` steps. It
-// starts flat, shrunk to 97% so it has room to billow. `edge` is 0 to hold the first row and
-// both ends of the last, and 1 to hold the first column and the end of the first row.
+// Simulate a sail with 23 columns and 22 rows for `steps` steps. Start it flat at 97% of
+// its full width and height so it has room to billow. Apply a steady acceleration of 100
+// along z.
+//
+// With `edge` set to 0, pin the first row and both ends of the last row. With `edge` set to
+// 1, pin the first column and the last point of the first row.
 fn fill_sail(
     cut: ClothCut,
     edge: u32,
@@ -676,7 +688,7 @@ fn fill_sail(
         cloth = cloth_advance(cloth);
     }
 
-    // Compare each link with the distance between its two points on the flat sheet.
+    // Measure each link's final change in length as a fraction of its flat length.
     var sail = Sail(cloth_load(cloth, first).position, cloth_load(cloth, second).position, 0.0, cloth_ok(cloth));
     for (var p = 0u; p < sail_points; p++) {
         let here = cloth_load(cloth, p).position;
@@ -704,10 +716,11 @@ fn sail_held(point: u32, edge: u32) -> bool {
     return point % 23u == 0u || point == 22u;
 }
 
-// Fill the main course of a tall ship, 24 m wide, at 600 steps per second. A separate CPU
-// model in double precision gives the middle of the foot, the centre and the largest strain.
-// The single-precision version of that model agrees within 1e-4. The sail must fit in the
-// 3052 words that 506 points and their pins need.
+// Simulate a tall ship's lower mainsail, about 24 m wide, at 600 steps per second. An
+// independent double-precision CPU model gives the final positions at the middle of the
+// bottom edge and near the centre, plus the largest fractional change in link length. The
+// same model in single precision agrees within 1e-4. The 506 points need 6 × 506 words and
+// their pins need 16 more, for a total of 3052.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 3052u)
 fn test_cloth_fills_a_large_square_sail(ctx: WorkgroupContext) -> vec4<bool> {
@@ -722,10 +735,11 @@ fn test_cloth_fills_a_large_square_sail(ctx: WorkgroupContext) -> vec4<bool> {
     );
 }
 
-// Fill a triangular sail at 1200 steps per second. The first point is the grid's fourth
-// corner, whose cell is a triangle with a diagonal of 2 cm, among links of 20 to 45 cm. This
-// sail flutters easily and rounding then changes its course, so strong drag calms it. The CPU
-// model's single- and double-precision versions differ by 2e-4.
+// Simulate a triangular sail at 1200 steps per second. The first sampled point is the
+// fourth grid corner. Its triangular cell has a 2 cm diagonal among links 20 to 45 cm long.
+// Strong drag limits flutter, which would amplify small rounding differences. The CPU model
+// supplies the expected positions and maximum strain. Its single- and double-precision
+// results differ by 2e-4.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 3052u)
 fn test_cloth_fills_a_triangular_sail(ctx: WorkgroupContext) -> vec4<bool> {

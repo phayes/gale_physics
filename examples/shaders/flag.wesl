@@ -46,7 +46,7 @@ public const flag_rows = 16u;
 /// point's offset from this corner.
 public const flag_corner = vec3f(-1.8, 2.3, -1.4);
 
-// Width and height of the flag, with points 5 cm apart.
+// The flat flag measures 1.55 by 0.75 metres, with 5 cm between neighbouring points.
 const flag_size = vec2f(1.55, 0.75);
 const cloth_radius = 0.015;
 const steps_per_frame = 10u;
@@ -64,7 +64,7 @@ fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
         var state = flag_points[first + point];
         if all(state.position == vec3f(0.0)) {
-            // The first row is the upper edge, so rows run down.
+            // Negate y so the first row forms the top edge and later rows hang below it.
             let flat = cloth_flat_position(cloth, point);
             state.position = vec3f(flat.x, -flat.y, 0.0);
         }

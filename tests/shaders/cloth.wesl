@@ -1,6 +1,6 @@
-// Simulate one windblown sheet per workgroup in 10 steps per frame above the ground. The first
-// is a flag. The others are pennants that narrow towards the free end, with a weight on their
-// last point.
+// Each workgroup simulates one sheet in the wind above the ground, taking 10 steps per
+// frame. The first sheet is a rectangular flag. The others are pennants that taper towards
+// the free end and carry a weight at the last point.
 
 import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::collision::surface::SurfaceSample_3d;
@@ -48,7 +48,8 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         cut.last_column_bulge = vec2f(0.1, 0.0);
     }
 
-    // Hold the first column. A zeroed buffer starts flat.
+    // Pin the first column. A zero position tells the shader to start that point on the
+    // flat sheet.
     var cloth = cloth_begin(flag_columns, flag_rows, cut, ctx);
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
         var state = flag_states[base + point];

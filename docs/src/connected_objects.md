@@ -36,11 +36,13 @@ frame to keep a rope from looking like elastic.
 
 ## Choose the number of steps
 
-For ropes and cloth, divide the frame into equal steps and solve once in each. Aim
-for 600 steps per second, which is 10 steps per frame at 60 frames per second. Use
-more for long ropes, or if the object stretches too much. Doubling the steps cuts
-the extra stretch of a hanging rope or sheet to about a quarter, and of a sail in strong
-wind to less than half. For large sails, start with 1200 steps per second.
+Divide each frame into equal steps and solve once per step. For ropes and cloth,
+start with 600 steps per second, or 10 steps per frame at 60 frames per second.
+For large sails, start with 1200 steps per second.
+
+Use more steps for long ropes or if you see too much stretch. Doubling the number
+of steps per second reduces the extra stretch to about a quarter for a hanging
+rope or sheet and to less than half for a sail in strong wind.
 
 All the steps can run in one dispatch. Read your buffers before the first step and
 write them after the last. Move colliders smoothly through the steps. Otherwise a
@@ -64,20 +66,22 @@ bending also depends on that.
 
 ## Cut cloth to shape
 
-A flag is a rectangle, but a sail narrows towards the top or is a triangle. Tell
-`cloth_begin` how the sheet looks when it lies flat:
+Pass `cloth_begin` the shape of the cloth laid flat and unstretched. Use the
+dimensions of the original pattern. A sail billowing in the wind looks narrower
+than the cloth it was cut from.
 
-- `cloth_rectangle` takes the width and height.
-- `cloth_cut` takes four corners. For a triangle, put the fourth corner halfway along
-  one of the edges.
-- To curve an edge, set how far its middle lies from the straight line between its
-  corners.
+- For a rectangular flag, pass the width and height to `cloth_rectangle` as a
+  `vec2f`.
+- For a tapered sail, pass four corners to `cloth_cut`. Give the two ends of the
+  first row, then the two ends of the last row, in the same direction.
+- For a triangle with corners `a`, `b` and `c`, put the fourth grid corner halfway
+  between `b` and `c` with `cloth_cut(a, b, c, 0.5 * (b + c))`.
+- To curve an edge, set its bulge to the offset from the straight edge's midpoint
+  to the desired midpoint. For example, `cut.last_row_bulge` curves the last row.
 
-The cut also decides how heavy each point is. Give the material its mass per area, such
-as 0.8 kg/m² for sailcloth, and points where the sheet is narrow become lighter.
-
-Use the flat pattern of the cloth, not a flattened picture of its shape in use. A sail
-filled by the wind is curved, so it looks smaller than the piece it was cut from.
+Set `ClothMaterial.mass_per_area` to the mass of one square unit of fabric, for
+example 0.8 kg/m² for sailcloth. Where the pattern narrows, each grid point
+represents less fabric and has less mass.
 
 ## Keep positions near the origin
 
