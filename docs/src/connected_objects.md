@@ -39,7 +39,8 @@ frame to keep a rope from looking like elastic.
 For ropes and cloth, divide the frame into equal steps and solve once in each. Aim
 for 600 steps per second, which is 10 steps per frame at 60 frames per second. Use
 more for long ropes, or if the object stretches too much. Doubling the steps cuts
-the extra stretch to about a quarter.
+the extra stretch of a hanging rope or sheet to about a quarter, and of a sail in strong
+wind to less than half. For large sails, start with 1200 steps per second.
 
 All the steps can run in one dispatch. Read your buffers before the first step and
 write them after the last. Move colliders smoothly through the steps. Otherwise a
@@ -75,8 +76,8 @@ A flag is a rectangle, but a sail narrows towards the top or is a triangle. Tell
 The cut also decides how heavy each point is. Give the material its mass per area, such
 as 0.8 kg/m² for sailcloth, and points where the sheet is narrow become lighter.
 
-Use the shape of the cloth before it stretches. If you have a model of a sail filled by
-the wind, its flat pattern is smaller and has different proportions.
+Use the flat pattern of the cloth, not a flattened picture of its shape in use. A sail
+filled by the wind is curved, so it looks smaller than the piece it was cut from.
 
 ## Keep positions near the origin
 

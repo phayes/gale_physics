@@ -173,6 +173,79 @@ fn test_cloth_relax_follows_the_cut(ctx: WorkgroupContext) -> vec2<bool> {
     return vec2(created, matches);
 }
 
+// Slant every row and column, so that the two diagonals of a cell differ in length although
+// all cells are the same. The reference program gives these positions at 10 per area.
+@expects(vec2(true))
+@pipeline_override(SCRATCH_SIZE, 121u)
+fn test_cloth_relax_slanted_sheet(ctx: WorkgroupContext) -> vec2<bool> {
+    let cut = cloth_cut(vec2f(0.0), vec2f(1.0, 0.1), vec2f(0.3, 0.6), vec2f(1.3, 0.7));
+    let cloth = cloth_begin(5u, 4u, cut, ctx);
+    for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
+        cloth_store(cloth, p, ParticleState_3d(vec3f(0.0), vec3f(0.0)), p == 0u || p == 4u);
+    }
+    cloth_share_pins(cloth, ctx);
+    for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
+        cloth_predict(cloth, p, crumpled(p));
+    }
+    cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0), 0.5, ctx);
+    let matches = approx_eq_abs_vec3f(cloth_solved(cloth, 1u), vec3f(0.31478505, 0.02824042, 0.06931185), 3e-6)
+        && approx_eq_abs_vec3f(cloth_solved(cloth, 7u), vec3f(0.61936035, 0.05968092, 0.31814648), 3e-6)
+        && approx_eq_abs_vec3f(cloth_solved(cloth, 13u), vec3f(0.91389012, 0.13142217, 0.51212651), 3e-6)
+        && approx_eq_abs_vec3f(cloth_solved(cloth, 15u), vec3f(0.12171193, -0.07541169, 0.70574818), 3e-6)
+        && approx_eq_abs_vec3f(cloth_solved(cloth, 19u), vec3f(1.18990036, 0.20560785, 0.78176328), 3e-6);
+    let created = cloth_ok(cloth);
+    cloth_end(cloth, ctx);
+    return vec2(created, matches);
+}
+
+// Join two points with a strip 2 long and 0.25 wide. At 2 per area each point weighs
+// 2 * 2 * 0.25 = 1. Pin the first and stretch the strip to 3. With a compliance of 1 and a
+// step of 1, the link gives back half of its extra length of 1, so the free point stops at
+// 2.5. The strip must do the same as a single row and as a single column.
+//
+// A strip can also taper. With parallel sides of 2 and 4 that are 1 apart, the whole cut has
+// an area of 3, whether its two points form a row or a column.
+@expects(vec3(true))
+@pipeline_override(SCRATCH_SIZE, 13u)
+fn test_cloth_strips(ctx: WorkgroupContext) -> vec3<bool> {
+    let taper = cloth_cut(vec2f(0.0), vec2f(2.0, 0.0), vec2f(0.0, 1.0), vec2f(4.0, 1.0));
+    let material = ClothMaterial(1.0, 0.0, 0.0, 0.0);
+    let row = cloth_begin(2u, 1u, taper, ctx);
+    let row_mass = cloth_mass(row, material, 1u);
+    cloth_end(row, ctx);
+    let column = cloth_begin(1u, 2u, taper, ctx);
+    let column_mass = cloth_mass(column, material, 1u);
+    cloth_end(column, ctx);
+    return vec3(
+        strip_solves(2u, 1u, vec2f(2.0, 0.25), vec2f(2.0, 0.0), ctx),
+        strip_solves(1u, 2u, vec2f(0.25, 2.0), vec2f(0.0, 2.0), ctx),
+        approx_eq_abs_f32(row_mass, 3.0, 1e-6) && approx_eq_abs_f32(column_mass, 3.0, 1e-6),
+    );
+}
+
+// Returns whether a strip of two points has the right shape and mass and solves correctly.
+fn strip_solves(columns: u32, rows: u32, size: vec2f, end: vec2f, ctx: WorkgroupContext) -> bool {
+    let cloth = cloth_begin(columns, rows, cloth_rectangle(size), ctx);
+    let material = ClothMaterial(2.0, 1.0, 0.0, 0.0);
+    let shaped = all(cloth_flat_position(cloth, 0u) == vec2f(0.0)) && all(cloth_flat_position(cloth, 1u) == end)
+        && approx_eq_abs_f32(cloth_mass(cloth, material, 0u), 1.0, 1e-6)
+        && approx_eq_abs_f32(cloth_mass(cloth, material, 1u), 1.0, 1e-6);
+    for (var p = ctx.index; p < 2u; p += WORKGROUP_SIZE) {
+        cloth_store(cloth, p, ParticleState_3d(vec3f(0.0), vec3f(0.0)), p == 0u);
+    }
+    cloth_share_pins(cloth, ctx);
+    for (var p = ctx.index; p < 2u; p += WORKGROUP_SIZE) {
+        cloth_predict(cloth, p, vec3f(0.0, 0.0, 3.0 * f32(p)));
+    }
+    cloth_relax_xpbd(cloth, material, 1.0, ctx);
+    let solved = approx_eq_abs_vec3f(cloth_solved(cloth, 1u), vec3f(0.0, 0.0, 2.5), 1e-6)
+        && all(cloth_solved(cloth, 0u) == vec3f(0.0));
+    let created = cloth_ok(cloth);
+    workgroupBarrier();
+    cloth_end(cloth, ctx);
+    return created && shaped && solved;
+}
+
 // The corners must land where the cut puts them, and the middle of a curved edge at the
 // average of its corners plus its bulge: (0.5, 0) + (0.02, -0.06) for the first row and
 // (0.6, 0.65) + (-0.03, 0.08) for the last. Point 8 lies three quarters along and a third
@@ -370,8 +443,8 @@ fn test_cloth_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
 }
 
 // Reject zero sizes and sizes above 4096 without reporting a memory shortage.
-// Operations on a rejected sheet must have no effect. Check for overflow too,
-// since 65536 * 65536 wraps to zero in 32 bits.
+// Operations on a rejected sheet must have no effect. Check for overflow too:
+// 641 * 6700417 is 2^32 + 1, which wraps to a sheet of 1 point that would fit.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_rejects_bad_sizes(ctx: WorkgroupContext) -> vec3<bool> {
@@ -391,7 +464,7 @@ fn test_cloth_rejects_bad_sizes(ctx: WorkgroupContext) -> vec3<bool> {
     let wide = cloth_begin(4097u, 1u, cut, ctx);
     let wide_ok = cloth_ok(wide);
     cloth_end(wide, ctx);
-    let wrapped = cloth_begin(65536u, 65536u, cut, ctx);
+    let wrapped = cloth_begin(641u, 6700417u, cut, ctx);
     let wrapped_ok = cloth_ok(wrapped);
     cloth_end(wrapped, ctx);
     return vec3(
@@ -570,7 +643,16 @@ struct Sail {
 // Fill a sail of 23 by 22 points with a steady push of 100 along z for `steps` steps. It
 // starts flat, shrunk to 97% so it has room to billow. `edge` is 0 to hold the first row and
 // both ends of the last, and 1 to hold the first column and the end of the first row.
-fn fill_sail(cut: ClothCut, edge: u32, first: u32, second: u32, steps: u32, dt: f32, ctx: WorkgroupContext) -> Sail {
+fn fill_sail(
+    cut: ClothCut,
+    edge: u32,
+    first: u32,
+    second: u32,
+    drag_rate: f32,
+    steps: u32,
+    dt: f32,
+    ctx: WorkgroupContext,
+) -> Sail {
     var cloth = cloth_begin(23u, 22u, cut, ctx);
     for (var p = ctx.index; p < sail_points; p += WORKGROUP_SIZE) {
         let start = vec3f(0.97 * cloth_flat_position(cloth, p), 0.0);
@@ -582,7 +664,7 @@ fn fill_sail(cut: ClothCut, edge: u32, first: u32, second: u32, steps: u32, dt: 
     for (var i = 0u; i < steps; i++) {
         for (var p = ctx.index; p < sail_points; p += WORKGROUP_SIZE) {
             let state = cloth_load(cloth, p);
-            let velocity = (state.velocity + vec3f(0.0, -9.8, 100.0) * dt) * exp(-8.0 * dt);
+            let velocity = (state.velocity + vec3f(0.0, -9.8, 100.0) * dt) * exp(-drag_rate * dt);
             cloth_predict(cloth, p, select(state.position + velocity * dt, state.position, cloth_pinned(cloth, p)));
         }
         cloth_relax_xpbd(cloth, material, dt, ctx);
@@ -630,7 +712,7 @@ fn sail_held(point: u32, edge: u32) -> bool {
 fn test_cloth_fills_a_large_square_sail(ctx: WorkgroupContext) -> vec4<bool> {
     var cut = cloth_cut(vec2f(-11.86, 0.0), vec2f(11.86, 0.0), vec2f(-12.25, -11.54), vec2f(12.25, -11.54));
     cut.last_row_bulge = vec2f(0.0, 1.06);
-    let sail = fill_sail(cut, 0u, 494u, 241u, 480u, 1.0 / 600.0, ctx);
+    let sail = fill_sail(cut, 0u, 494u, 241u, 8.0, 480u, 1.0 / 600.0, ctx);
     return vec4(
         approx_eq_abs_vec3f(sail.first, vec3f(0.0019, -9.6796, 3.2126), 3e-3),
         approx_eq_abs_vec3f(sail.second, vec3f(-0.0003, -4.6154, 2.8145), 3e-3),
@@ -640,17 +722,19 @@ fn test_cloth_fills_a_large_square_sail(ctx: WorkgroupContext) -> vec4<bool> {
 }
 
 // Fill a triangular sail at 1200 steps per second. The first point is the grid's fourth
-// corner, whose cell is nearly a triangle, with a diagonal of 2 cm between cells of 20 to 45
-// cm. The CPU model's single- and double-precision versions differ by up to 1.2e-3.
+// corner, whose cell is a triangle with a diagonal of 2 cm, among links of 20 to 45 cm. This
+// sail flutters easily and rounding then changes its course, so strong drag calms it. The CPU
+// model's single- and double-precision versions differ by 2e-4, and so does a start moved by
+// 1e-6.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 3052u)
 fn test_cloth_fills_a_triangular_sail(ctx: WorkgroupContext) -> vec4<bool> {
     let cut = cloth_cut(vec2f(0.0), vec2f(7.38, 4.62), vec2f(0.0, 9.18), vec2f(3.69, 6.9));
-    let sail = fill_sail(cut, 1u, 505u, 241u, 600u, 1.0 / 1200.0, ctx);
+    let sail = fill_sail(cut, 1u, 505u, 241u, 60.0, 1500u, 1.0 / 1200.0, ctx);
     return vec4(
-        approx_eq_abs_vec3f(sail.first, vec3f(3.4288, 6.6765, 1.1904), 6e-3),
-        approx_eq_abs_vec3f(sail.second, vec3f(2.6161, 4.8854, 1.0170), 6e-3),
-        approx_eq_abs_f32(sail.strain, 0.1296, 3e-3),
+        approx_eq_abs_vec3f(sail.first, vec3f(3.4706, 6.7103, 1.0626), 3e-3),
+        approx_eq_abs_vec3f(sail.second, vec3f(2.6336, 4.8795, 0.9778), 3e-3),
+        approx_eq_abs_f32(sail.strain, 0.0974, 1e-3),
         sail.held,
     );
 }

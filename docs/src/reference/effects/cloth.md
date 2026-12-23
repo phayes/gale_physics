@@ -80,21 +80,27 @@ fn triangle(a: vec2f, b: vec2f, c: vec2f) -> ClothCut {
 }
 ```
 
-Prefer this triangle over one that puts two corners in the same place. Its cells are all
-of a similar size, except the one at the fourth corner, which is nearly a triangle. To
-draw that cell, split it along the diagonal that ends in the fourth corner.
+Prefer this triangle over one that puts two corners in the same place, which leaves a
+whole row or column without length. The cells get smaller towards the fourth corner, and
+the last one is itself a triangle. To draw that cell, split it along the diagonal that
+ends in the fourth corner. To curve the edge from `b` to `c` outwards by `h` at its middle,
+move the fourth corner out by `h` and give both halves of the edge, the last row and the
+last column, a bulge of `h / 4` in the same direction.
 
-The flat sheet must not fold over itself. An edge that curves into the sheet squeezes the
-rows or columns beside it, so its bulge must stay below a third of the distance to the
-opposite edge. A quarter leaves a reasonable spacing.
+The flat sheet must not fold over itself, which nothing checks. Point each bulge across
+its edge, not along it. An edge that curves into the sheet squeezes the rows or columns
+beside it. Keep such a bulge below a quarter of the distance to the opposite edge, or
+below a fifth if a neighbouring edge curves in too. An edge that curves outwards needs
+room at its corners: it leaves each corner in the direction of the straight edge plus
+four times the bulge, and must not run past the edge it meets there.
 
 Links can be too short to keep their length. The solver leaves every link a little too
-long, and next to a point that alone holds the sheet, the extra length is about
-`100 * acceleration * dt * dt`, however short the link is. Here `acceleration` is how fast
-wind and gravity would speed up a free point. At 1200 steps per second and an acceleration
-of 120, it is about 8 mm. Keep links several times longer than that. Shorter links, down to
-a length of zero, do not make the sheet unstable, but they can stretch to several times
-their length.
+long. Next to a point that alone holds the sheet, the extra length is roughly a fifth to a half of
+`points * acceleration * dt * dt`, however short the link is. Here `points` counts the
+points of the sheet, and `acceleration` is how fast wind and gravity would speed up a free
+point. For 506 points, 1200 steps per second and an acceleration of 120, that is 8 to 21
+mm. Links shorter than this, down to a length of zero, do not make the sheet unstable, but
+can stretch to several times their length.
 
 ### Read points of other invocations
 
@@ -136,15 +142,17 @@ it.
 Strong wind pulls harder than gravity, and stretches the sheet further. Points further
 apart stretch less, in proportion: at 1 apart, a tenth of the table.
 
-The next table is for sails of 23 by 22 points, up to 24 m wide, in a wind that pushes
-with 12 times gravity. It gives the extra stretch that 99% of the rows and columns stay
-below. Links next to a corner that alone holds part of the sheet stretch about three
-times as much.
+The next table is for sails of 23 by 22 points and 5 to 24 m wide, filled by a steady push
+of 12 times gravity. The stretch links have a compliance of 1e-6 and the cloth weighs 0.8
+per area. Half of the links between neighbours in a row or column stretch by less than 1%
+at 600 steps per second. The table gives the stretch that 99% of them stay below, from the
+largest sail to the smallest. The few links next to a corner that alone holds part of the
+sheet stretch two to three times as much.
 
 | Sail | 600 steps per second | 1200 steps per second |
 |---|---|---|
-| Square, held along the head and at both lower corners | 3% | 1.2% |
-| Triangular, held along one edge and at the opposite corner | 8% | 4% |
+| Square, held along the head and at both lower corners | 3% to 7% | 1.3% to 3% |
+| Triangular, held along one edge and at the opposite corner | 6% to 15% | 2.5% to 6% |
 
 Diagonal links also resist stretching a little. For cloth that drapes freely, give them
 a much larger compliance than the stretch links.
@@ -157,15 +165,20 @@ including invocations without a point. All arguments must be the same, apart fro
 invocation's own `ctx`. Calls must not depend on a condition that differs between
 invocations.
 
+If your shader returns early or skips collective calls when `cloth_ok` is false, take the
+cut, columns and rows from constants, a uniform buffer or a read-only storage buffer. If
+any of them comes from a `read_write` buffer, browsers cannot tell that `cloth_ok` is the same for every
+invocation, and reject the shader.
+
 The other functions are ordinary calls. They ignore points past the end of the sheet.
 
 ### Memory
 
 A sheet needs 6 words of `workgroup::scratch` per point, plus one word for every 32
-points or part of them. The cut takes no scratch memory. Set the scratch size when you create the pipeline, because the
-default of 4 words per invocation is often too small. WebGPU guarantees 16 KB of
-workgroup memory, which is enough for 677 points if nothing else uses it. If the sheet
-does not fit, `cloth_ok` is false and `workgroup::scratch::scratch_report_exhaustion`
+points or part of them. The cut takes no scratch memory. Set the scratch size when you
+create the pipeline, because the default of 4 words per invocation is often too small.
+WebGPU guarantees 16 KB of workgroup memory, which is enough for 677 points if nothing
+else uses it. If the sheet does not fit, `cloth_ok` is false and `workgroup::scratch::scratch_report_exhaustion`
 reports how many words are missing.
 
 These functions need the WGSL language feature `unrestricted_pointer_parameters`.
@@ -272,8 +285,9 @@ public fn cloth_rectangle(size: vec2f) -> ClothCut
 Returns the cut of a rectangular sheet. `size.x` is the distance from the first column to
 the last, and `size.y` from the first row to the last. Both must be positive.
 
-With points `spacing` apart, the size is
-`vec2f(f32(columns - 1u), f32(rows - 1u)) * spacing`.
+With points `spacing` apart, and at least two rows and columns, the size is
+`vec2f(f32(columns - 1u), f32(rows - 1u)) * spacing`. For a strip with a single row or
+column of points, pass the strip's own width as the other side. It decides the mass.
 
 ### `cloth_cut`
 
@@ -291,9 +305,11 @@ Returns the cut of a sheet with straight edges between four corners. The first t
 the ends of the first row and the last two are the ends of the last row. Each pair
 starts at the first column.
 
-The corners must not make the sheet cross itself or fold back. Going around the sheet,
-every corner must turn the same way or not at all. The module introduction explains
-how to cut a triangle.
+The corners must enclose an area, also for a sheet with a single row or column of points.
+The sheet must not cross itself or fold back: going around it, every corner must turn the
+same way or not at all. Avoid extremely slanted cells, with an area below about 1e-4 times
+the product of two sides, because rounding can then erase the mass of a point. The module
+introduction explains how to cut a triangle.
 
 ### `cloth_begin`
 
@@ -359,8 +375,8 @@ Returns the mass that the solver gives a point, or zero for a point past the end
 sheet. Divide a force on the point by it to get an acceleration.
 
 The mass is `material.mass_per_area` times the average area of the grid cells that touch
-the point. Near curved edges the area is an estimate, within about 0.3% for a sail of 23
-by 22 points. A point at an edge counts as much as its neighbours inside, as if the
+the point. Near curved edges the area is an estimate. In a grid of 23 by 22 points it is
+within 0.3% for a bulge of a tenth of the sheet, and 1% for a quarter. A point at an edge counts as much as its neighbours inside, as if the
 sheet had a hem. All points together therefore weigh more than the flat sheet, by a
 factor of about `columns / (columns - 1) * rows / (rows - 1)`.
 
@@ -427,6 +443,11 @@ The result is zero where the sheet has collapsed so far that its row and column 
 along the same line, within about 0.0006 degrees, or where neighbours are closer than
 about 4.4e-16. It is also zero if the sheet has only one row or column, and for a point
 past its end. Call it before `cloth_relax_xpbd`.
+
+At the fourth corner of a triangular sheet, row and column run along the same edge. There
+the result is zero or points in a wrong direction, and it is unreliable at the corner's two
+neighbours along the edge. If that matters, use the normal of the point one row and one
+column further in.
 
 ### `cloth_predict`
 
