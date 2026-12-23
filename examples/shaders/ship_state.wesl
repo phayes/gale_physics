@@ -98,7 +98,8 @@ public struct Body {
     before: RigidState_3d,
     mass: RigidBody_3d,
     /// 1 for a yard of the fore mast, 2 for any other yard, 3 for the gaff or the boom, 4 for the
-    /// rudder or the wheel, and 5 for a part of a mast or a sprit at the bow, which bend.
+    /// rudder or the wheel, and 5 for a part of a mast or a sprit at the bow, which bend. 0 for the
+    /// yard below the bowsprit, which never turns.
     kind: u32,
     /// Angle in radians that a yard, the gaff or the boom was modelled at.
     turned: f32,
@@ -108,8 +109,8 @@ public struct Body {
     /// Force in newtons that tears off a limp joint.
     tear: f32,
     /// Ends of the rod that stands for the spar in collisions, in the spar's own axes, and its
-    /// radius. The first end is the one at the joint, if the joint is near an end. For the rudder and
-    /// the wheel, `end` is their axis.
+    /// radius. For kind 5, the first end is the one at the joint. For the rudder and the wheel, `end`
+    /// is their axis.
     start: vec3f,
     radius: f32,
     end: vec3f,
@@ -123,6 +124,8 @@ public struct Body {
     below: u32,
     /// Mass of the sails fastened to the spar, as a multiple of its own.
     canvas: f32,
+    /// Where the spar's centre is on the ship as she was built, in the ship's axes.
+    home: vec3f,
 }
 
 /// One sail or flag.

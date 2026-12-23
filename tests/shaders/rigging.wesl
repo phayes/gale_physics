@@ -33,6 +33,9 @@ import workgroup::scratch::{scratch_max_missing, scratch_report_exhaustion};
 
 const step_count = 8u;
 
+// Largest `pass_count`.
+const most_passes = 32u;
+
 struct Rig {
     gravity: vec3f,
     // Duration of one of the 8 rigging steps. All 8 together span one hull step.
@@ -62,7 +65,7 @@ struct HullStep {
 @group(0) @binding(1) var<storage, read_write> spars: array<Spar>;
 @group(0) @binding(2) var<storage, read> joints: array<RiggingJoint>;
 @group(0) @binding(3) var<storage, read> tethers: array<RiggingTether>;
-@group(0) @binding(4) var<storage, read> passes: array<RiggingPass>;
+@group(0) @binding(4) var<uniform> passes: array<RiggingPass, most_passes>;
 @group(0) @binding(5) var<storage, read_write> hull_loads: array<RigidLoad_3d>;
 
 // Use tensions only for drawing or sound. Discard them when `rig_missing` is nonzero.
@@ -118,7 +121,6 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         }
     }
 
-    // The barrier at the end of each step makes the final state visible to every invocation.
     let steps = f32(step_count);
     let total = rigging_total_load(RigidLoad_3d(load.force / steps, load.torque / steps), ctx);
 

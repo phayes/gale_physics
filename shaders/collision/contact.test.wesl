@@ -563,10 +563,10 @@ fn test_contact_rigid_log_on_slope() -> vec2<bool> {
 
 // A 1 kg body strikes at 1 m/s while its lowest point, 1 m below its centre, slides at 1 m/s along
 // both x and z. It turns 64 times more easily about x, so that point gives 1 + 1 = 2 m per unit of
-// push along x and 1 + 64 = 65 along z. That makes (2 + 65) / 2 = 33.5 along the slide. Friction
-// of 0.4 would throw the point back and more than double the energy. It takes only a push of
-// 1 / 33.5 along x and along z to stop the slide in its own direction. The energy drops from 1.5
-// to 1.5 - 0.5 - 1 / 33.5 = 0.970149.
+// push along x and 1 + 64 = 65 along z. A push of 0.4 straight against the slide would more than
+// double the energy of 1.5. Pushes of 1 / 2 along x and 1 / 65 along z would stop the slide, and 0.4
+// in that direction is 0.399811 along x and 0.012302 along z. The body keeps 1 minus these as its
+// speed and 64 * 0.012302 = 0.787320 as its spin about x, with an energy of 0.752654.
 @expects(vec3(true))
 fn test_contact_rigid_friction_never_adds_energy() -> vec3<bool> {
     let dt = 1.0 / 1024.0;
@@ -576,10 +576,22 @@ fn test_contact_rigid_friction_never_adds_energy() -> vec3<bool> {
     let after = contact_project_rigid_3d(striking, body, vec3f(0.0), 1.0, ground_3d(1.0 - dt), 0.4, 0.0, dt).state;
     let energy = 0.5 * (dot(after.velocity, after.velocity) + dot(after.spin, after.spin / body.inverse_inertia));
     return vec3(
-        approx_eq_abs_vec3f(after.velocity, vec3f(0.970149, 0.0, 0.970149), 1e-3),
-        approx_eq_abs_vec3f(after.spin, vec3f(1.910448, 0.0, -0.029851), 5e-3),
-        abs(energy - 0.970149) <= 2e-3,
+        approx_eq_abs_vec3f(after.velocity, vec3f(0.600189, 0.0, 0.987698), 1e-3),
+        approx_eq_abs_vec3f(after.spin, vec3f(0.787320, 0.0, -0.399811), 2e-3),
+        abs(energy - 0.752654) <= 1e-3,
     );
+}
+
+// A 2 kg body falls straight down onto a point 1 m below and 1 m beside its centre. Turning swings
+// the point sideways, so friction acts although nothing slides yet. Per unit of push the point gives
+// 0.5 + 1 = 1.5 m along x and y, and 1 m of each along the other. Friction would need 2 / 3 of the
+// push to stop it. With 0.5, a push of 1 up and 0.5 back stops the fall: 1.5 * 1 - 0.5 * 1 = 1.
+@expects(true)
+fn test_contact_rigid_friction_without_sliding() -> bool {
+    let dt = 1.0 / 1024.0;
+    let falling = RigidState_3d(RigidPose_3d(vec3f(0.0), vec4f(0.0, 0.0, 0.0, 1.0)), vec3f(0.0, -1.0, 0.0), vec3f(0.0));
+    let landed = contact_project_rigid_3d(falling, RigidBody_3d(vec3f(1.0), 0.5), vec3f(1.0, -1.0, 0.0), 0.0, ground_3d(-dt), 0.5, 0.0, dt);
+    return approx_eq_abs_vec3f(landed.push / dt, vec3f(-0.5, 1.0, 0.0), 1e-5);
 }
 
 // Leave the body alone above the surface, with an unknown direction and when nothing can move it.

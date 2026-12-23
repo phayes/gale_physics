@@ -526,8 +526,8 @@ public fn rigging_relax_tether(rigging: Rigging, tether: RiggingTether, dt: f32)
 
 /// Sums the workgroup's loads and returns the total to every invocation.
 ///
-/// Each invocation must add its loads from `rigging_relax_joint` and `rigging_relax_tether` and
-/// pass the sum. For an average across steps, divide by the number of steps first. The frame
+/// Each invocation must add its loads from `rigging_relax_joint`, `rigging_relax_tether` and
+/// `rigging_relax_contact` and pass the sum. Leave out contacts with anything but the frame. For an average across steps, divide by the number of steps first. The frame
 /// feels the structure's weight, external forces and resistance to motion.
 ///
 /// This collective borrows 4 words of `workgroup::scratch` per invocation. If they don't fit,

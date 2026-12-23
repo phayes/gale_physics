@@ -370,14 +370,15 @@ def pack_bodies(pack, ship, joints):
             out += struct.pack("<4f", *end, last)
         below = next(a for a, b, *_ in joints if b == BODY[name])
         out += bytes(32) + struct.pack("<2fIf", 0.0, 0.0, below, canvas_on(ship, BODY[name]) / spar.mass)
+        out += point_words(spar.centre, 0)
 
     # The rudder and the wheel turn without mass.
     for name, axis in (("Rudder", [0.0, 0.9961, -0.0878]), ("Wheel", [0.0, 0.0, 1.0])):
         place = ship.model.matrix(name)[1] - ship.origin
         out += 2 * (point_words(place, 0) + struct.pack("<4f", 0, 0, 0, 1) + bytes(32)) + bytes(16)
         out += struct.pack("<I3f", 4, 0.0, 0.0, 0.0) + bytes(16) + point_words(axis, 0) + bytes(32)
-        out += struct.pack("<2f2I", 0.0, 0.0, HULL, 0)
-    pack.add("bodies", out, 240)
+        out += struct.pack("<2f2I", 0.0, 0.0, HULL, 0) + point_words(place, 0)
+    pack.add("bodies", out, 256)
 
 
 def join_spars(ship):

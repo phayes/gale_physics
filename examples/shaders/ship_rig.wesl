@@ -72,10 +72,11 @@ const breaking_stretch = 0.05;
 const friction = 0.4;
 const max_correction = 0.005;
 
-// Go limp or tear off if the joint carries too much. `held` is the force and the torque in it.
-fn break_joint(rigging: Rigging, joint: RiggingJoint, held: vec2f, seconds: f32) {
+// Go limp or tear off if the joint carries too much. `held` is what it carried on average.
+fn break_joint(rigging: Rigging, joint: RiggingJoint, held: RigidLoad_3d, seconds: f32) {
     let spar = joint.b;
-    let strain = mix(bodies[spar].strain, held, 1.0 - exp(-seconds / strain_seconds));
+    let sizes = vec2f(length(held.force), length(held.torque));
+    let strain = mix(bodies[spar].strain, sizes, 1.0 - exp(-seconds / strain_seconds));
     bodies[spar].strain = strain;
     if bodies[spar].broken == whole {
         var load = strain.y;
@@ -242,7 +243,7 @@ fn move_rig(ctx: WorkgroupContext) {
 
     var load = RigidLoad_3d();
     var tensions = array<f32, pass_count>();
-    var held = array<vec2f, pass_count>();
+    var held = array<RigidLoad_3d, pass_count>();
     for (var step = 0u; step < steps; step++) {
         workgroupBarrier();
         if is_spar {
@@ -275,7 +276,7 @@ fn move_rig(ctx: WorkgroupContext) {
                 }
                 let hold = rigging_relax_joint(rigging, joint, dt);
                 load = rigid_load_add_3d(load, hold.frame_load);
-                held[i] += vec2f(length(hold.force), length(hold.torque)) / f32(steps);
+                held[i] = rigid_load_add_3d(held[i], RigidLoad_3d(hold.force / f32(steps), hold.torque / f32(steps)));
             }
             workgroupBarrier();
         }
@@ -285,14 +286,16 @@ fn move_rig(ctx: WorkgroupContext) {
     }
     workgroupBarrier();
 
-    // The hull's mass includes the spars, so she only feels what they do beyond moving along. One
-    // that has come off no longer rides with her.
+    // The hull's mass includes the spars as she was built. Take that away, so that a mast over the
+    // side weighs her down there, and one that is gone doesn't weigh on her at all.
     var share = RigidLoad_3d(load.force / f32(steps), load.torque / f32(steps));
     if ctx.index == spar_count {
         share = rigid_load_add_3d(share, pull);
     }
-    if is_spar && state != torn {
-        let along = moving_frame_rigid_load_3d(rigging_load(rigging, ctx.index), bodies[ctx.index].mass, frame);
+    if is_spar {
+        var built = rigging_load(rigging, ctx.index);
+        built.pose.position = bodies[ctx.index].home;
+        let along = moving_frame_rigid_load_3d(built, bodies[ctx.index].mass, frame);
         share = rigid_load_add_3d(share, RigidLoad_3d(-along.force, -along.torque));
     }
     let total = rigging_total_load(share, ctx);
