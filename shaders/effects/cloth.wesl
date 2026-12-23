@@ -84,9 +84,10 @@
 //! The flat sheet must not fold over itself, which nothing checks. Point each bulge across
 //! its edge, not along it. An edge that curves into the sheet squeezes the rows or columns
 //! beside it. Keep such a bulge below a quarter of the distance to the opposite edge, or
-//! below a fifth if a neighbouring edge curves in too. An edge that curves outwards needs
-//! room at its corners: it leaves each corner in the direction of the straight edge plus
-//! four times the bulge, and must not run past the edge it meets there.
+//! below a fifth if a neighbouring edge curves in too. Any curved edge also needs room at its
+//! corners: it leaves each corner in the direction of the straight edge plus four times the
+//! bulge, and must not run past the edge it meets there, which may be curved as well. Check
+//! this at sharp corners above all.
 //!
 //! Links can be too short to keep their length. The solver leaves every link a little too
 //! long. Next to a point that alone holds the sheet, the extra length is roughly a fifth to a half of
@@ -141,7 +142,8 @@
 //! per area. Half of the links between neighbours in a row or column stretch by less than 1%
 //! at 600 steps per second. The table gives the stretch that 99% of them stay below, from the
 //! largest sail to the smallest. The few links next to a corner that alone holds part of the
-//! sheet stretch two to three times as much.
+//! sheet stretch two to four times as much. Use the figures as a guide: a sail held tight and
+//! flat, or one with softer diagonal links, stretches further.
 //!
 //! | Sail | 600 steps per second | 1200 steps per second |
 //! |---|---|---|
@@ -246,7 +248,8 @@ public struct Cloth {
 /// How heavy the sheet is, and how it responds to stretching, shearing and bending. Higher
 /// compliance lets a link change length more easily. Zero makes it rigid.
 public struct ClothMaterial {
-    /// Mass of a piece of cloth with an area of 1. Must be positive.
+    /// Mass of a piece of cloth with an area of 1. Must be positive, and give every point a
+    /// mass between 2^-60 and 2^60.
     mass_per_area: f32,
     /// Length that a link along a row or column gives per unit of force.
     stretch_compliance: f32,
@@ -348,7 +351,7 @@ public fn cloth_flat_position(cloth: Cloth, point: u32) -> vec2f {
 ///
 /// The mass is `material.mass_per_area` times the average area of the grid cells that touch
 /// the point. Near curved edges the area is an estimate. In a grid of 23 by 22 points it is
-/// within 0.3% for a bulge of a tenth of the sheet, and 1% for a quarter. A point at an edge counts as much as its neighbours inside, as if the
+/// within about 0.5% for a bulge of a tenth of the sheet, and 2% for a quarter. A point at an edge counts as much as its neighbours inside, as if the
 /// sheet had a hem. All points together therefore weigh more than the flat sheet, by a
 /// factor of about `columns / (columns - 1) * rows / (rows - 1)`.
 ///

@@ -725,8 +725,7 @@ fn test_cloth_fills_a_large_square_sail(ctx: WorkgroupContext) -> vec4<bool> {
 // Fill a triangular sail at 1200 steps per second. The first point is the grid's fourth
 // corner, whose cell is a triangle with a diagonal of 2 cm, among links of 20 to 45 cm. This
 // sail flutters easily and rounding then changes its course, so strong drag calms it. The CPU
-// model's single- and double-precision versions differ by 2e-4, and so does a start moved by
-// 1e-6.
+// model's single- and double-precision versions differ by 2e-4.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 3052u)
 fn test_cloth_fills_a_triangular_sail(ctx: WorkgroupContext) -> vec4<bool> {
