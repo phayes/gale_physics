@@ -1,5 +1,5 @@
-// Swing signs in the wind. Each hangs by its upper edge from a beam that can't move. A spring turns it
-// back, and a rope keeps it from swinging too far out.
+// Simulate signs swinging in the wind. Each hangs from a fixed beam by its upper edge.
+// A rope limits the swing, and a spring turns the sign back towards the beam's orientation.
 
 import gale_physics::constraints::distance::{PointPair_3d, distance_error_3d};
 import gale_physics::dynamics::rigid_body::{
@@ -43,12 +43,12 @@ fn step_signs(@builtin(global_invocation_id) id: vec3u) {
     let state = signs[id.x];
     let support = beams[id.x];
 
-    // The wind pushes on both halves of the board.
+    // The wind pushes harder on one half, so it can turn the sign as well as move it.
     let side = quat_rotate(state.pose.orientation, vec3f(0.25, 0.0, 0.0));
     let load = rigid_load_add_3d(rigid_force_at_3d(side, street.wind), rigid_force_at_3d(-side, 0.8 * street.wind));
     let moved = rigid_step_3d(state, board, load, vec3f(0.0, -9.81, 0.0), street.dt);
 
-    // Pull the edge back to the end of the beam.
+    // Bring the middle of the upper edge back towards the hook at the end of the beam.
     let hook = rigid_point_position_3d(support, vec3f(0.0, 0.0, 1.0));
     let offset = quat_rotate(moved.pose.orientation, edge);
     let matrix = rigid_inverse_mass_matrix_3d(moved.pose, board, offset)
@@ -56,7 +56,7 @@ fn step_signs(@builtin(global_invocation_id) id: vec3u) {
     let push = positive_definite_solve_3x3(matrix, hook - moved.pose.position - offset);
     var pose = rigid_push_3d(moved.pose, board, offset, push);
 
-    // A rope of 0.8 m from the beam to the lower edge stops the board from swinging too far out.
+    // Pull the lower edge towards the beam only when the 0.8 m rope stretches.
     let lower = quat_rotate(pose.orientation, -edge);
     let rope = distance_error_3d(PointPair_3d(support.position, pose.position + lower), 0.8);
     if rope.value > 0.0 {
@@ -65,7 +65,7 @@ fn step_signs(@builtin(global_invocation_id) id: vec3u) {
         pose = rigid_push_3d(pose, board, lower, pull * rope.direction);
     }
 
-    // A soft spring turns the board back in line with the beam.
+    // A soft spring reduces the angle between the sign and the beam.
     let turned = quat_to_rotation_vector(quat_mul(pose.orientation, quat_conjugate(support.orientation)));
     let axis = normalize_or_zero_vec3f(turned);
     let twist_weight = rigid_inverse_inertia_3d(pose, board, axis) + rigid_inverse_inertia_3d(support, beam, axis);

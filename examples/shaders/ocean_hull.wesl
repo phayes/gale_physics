@@ -10,7 +10,8 @@ import gale_physics::effects::floating::FloatingPart;
 /// `half_length`.
 public const half_length = 3.5;
 
-/// Inertia and mass of the boat, which weighs 2500 kg.
+/// The 2500 kg boat has the least resistance to changes in spin about its z axis.
+/// This makes it easier to roll the boat from side to side than to tip it end to end.
 public const boat_body = RigidBody_3d(1.0 / vec3f(9000.0, 9500.0, 2500.0), 1.0 / 2500.0);
 
 /// Number of boxes in `boat_part`.

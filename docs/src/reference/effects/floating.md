@@ -6,9 +6,14 @@
 
 Make boats, barrels and driftwood float, bob and tilt on moving water.
 
-Approximate the hull with boxes. At each step, sample the water height and velocity at
-each box's centre. Add up the forces and the turning effects they produce, then call
-`rigid_step_3d` from `gale_physics::dynamics::rigid_body` once for the whole object.
+Model the hull as a set of boxes. Take one step for the whole object.
+
+1. Sample the water height and velocity at the horizontal position of each box's centre.
+2. Call `floating_part_load` for each box. Add the forces and their turning effects
+   with `rigid_load_add_3d`.
+3. Pass the total to `rigid_step_3d` from `gale_physics::dynamics::rigid_body` once.
+
+This example splits a raft down the middle so a wave can lift one side more than the other.
 
 ```wesl
 import gale_physics::dynamics::rigid_body::{
@@ -21,19 +26,19 @@ import gale_physics::dynamics::rigid_body::{
 };
 import gale_physics::effects::floating::{FloatingPart, FloatingWater, floating_part_load};
 
-// A raft of 2 by 0.5 by 3 m that weighs 1200 kg, made of a left and a right half.
+// The raft measures 2 by 0.5 by 3 m and has a mass of 1200 kg. Each box covers one side.
 const raft = RigidBody_3d(1.0 / vec3f(925.0, 1300.0, 425.0), 1.0 / 1200.0);
 const halves = array<FloatingPart, 2>(
     FloatingPart(vec3f(-0.5, 0.0, 0.0), vec3f(1.0, 0.5, 3.0), vec3f(1.0), vec3f(1.0)),
     FloatingPart(vec3f(0.5, 0.0, 0.0), vec3f(1.0, 0.5, 3.0), vec3f(1.0), vec3f(1.0)),
 );
 
-// Replace this with the height and velocity of your own waves at `place`.
+// For waves, return the water height and velocity at `place` instead of still water.
 fn water_at(place: vec2f) -> FloatingWater {
     return FloatingWater(0.0, vec3f(0.0));
 }
 
-// Water has 1000 kg per cubic metre.
+// Use a water density of 1000 kg per cubic metre.
 fn move_raft(state: RigidState_3d, dt: f32) -> RigidState_3d {
     var load = RigidLoad_3d();
     for (var i = 0u; i < 2u; i++) {
@@ -44,8 +49,10 @@ fn move_raft(state: RigidState_3d, dt: f32) -> RigidState_3d {
 }
 ```
 
-To drive a boat, use `rigid_force_at_3d` for each push from the engine or rudder. Add these
-loads to the water's load before calling `rigid_step_3d`.
+To drive a boat, use `rigid_force_at_3d` for each force from the engine or rudder.
+Give the offset from the boat's centre of mass to where the force acts so the boat
+can turn as well as move. Add these loads to the water's load before calling
+`rigid_step_3d`.
 
 Use metres, kilograms, seconds and radians. The y axis points up. The water isn't affected by
 the object, and objects don't collide with each other.
@@ -66,23 +73,22 @@ the boxes farther apart or raise them relative to the centre of mass.
 
 ### Choose the step
 
-Start with a fixed step of 1/120 of a second. Light, flat objects need especially short
-steps. Check both bobbing and resistance to motion.
+Start with a fixed step of 1/120 s. Light, flat objects need especially short steps.
+Check both how fast the object bobs and how quickly the water slows it down.
 
-For bobbing at `w` radians per second, keep `dt` well below `2 / w` seconds. A longer step
-can launch the object out of the water. For an upright object of mass `m` in kg, let `A`
-be the area its boxes cover from above in m².
-Estimate `w` as `sqrt(density * gravity * A / m)`. The raft above bobs at about 7 radians
-per second, so 1/120 s is safe. Rocking is usually up to twice as fast.
+- For bobbing at `w` radians per second, keep `dt` well below `2 / w` seconds. A longer
+  step can launch the object out of the water. For an upright object, estimate `w` as
+  `sqrt(density * gravity * A / m)`. Use the object's mass `m` in kg and the area `A`
+  its boxes cover when seen from above in m². The raft above bobs at about 7 radians
+  per second, so 1/120 s is safe. Rocking is usually up to twice as fast.
+- For each box axis, estimate how quickly the water slows the box along that axis.
+  The rate per second is `drag * speed / (2 * length) + damping`. Use the speed relative
+  to the water in m/s and the box length along that axis in metres. If the boxes can
+  displace several times the object's mass in water, multiply the rate by that factor.
+  Keep `dt` times the rate below 0.3 or drag can reverse the motion.
 
-Estimate the slowing rate per second for each axis.
-Use `drag * speed / (2 * length) + damping` with speed relative to the water in m/s and
-box length along that axis in metres. If the boxes can displace several times the object's
-mass in water, multiply the rate by that factor.
-
-Keep `dt` times the rate below 0.3. Otherwise drag can reverse the motion. Watch for thin
-plates hitting the water flat. At 6 m/s, a 1 cm thickness and a drag coefficient of 1 give
-a drag rate of 300 per second before the mass adjustment.
+Watch for thin plates hitting the water flat. At 6 m/s, a plate 1 cm thick with a drag
+coefficient of 1 has a drag rate of 300 per second before the mass adjustment.
 
 ## Structs
 
@@ -140,18 +146,21 @@ public fn floating_part_load(
 ) -> RigidLoad_3d
 ```
 
-Returns the force and torque the water exerts on one box, in newtons and newton metres (N m).
-Buoyancy lifts the box. Drag and damping resist motion relative to the water. A box above the
-water gets no load.
+Returns the force in newtons and torque in newton metres (N m) that water exerts on one
+box. The torque describes how the water turns the object about its centre of mass.
 
-Sample `water` at the x and z coordinates of `rigid_point_position_3d(state.pose, part.centre)`.
-Pass the water's `density` in kg per cubic metre (about 1000) and `gravity` in m/s² (9.81 on
-Earth).
+Buoyancy lifts the box. Drag and damping resist motion relative to the water. A box
+above the water receives no force or torque.
 
-The calculation treats the water as level across the box. Lift is exact for an upright
-box. For a tilted box partly under water, the error can reach 5% of the lift when fully
-submerged.
+- Sample `water` at the x and z coordinates of
+  `rigid_point_position_3d(state.pose, part.centre)`.
+- Give the water's `density` in kg per cubic metre, usually about 1000.
+- Give `gravity` in m/s², about 9.81 on Earth.
 
-A single half-submerged box tends to return upright too strongly. For a box several times
-wider than it is tall, the turning effect is about 50% too strong. A narrower box can stay
-upright when it should tip over. Use several boxes across the hull to reduce this error.
+The water surface is assumed level across the box. Lift is exact for an upright box.
+For a tilted box partly under water, the error can reach 5% of the lift the same box
+would get fully submerged.
+
+A single half-submerged box tends to turn upright too strongly. For a box several times
+wider than it is tall, this turning effect is about 50% too strong. A narrower box can
+stay upright when it should tip over. Use several boxes across the hull to reduce the error.

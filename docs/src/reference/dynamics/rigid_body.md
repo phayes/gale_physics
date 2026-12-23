@@ -4,19 +4,20 @@
 
 [Source](https://github.com/phayes/gale_physics/blob/master/shaders/dynamics/rigid_body.wesl)
 
-Move and turn stiff objects, such as a barrel, a mast or a swinging sign.
+Simulate objects that keep their shape as they move and turn, such as planks and signs.
 
-A rigid body keeps its shape. It has a pose (where it is and which way it faces), a velocity
-and a spin. In every step, add up the forces on it and call `rigid_step_3d`.
+A rigid body's pose tells you where it is and which way it faces. Its velocity and spin
+tell you how that pose is changing. At each step, add up the forces and their turning
+effects, then call `rigid_step_3d` once for the body.
 
 ```wesl
 import gale_physics::dynamics::rigid_body::{RigidBody_3d, RigidState_3d, rigid_force_at_3d, rigid_step_3d};
 import nibe_gpu::transforms::quaternion::quat_rotate;
 
-// A plank of 2 by 0.1 by 0.3 m that weighs 30 kg.
+// The plank measures 2 by 0.1 by 0.3 m and has a mass of 30 kg.
 const plank = RigidBody_3d(1.0 / vec3f(0.25, 10.225, 10.025), 1.0 / 30.0);
 
-// Drop the plank while the wind pushes on its right end with 5 N.
+// Let the plank fall as the wind pushes its right end with a force of 5 N.
 fn fall(state: RigidState_3d, dt: f32) -> RigidState_3d {
     let end = quat_rotate(state.pose.orientation, vec3f(1.0, 0.0, 0.0));
     let wind = rigid_force_at_3d(end, vec3f(0.0, 0.0, 5.0));
@@ -24,20 +25,30 @@ fn fall(state: RigidState_3d, dt: f32) -> RigidState_3d {
 }
 ```
 
-Start at rest with
+To start at rest with the body's axes aligned with the scene's axes, use
 `RigidState_3d(RigidPose_3d(position, vec4f(0.0, 0.0, 0.0, 1.0)), vec3f(0.0), vec3f(0.0))`.
 
-Use one unit of length, one of mass, seconds and radians throughout. With metres and
-kilograms, forces are in newtons. Coordinates are right-handed. A body has its own axes, which
-turn with it and have their origin at its centre of mass. For the velocity of a point on a
-body, use `gale_physics::collision::surface::rigid_point_velocity_3d`.
+Choose one unit of length and one of mass. Use them throughout with seconds and radians.
+With metres and kilograms, forces are in newtons.
+
+Coordinates are right-handed. The scene's axes stay fixed. The body's own axes turn with
+it and meet at its centre of mass, the point where it would balance.
+To find the velocity of a point on the body, use
+`gale_physics::collision::surface::rigid_point_velocity_3d`.
 
 ### Hold bodies together
 
-To add a joint or a rope, move the body by `rigid_step_3d` first. Then correct its pose with
-`rigid_push_3d` and `rigid_turn_3d`, and finish with `rigid_correct_3d`. This is the method of
-`gale_physics::solvers::xpbd`, with `rigid_inverse_mass_at_3d` in place of a point's inverse
-mass:
+A joint or rope limits how a body can move. This limit is called a constraint.
+To enforce it with `gale_physics::solvers::xpbd`, follow these steps.
+
+1. Call `rigid_step_3d` to predict where the body would move freely.
+2. Measure how far the body has moved past the limit. Use `rigid_inverse_mass_at_3d`
+   in place of a point's inverse mass so the solver accounts for turning.
+3. Correct the pose with `rigid_push_3d` for a push or `rigid_turn_3d` for a twist.
+4. Call `rigid_correct_3d` once after all corrections to update velocity and spin.
+
+Here a hook holds the middle of a sign's upper edge. Measure `edge` from the centre of
+mass along the sign's axes and give `hook` as a position in the scene.
 
 ```wesl
 import gale_physics::constraints::distance::{PointPair_3d, distance_error_3d};
@@ -53,15 +64,15 @@ import gale_physics::dynamics::rigid_body::{
 import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
 import nibe_gpu::transforms::quaternion::quat_rotate;
 
-// Swing a sign that hangs from a fixed hook by the middle of its upper edge.
+// Let the sign swing from a fixed hook.
 fn swing(state: RigidState_3d, board: RigidBody_3d, edge: vec3f, hook: vec3f, dt: f32) -> RigidState_3d {
     let moved = rigid_step_3d(state, board, RigidLoad_3d(), vec3f(0.0, -9.81, 0.0), dt);
 
-    // Find how far the edge has left the hook, and in which direction.
+    // Measure the gap from the hook to the sign after gravity moves it.
     let offset = quat_rotate(moved.pose.orientation, edge);
     let gap = distance_error_3d(PointPair_3d(hook, moved.pose.position + offset), 0.0);
 
-    // Push the edge back to the hook.
+    // Push the upper edge towards the hook and update the sign's motion.
     let weight = rigid_inverse_mass_at_3d(moved.pose, board, offset, gap.direction);
     let change = xpbd_multiplier_change_f32(gap.value, weight, 0.0, 0.0, dt);
     let pose = rigid_push_3d(moved.pose, board, offset, change * gap.direction);
@@ -69,29 +80,39 @@ fn swing(state: RigidState_3d, board: RigidBody_3d, edge: vec3f, hook: vec3f, dt
 }
 ```
 
-For a constraint between two bodies, add up both inverse masses and give the bodies opposite
-pushes. For a joint, `rigid_inverse_mass_matrix_3d` closes the gap more tightly.
+For a constraint between two bodies, add their inverse masses at the attachment points
+and apply opposite pushes. To close a joint more tightly, use
+`rigid_inverse_mass_matrix_3d` to correct the gap along all three axes at once.
 
 ### Choose the step
 
-Keep the turn per step, `length(spin) * dt`, below a quarter of a radian. Count the spin that a
-torque adds during the step. A long, thin body needs shorter steps: keep the turn below 0.8
-times its thickness divided by its length. In general, keep it below `0.7 * sqrt(smallest / largest)` of
-the body's three moments of inertia.
+Choose `dt` so the turn per step, `length(spin) * dt`, stays below all applicable limits.
+Include any spin added during the step by torque, the turning effect of a force.
 
-Within these limits, the energy of a freely tumbling body changes by less than about 1% in
-1200 steps. At half the limit it lasts more than ten times as long. Far beyond the limit the
-energy can explode.
+- Keep the turn below a quarter of a radian.
+- For a long, thin body, keep the turn in radians below 0.8 times the ratio of thickness
+  to length.
+- In general, keep it below `0.7 * sqrt(smallest / largest)` radians. Use the smallest
+  and largest of the body's three moments of inertia. Each moment measures how much the
+  body resists a change in spin about one of its axes.
 
-These limits hold for moments of inertia that a real object can have: none is larger than the
-sum of the other two. If you change a moment by hand to steady a body, keep to this rule.
+These limits apply to moments of inertia that a real body can have. No moment may exceed
+the sum of the other two. Keep this rule even if you adjust a moment to steady the body.
+
+Within these limits, the energy of a freely tumbling body changes by less than about 1%
+in 1200 steps. This holds for bodies up to 100 times as long as they are thick.
+Shorter steps help only up to a point.
+Rounding alone can change the energy by about 1% in 5000 steps. Far above the step limits,
+the energy can grow out of control.
 
 ### Limits
 
-- Keep bodies near the origin. `rigid_correct_3d` divides the rounding of a position by `dt`.
-  At 1000 m from the origin with steps of 1/480 s, this can change a velocity by 0.03 m/s.
-- Keep all inputs, and the torques, turns, velocities, momenta and inverse masses that they
-  lead to, below 2^60 in magnitude.
+- Keep bodies near the origin. When `rigid_correct_3d` divides a position change by `dt`,
+  it also divides any rounding error by `dt`. At 1000 m from the origin with steps of
+  1/480 s, velocity changes in jumps of 0.03 m/s.
+- Keep magnitudes below 2^60 and, unless zero, above 2^-60. This applies to all inputs
+  and to the resulting torques, turns, velocities, momenta and inverse masses. It also
+  applies to the cross product of an offset and a direction.
 
 ## Structs
 
@@ -104,12 +125,12 @@ public struct RigidPose_3d {
 }
 ```
 
-Where a body is and which way it faces.
+A body's position and orientation in the scene.
 
-- `position` Position of the centre of mass in the scene.
+- `position` Position of the centre of mass in the scene's length units.
 
-- `orientation` Orientation as a unit quaternion. It rotates the body's own axes into the scene's axes.
-  Use `vec4f(0.0, 0.0, 0.0, 1.0)` for a body that isn't turned.
+- `orientation` A unit quaternion that rotates vectors from the body's axes to the scene's axes.
+  Use `vec4f(0.0, 0.0, 0.0, 1.0)` when the two sets of axes line up.
 
 ### `RigidState_3d`
 
@@ -121,14 +142,14 @@ public struct RigidState_3d {
 }
 ```
 
-Where a body is and how it moves. In a buffer it takes 64 bytes.
+A body's pose and motion at one instant. Each state occupies 64 bytes in a buffer.
 
-- `pose` Position and orientation.
+- `pose` The body's position and orientation in the scene.
 
-- `velocity` Velocity of the centre of mass in length units per second.
+- `velocity` Velocity of the centre of mass along the scene's axes, in length units per second.
 
-- `spin` The direction gives the rotation axis in the scene. The length gives the speed in radians
-  per second.
+- `spin` Points along the rotation axis in the scene. Its length is the speed in radians per
+  second. Point your right thumb along `spin` and your fingers curl the way the body turns.
 
 ### `RigidBody_3d`
 
@@ -139,21 +160,27 @@ public struct RigidBody_3d {
 }
 ```
 
-How easily a body moves and turns.
+How readily forces change a body's velocity and spin.
 
-Use zero for both fields to describe a body that nothing can push, such as the ground. It
-keeps its velocity and spin, so set those to zero to hold it still.
+Set both fields to zero for a body that no force can push or turn, such as the ground.
+It keeps its existing velocity and spin. Set those to zero too if it must stay still.
 
-- `inverse_inertia` One divided by the moment of inertia about each of the body's own axes. The moment of
-  inertia is the resistance to turning, in mass times length squared. The body's own axes
-  must be its principal axes, such as the axes of symmetry of a box or a cylinder.
+- `inverse_inertia` One divided by the moment of inertia about each of the body's own axes. A larger
+  moment means it takes more torque to change the spin at the same rate. Measure
+  each moment in mass times length squared.
   
-  For a uniform solid box with sides `s`, the moment about x is
-  `mass / 12 * (s.y * s.y + s.z * s.z)`. The other two axes follow the same pattern.
+  The body's axes must be its principal axes, the directions about which it can spin
+  steadily without torque. For a uniform box, use axes parallel to its edges. For a
+  uniform cylinder, use its central axis and two perpendicular axes across it.
   
-  Either make all three positive, or set all three to zero for a body that can't be turned.
+  For a uniform solid box with side lengths `s`, the moment about x is
+  `mass / 12 * (s.y * s.y + s.z * s.z)`. For each other axis, use the two side
+  lengths perpendicular to it.
+  
+  All three inverse moments must be positive or all three must be zero. Use zero
+  to prevent torque from changing the spin.
 
-- `inverse_mass` One divided by the mass. Zero makes a body whose centre can't be pushed.
+- `inverse_mass` One divided by the mass. Use zero to prevent pushes from moving the centre of mass.
 
 ### `RigidLoad_3d`
 
@@ -164,11 +191,11 @@ public struct RigidLoad_3d {
 }
 ```
 
-A force and its turning effect on a body, both along the scene's axes.
+A force and its turning effect, called torque. Express both along the scene's axes.
 
-- `force` Force in mass times length per second squared.
+- `force` The push on the body, in mass times length per second squared.
 
-- `torque` Torque about the centre of mass in force times length.
+- `torque` The turning effect about the centre of mass, in force times length.
 
 ## Functions
 
@@ -179,8 +206,8 @@ A force and its turning effect on a body, both along the scene's axes.
 public fn rigid_point_position_3d(pose: RigidPose_3d, point: vec3f) -> vec3f
 ```
 
-Returns where a point of the body is in the scene. Pass `point` along the body's own axes,
-measured from its centre of mass.
+Returns the position in the scene of a point fixed to the body.
+Measure `point` from the centre of mass along the body's own axes, in length units.
 
 ### `rigid_force_at_3d`
 
@@ -189,8 +216,10 @@ measured from its centre of mass.
 public fn rigid_force_at_3d(offset: vec3f, force: vec3f) -> RigidLoad_3d
 ```
 
-Returns the force and torque of a push at one point. Measure `offset` from the centre of mass
-to that point. Pass both `offset` and `force` along the scene's axes.
+Returns `force` and the torque it produces about the centre of mass.
+
+Give both vectors along the scene's axes. Measure `offset` from the centre of mass to
+where the force acts. A force applied at the centre produces no torque.
 
 ### `rigid_load_add_3d`
 
@@ -199,7 +228,7 @@ to that point. Pass both `offset` and `force` along the scene's axes.
 public fn rigid_load_add_3d(a: RigidLoad_3d, b: RigidLoad_3d) -> RigidLoad_3d
 ```
 
-Returns the combined force and torque of two loads on the same body.
+Returns one load with the total force and torque of `a` and `b` on the same body.
 
 ### `rigid_step_3d`
 
@@ -214,16 +243,18 @@ public fn rigid_step_3d(
 ) -> RigidState_3d
 ```
 
-Returns the body's new position, orientation, velocity and spin after `dt` seconds.
+Returns the body's position, orientation, velocity and spin after `dt` seconds.
 
-Add up all forces except weight in `load`. Pass gravity as `acceleration`, such as
-`vec3f(0.0, -9.81, 0.0)`. The body moves at its new velocity for the whole step.
+Add the forces and torques to `load`, leaving out weight. Pass gravity separately
+as `acceleration` in length units per second squared, for example `vec3f(0.0, -9.81, 0.0)`
+when y points up and lengths are in metres. The body moves at its new velocity for the
+whole step.
 
-A body with an inverse mass of zero ignores forces and `acceleration`. One with an inverse
-inertia of zero ignores torques. Such a body keeps its velocity or spin.
+- With zero inverse mass, the body ignores forces and `acceleration` and keeps its velocity.
+- With zero inverse inertia, it ignores torques and keeps its spin.
 
-`dt` must be nonnegative. See the module introduction for the longest step, and for the moments
-of inertia it applies to.
+`dt` must be nonnegative. At zero, only rounding can change the state. See the module's
+step limits for how large `dt` can be and which moments of inertia those limits cover.
 
 ### `rigid_inverse_mass_at_3d`
 
@@ -237,16 +268,17 @@ public fn rigid_inverse_mass_at_3d(
 ) -> f32
 ```
 
-Returns the body's inverse mass as felt at one point: how easily a push there moves that point
-along `direction`. It counts both the movement of the whole body and its turn.
+Returns the effective inverse mass at a point. It measures how easily a push along
+`direction` moves that point in the same direction. Both the motion of the centre of
+mass and the turn of the body count.
 
-Use it for a constraint's `weight_sum` in `gale_physics::solvers::xpbd`. For a constraint
-between two bodies, add up the results of both.
+- Measure `offset` from the centre of mass to the point along the scene's axes.
+- Give `direction` along the scene's axes. Usually it has length one. The result scales
+  with the square of its length, so a zero vector gives zero.
 
-- `offset` leads from the centre of mass to the point, along the scene's axes.
-- `direction` is usually a unit vector along the scene's axes. For another length, the result
-  grows with the square of that length. This suits a constraint gradient of any length. A zero
-  direction gives zero.
+For `gale_physics::solvers::xpbd`, you can pass a constraint's gradient directly as
+`direction`. The gradient points where the error grows fastest and its length gives the
+rate of growth. Use the result as `weight_sum`, adding both results for two bodies.
 
 ### `rigid_inverse_mass_matrix_3d`
 
@@ -259,22 +291,24 @@ public fn rigid_inverse_mass_matrix_3d(
 ) -> mat3x3f
 ```
 
-Returns the body's inverse mass at one point for all directions at once. For small turns, a push
-at that point moves it by the matrix times the push.
+Returns a matrix that predicts how a push at a point will move that point. For small
+turns, multiply the matrix by the push to get the change in position.
 
-Use it to close a joint in all three directions with one push, which leaves smaller gaps than
-pushing along the gap alone:
+Measure `offset` from the centre of mass to the point along the scene's axes. The matrix
+is symmetric up to rounding. For just one direction, `rigid_inverse_mass_at_3d` costs less.
 
-1. Add up the matrices of both bodies. At least one must have a positive inverse mass.
-2. Subtract the first body's point from the second body's point to get the gap.
+To join two bodies, close the gap along all three axes at once. This leaves a smaller
+gap than pushing only along the line between the points.
+
+1. Add the matrices for the two attachment points. At least one body must have positive
+   inverse mass.
+2. Subtract the first point's position in the scene from the second's to get the gap.
 3. Pass the sum and the gap to `nibe_gpu::linalg::matrix::positive_definite_solve_3x3`.
-4. Give the result to the first body with `rigid_push_3d`, and its negative to the second.
+4. Use `rigid_push_3d` to apply the result to the first body and its negative to the second.
 
-The solve gets less accurate for a point far from the centre of a body that turns very easily.
-Keep the largest inverse mass at the point below about a million times the smallest.
-
-`offset` leads from the centre of mass to the point, along the scene's axes. The matrix is
-symmetric up to rounding. For a single direction, `rigid_inverse_mass_at_3d` is cheaper.
+The solve loses accuracy far from the centre of a body that turns easily. Across all
+directions at the point, keep the largest inverse mass below about a million times
+the smallest.
 
 ### `rigid_inverse_inertia_3d`
 
@@ -287,13 +321,14 @@ public fn rigid_inverse_inertia_3d(
 ) -> f32
 ```
 
-Returns the body's inverse moment of inertia about `axis`: how easily it turns about that axis.
+Returns the inverse moment of inertia about `axis`. It measures how readily a twist
+about that axis turns the body in the same direction.
 
-Use it for a constraint's `weight_sum` in `gale_physics::solvers::xpbd` when the constraint
-only turns bodies. For a constraint between two bodies, add up the results of both.
+Give `axis` along the scene's axes, usually as a unit vector. The result scales with
+the square of the vector's length.
 
-`axis` is usually a unit vector along the scene's axes. For another length, the result grows
-with the square of that length.
+For a constraint that only turns bodies, use the result as `weight_sum` in
+`gale_physics::solvers::xpbd`. Add the two results if the constraint joins two bodies.
 
 ### `rigid_push_3d`
 
@@ -307,19 +342,19 @@ public fn rigid_push_3d(
 ) -> RigidPose_3d
 ```
 
-Returns the pose after a push at one point moves and turns the body. Use it to apply a
-constraint's correction.
+Returns the pose after a push at one point moves and turns the body.
+Use this to correct a constraint error. To move two bodies together or apart,
+apply `push` to one and `-push` to the other.
 
-- `offset` leads from the centre of mass to the point, along the scene's axes.
-- `push` is in mass times length, along the scene's axes. In
-  `gale_physics::solvers::xpbd`, it is the multiplier change times the gradient. The centre
-  of mass moves by `inverse_mass * push`.
+- Measure `offset` from the centre of mass to the point along the scene's axes.
+- Give `push` along the scene's axes in mass times length. With
+  `gale_physics::solvers::xpbd`, multiply the solver's multiplier change by the
+  constraint's gradient to get `push`.
 
-For small turns, the point moves along a unit `direction` by the result of
-`rigid_inverse_mass_at_3d` times the length of the push. Large turns come out smaller, as
-`rigid_turn_3d` explains.
-
-To push two bodies apart or together, give one `push` and the other `-push`.
+The centre of mass moves by `inverse_mass * push`. For small turns, you can also predict
+how far the point moves along the push. Pass the push's unit direction to
+`rigid_inverse_mass_at_3d` and multiply the result by the length of `push`.
+For large turns, `rigid_turn_3d` reduces the angle, so this estimate is less accurate.
 
 ### `rigid_turn_3d`
 
@@ -332,16 +367,17 @@ public fn rigid_turn_3d(
 ) -> RigidPose_3d
 ```
 
-Returns the pose after `twist` turns the body around its centre of mass. Use it to apply the
-correction of a constraint on a body's orientation.
+Returns the pose after a twist turns the body about its centre of mass. Use this to
+correct the body's orientation without moving its centre.
 
-The direction of `twist` is an axis along the scene's axes. Its length is in mass times length
-squared. In `gale_physics::solvers::xpbd`, `twist` is the multiplier change times the axis. The
-body turns by its inverse moment of inertia times `twist`, in radians.
+Give `twist` along the scene's axes. Its direction gives the twist axis and its length
+is in mass times length squared. With `gale_physics::solvers::xpbd`, multiply the solver's
+multiplier change by the axis to get `twist`.
 
-A large turn comes out smaller, which keeps a strong correction from spinning the body around:
-0.5 radians become 0.49, 1 radian becomes 0.93, and no correction reaches half a turn. Repeat
-the correction to turn further.
+The requested turn in radians is the body's inverse inertia applied to `twist`.
+Large corrections turn the body less to keep it from spinning around. A request for
+0.5 radians gives about 0.49 radians and 1 radian gives about 0.93 radians. No single
+correction exceeds half a turn. Repeat the correction to turn further.
 
 ### `rigid_correct_3d`
 
@@ -354,15 +390,13 @@ public fn rigid_correct_3d(
 ) -> RigidState_3d
 ```
 
-Returns the state of a body whose pose was corrected at the end of a step. Its velocity and
-spin change to match the correction.
+Returns the corrected pose with velocity and spin adjusted to match the correction.
+Call this once per step after the last push or turn.
 
-- `predicted` is the result of `rigid_step_3d` in this step.
-- `corrected` is the pose after all pushes and turns that started from `predicted.pose`.
-- `dt` is the length of the step in seconds and must be positive.
+- Pass the result of this step's `rigid_step_3d` call as `predicted`.
+- Pass the pose after all pushes and turns starting from `predicted.pose` as `corrected`.
+- Use the same step length `dt` in seconds. It must be positive.
 
-The change in velocity is the distance between the two poses divided by `dt`. The change in
-spin is the turn between them divided by `dt`, taking the shorter way around. If the poses are
-equal, velocity and spin stay exactly the same.
-
-Call it once per step, after the last correction.
+The change in velocity is the change in position divided by `dt`. The change in spin
+is the shortest turn from the predicted orientation to the corrected one divided by
+`dt`. If the poses are equal, velocity and spin stay exactly the same.

@@ -1,4 +1,4 @@
-// Expected values come from hand calculations or closed forms, which the comments show.
+// Each test explains how to work out the expected motion or load independently.
 
 import gale_physics::constraints::distance::{PointPair_3d, distance_error_3d};
 import gale_physics::dynamics::rigid_body::{
@@ -29,14 +29,15 @@ import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_from_rotation_vec
 
 const upright = vec4f(0.0, 0.0, 0.0, 1.0);
 
-// A quarter turn around z. It takes the body's x axis to the scene's y axis, and its y axis to -x.
+// A quarter turn about z maps the body's x axis to the scene's y axis and its y axis to −x.
 const quarter = vec4f(0.0, 0.0, 0.70710678, 0.70710678);
 
-// A body of 2 kg with moments of inertia of 1, 4 and 2 kg m².
+// The 2 kg body has moments of inertia of 1, 4 and 2 kg m² about its x, y and z axes.
 const uneven = RigidBody_3d(vec3f(1.0, 0.25, 0.5), 0.5);
 const immovable = RigidBody_3d(vec3f(0.0), 0.0);
 
-// A unit quaternion up to rounding. Normalizing it again would change its last bits.
+// This quaternion has unit length to within rounding. Normalising it again changes its last
+// bits, so an unnecessary change of orientation is detectable.
 const uneven_turn = vec4f(0.6, 0.0, 0.8000002, 0.0);
 
 fn still(pose: RigidPose_3d) -> RigidState_3d {
@@ -47,17 +48,19 @@ fn own_axes(state: RigidState_3d, v: vec3f) -> vec3f {
     return quat_rotate(quat_conjugate(state.pose.orientation), v);
 }
 
-// ---- Forces and steps ----
+// Forces and free motion
 
-// The quarter turn takes (2, 0, 1) to (0, 2, 1).
+// A quarter turn about z takes the offset (2, 0, 1) to (0, 2, 1). Adding the centre's
+// position (1, 2, 3) gives (1, 4, 4).
 @expects(true)
 fn test_rigid_point_position() -> bool {
     let pose = RigidPose_3d(vec3f(1.0, 2.0, 3.0), quarter);
     return approx_eq_abs_vec3f(rigid_point_position_3d(pose, vec3f(2.0, 0.0, 1.0)), vec3f(1.0, 4.0, 4.0), 1e-6);
 }
 
-// Applying 3 N along z at an offset of 2 m along x gives -6 N m of torque about y. Add this
-// to the second load.
+// A force of 3 N along z acts 2 m along x from the centre. Since x crossed with z gives
+// −y, the torque about y is −2 × 3 = −6 N m. Adding the second load gives a force of
+// (1, 2, 7) N and a torque of (5, −5, 7) N m.
 @expects(vec2(true))
 fn test_rigid_force_at() -> vec2<bool> {
     let load = rigid_load_add_3d(
@@ -67,10 +70,12 @@ fn test_rigid_force_at() -> vec2<bool> {
     return vec2(all(load.force == vec3f(1.0, 2.0, 7.0)), all(load.torque == vec3f(5.0, -5.0, 7.0)));
 }
 
-// A 40 N push along x accelerates 10 kg at 4 m/s². Gravity pulls down at 3 m/s². After 0.5 s
-// the velocity changes by (2, -1.5, 0) m/s. The step uses the new velocity to move. With
-// inertia of 4 kg m² about y, 8 N m of torque gives 1 rad/s after 0.5 s and a turn of half a
-// radian.
+// A 40 N force on 10 kg gives 4 m/s² along x. Gravity adds 3 m/s² downwards. In 0.5 s the
+// velocity changes by (2, −1.5, 0) m/s to (3, −1.5, 0) m/s. Moving at this new velocity for
+// the whole step takes the centre from (1, 2, 3) to (2.5, 1.25, 3) m.
+//
+// About y, 8 N m of torque divided by 4 kg m² gives 2 rad/s². After 0.5 s the spin is
+// 1 rad/s. A turn of half a radian takes the z axis to (sin(0.5), 0, cos(0.5)).
 @expects(vec4(true))
 fn test_rigid_step() -> vec4<bool> {
     let state = RigidState_3d(RigidPose_3d(vec3f(1.0, 2.0, 3.0), upright), vec3f(1.0, 0.0, 0.0), vec3f(0.0));
@@ -86,8 +91,9 @@ fn test_rigid_step() -> vec4<bool> {
     );
 }
 
-// A third of a turn around (1, 1, 1) has taken the body's x axis, with an inertia of 1 kg m², to the scene's
-// y axis. A torque of 3 N m about y gives 1.5 rad/s after 0.5 s.
+// A third of a turn about (1, 1, 1) aligns the body's x axis with the scene's y axis.
+// The moment about that axis is 1 kg m². Starting from rest, a torque of 3 N m about y
+// gives a spin of 3 × 0.5 / 1 = 1.5 rad/s after 0.5 s.
 @expects(true)
 fn test_rigid_step_torque_on_turned_body() -> bool {
     let load = RigidLoad_3d(vec3f(0.0), vec3f(0.0, 3.0, 0.0));
@@ -96,9 +102,10 @@ fn test_rigid_step_torque_on_turned_body() -> bool {
     return approx_eq_abs_vec3f(next.spin, vec3f(0.0, 1.5, 0.0), 1e-5);
 }
 
-// An uneven object that tumbles freely keeps its angular momentum of (2, 0.6, 2.5) in the scene,
-// while the spin around its own axes changes. After 2 s, a precise solver gives
-// (0.51978, 0.87740, 0.32254) around those axes.
+// Multiply the initial spin (1, 0.2, 0.5) by the moments (2, 3, 5) axis by axis to get
+// angular momentum (2, 0.6, 2.5). With no torque this stays fixed in the scene, even as
+// the spin changes. After 2 s a high-precision solver gives a spin of
+// (0.51978, 0.87740, 0.32254) rad/s along the body's own axes.
 @expects(vec2(true))
 fn test_rigid_step_tumbling() -> vec2<bool> {
     let inertia = vec3f(2.0, 3.0, 5.0);
@@ -113,9 +120,9 @@ fn test_rigid_step_tumbling() -> vec2<bool> {
     );
 }
 
-// Return the rotational energy in joules after 10 s of free tumbling and the highest spin in
-// rad/s about the object's own z axis during that time. Every step passes through
-// `rigid_correct_3d`, as in a solver whose constraints are all satisfied.
+// Returns the rotational energy in joules after 10 s of free tumbling and the highest
+// spin about the body's own z axis in rad/s during those 10 s. Each step calls
+// `rigid_correct_3d` with the pose unchanged, as when all constraints are satisfied.
 fn tumble(inertia: vec3f, spin: vec3f) -> vec2f {
     let body = RigidBody_3d(1.0 / inertia, 1.0);
     var state = RigidState_3d(RigidPose_3d(vec3f(0.0), upright), vec3f(0.0), spin);
@@ -130,9 +137,12 @@ fn tumble(inertia: vec3f, spin: vec3f) -> vec2f {
     return vec2f(0.5 * dot(inertia, own_spin * own_spin), most_z);
 }
 
-// A tumbling object keeps its energy of (1 * 1² + 10 * 2²) / 2 = 20.5 J, while its spin moves from
-// its y axis to its z axis and back. At 20 rad/s around x and y, it keeps 2200 J. Rounding in 1200
-// steps may change the energy by up to 1%.
+// As the body tumbles, the spin about y shifts to z and back. Its peak about z should
+// reach 2 rad/s in the slow case and 20 rad/s in the fast one. Free rotation keeps the
+// initial energy, half the sum of each moment times the squared spin about that axis.
+// At 1 and 2 rad/s about x and y, this gives (1 × 1² + 10 × 2²) / 2 = 20.5 J.
+// At 20 rad/s about both axes it gives (1 × 20² + 10 × 20²) / 2 = 2200 J.
+// Allow 1% for rounding over 1200 steps.
 @expects(vec4(true))
 fn test_rigid_step_keeps_energy() -> vec4<bool> {
     let slow = tumble(vec3f(1.0, 10.0, 10.0), vec3f(1.0, 2.0, 0.0));
@@ -145,17 +155,20 @@ fn test_rigid_step_keeps_energy() -> vec4<bool> {
     );
 }
 
-// The moments of a long rod differ by a factor of 100, so it may turn by 0.7 / 10 = 0.07 radians
-// per step. At a spin of 8.08 rad/s it turns by 0.067. It keeps (0.1 * 5² + 10 * 6.35²) / 2 = 202.86 J.
+// The rod's largest moment is 100 times its smallest. The turn limit per step is
+// 0.7 / √100 = 0.7 / 10 = 0.07 radians. At 8.08 rad/s each 1/120 s step turns the rod
+// by 0.067 radians. Its energy should stay at (0.1 × 5² + 10 × 6.35²) / 2 ≈ 202.86 J
+// as the 6.35 rad/s spin about y swings towards z.
 @expects(vec2(true))
 fn test_rigid_step_long_rod() -> vec2<bool> {
     let rod = tumble(vec3f(0.1, 10.0, 10.0), vec3f(5.0, 6.35, 0.0));
     return vec2(approx_eq_rel_f32(rod.x, 202.86, 0.01), rod.y > 6.0);
 }
 
-// A spar of 10 m whose moments differ by a factor of 1666 turns end over end about its own y axis, from a
-// slanted start. Rounding must not make it spin about its length. After 10 s at 1.04 rad/s it has turned by
-// 10.4 radians, so its x axis is at a cosine of -0.56098 to where it started.
+// The 10 m spar starts at a slant and tumbles end over end about its own y axis.
+// Its moments differ by a factor of 1666, so even slight rounding could make it spin
+// about its length (x). At 1.04 rad/s for 10 s it should turn 10.4 radians about y alone.
+// The dot product of its initial and final x axes is therefore cos(10.4) ≈ −0.56098.
 @expects(vec3(true))
 fn test_rigid_step_thin_spar() -> vec3<bool> {
     let start = vec4f(0.1825742, -0.3651484, 0.5477226, 0.7302967);
@@ -174,8 +187,9 @@ fn test_rigid_step_thin_spar() -> vec3<bool> {
     );
 }
 
-// Nothing pushes an immovable body, but it keeps moving. In 0.5 s it travels half of its velocity,
-// and a spin of pi radians per second about z makes a quarter turn. At rest its pose stays exact.
+// The load and gravity leave the prescribed motion unchanged. In 0.5 s the centre moves
+// by 0.5 × (4, −2, 1) = (2, −1, 0.5) m to (3, 1, 3.5) m. A spin of π rad/s about z turns
+// x to y in a quarter turn. At rest the pose must stay exactly the same.
 @expects(vec4(true))
 fn test_rigid_step_immovable() -> vec4<bool> {
     let load = RigidLoad_3d(vec3f(9.0, 8.0, 7.0), vec3f(6.0, 5.0, 4.0));
@@ -195,8 +209,10 @@ fn test_rigid_step_immovable() -> vec4<bool> {
     );
 }
 
-// A body pinned at its centre still turns: 3 N m on 1 kg m² gives 1.5 rad/s after 0.5 s. A body that
-// can't turn still falls: 9.81 m/s² gives 4.905 m/s.
+// Pinning the centre still lets the body turn. With a moment of 1 kg m² about x, a
+// torque of 3 N m gives 3 × 0.5 / 1 = 1.5 rad/s in 0.5 s. With only rotation locked,
+// 4 N on 2 kg gives 1 m/s along x in the same time, and gravity gives
+// 9.81 m/s² × 0.5 s = 4.905 m/s downwards.
 @expects(vec4(true))
 fn test_rigid_step_half_immovable() -> vec4<bool> {
     let load = RigidLoad_3d(vec3f(4.0, 0.0, 0.0), vec3f(3.0, 0.0, 0.0));
@@ -211,11 +227,12 @@ fn test_rigid_step_half_immovable() -> vec4<bool> {
     );
 }
 
-// ---- Pushes and turns ----
+// How a push or twist changes the pose
 
-// The quarter turn puts the body's x axis, with an inverse inertia of 1, along the scene's y axis.
-// Pushing along x at 2 m along z turns the body about y. That gives 0.5 + 2² * 1 = 4.5. A direction
-// three times as long gives 9 times as much. Pushing along the offset doesn't turn the body.
+// The quarter turn aligns the body's x axis (inverse inertia 1) with the scene's y axis.
+// Pushing along x at a point 2 m along z turns the body about y. The inverse mass at that
+// point is 0.5 + 2² × 1 = 4.5. Tripling the direction gives 9 × 4.5 = 40.5. A push along
+// the offset causes no turn, leaving just 0.5. An immovable body contributes zero.
 @expects(vec4(true))
 fn test_rigid_inverse_mass_at() -> vec4<bool> {
     let pose = RigidPose_3d(vec3f(7.0, 8.0, 9.0), quarter);
@@ -228,10 +245,12 @@ fn test_rigid_inverse_mass_at() -> vec4<bool> {
     );
 }
 
-// After the quarter turn, the inverse inertia about the scene's axes is (0.25, 1, 0.5). Unit pushes along
-// x, y and z at (1, 3, 2) have torques of a = (0, 2, -3), b = (-2, 0, 1) and c = (3, -1, 0). Weigh the
-// products of two torques by the inverse inertia. For example, a with a gives 4 * 1 + 9 * 0.5 = 8.5 and
-// a with b gives -3 * 1 * 0.5 = -1.5. Then add the inverse mass of 0.5 on the diagonal.
+// After the quarter turn the inverse inertias along the scene's axes are (0.25, 1, 0.5).
+// Cross the offset (1, 3, 2) with unit pushes along x, y and z to get the turning effects
+// a = (0, 2, −3), b = (−2, 0, 1) and c = (3, −1, 0).
+// For each pair, multiply matching components, weight each product by the corresponding
+// inverse inertia and add. Pairing a with itself gives 4 × 1 + 9 × 0.5 = 8.5. Pairing a
+// with b gives −3 × 1 × 0.5 = −1.5. Add the inverse mass of 0.5 to each diagonal entry.
 @expects(mat3x3f(vec3f(1.0), vec3f(1.0), vec3f(1.0)))
 fn test_rigid_inverse_mass_matrix() -> mat3x3f {
     let matrix = rigid_inverse_mass_matrix_3d(RigidPose_3d(vec3f(7.0, 8.0, 9.0), quarter), uneven, vec3f(1.0, 3.0, 2.0));
@@ -239,8 +258,9 @@ fn test_rigid_inverse_mass_matrix() -> mat3x3f {
     return approx_eq_each_mat3x3f(matrix, expected, 1e-5, 0.0);
 }
 
-// Solving with the matrix gives a push that moves the point by the whole gap in one go. The gap is small
-// enough for the point's curved path to stay within 2e-5 m of it.
+// Solving for the push should move the attachment point across the whole gap in one step.
+// Allow 2e-5 m per component for the slight curve in its path as the body turns. The centre
+// alone should move by a different amount.
 @expects(vec2(true))
 fn test_rigid_inverse_mass_matrix_closes_gap() -> vec2<bool> {
     let pose = RigidPose_3d(vec3f(0.0), vec4f(0.1825742, -0.3651484, 0.5477226, 0.7302967));
@@ -255,9 +275,10 @@ fn test_rigid_inverse_mass_matrix_closes_gap() -> vec2<bool> {
     );
 }
 
-// A third of a turn around (1, 1, 1) takes the body's x axis to the scene's y axis, y to z and z to x. The
-// scene's x, y and z axes then have inverse inertias of 0.5, 1 and 0.25. Halfway between x and y the
-// result is (0.5 + 1) / 2. An axis twice as long gives 4 times as much.
+// A third of a turn about (1, 1, 1) maps the body's x, y and z axes to the scene's y, z
+// and x axes. The scene's x, y and z axes now have inverse inertias of 0.5, 1 and 0.25.
+// Halfway between x and y the two squared components are equal, giving (0.5 + 1) / 2 = 0.75.
+// Doubling the z axis gives 4 times its value, or 4 × 0.25 = 1.
 @expects(vec4(true))
 fn test_rigid_inverse_inertia() -> vec4<bool> {
     let pose = RigidPose_3d(vec3f(7.0, 8.0, 9.0), vec4f(0.5));
@@ -269,9 +290,11 @@ fn test_rigid_inverse_inertia() -> vec4<bool> {
     );
 }
 
-// Push the turned body by 0.001 kg m along x at 2 m along z. Its centre moves 0.0005 m and it turns
-// 0.002 radians about y. That moves the point another 0.004 m along x, as an inverse mass of 4.5
-// predicts.
+// A push of 0.001 kg m along x moves the 2 kg body's centre by 0.0005 m. Applied 2 m
+// along z, it also turns the body by about 0.002 radians about y. The body's x axis
+// already points along y, so it stays there. The turn adds 2 × sin(0.002) ≈ 0.004 m
+// along x and leaves z at 2 × cos(0.002) ≈ 1.999996 m. The total shift along x is
+// 0.0045 m, as predicted by an inverse mass of 4.5.
 @expects(vec4(true))
 fn test_rigid_push() -> vec4<bool> {
     let pose = RigidPose_3d(vec3f(0.0), quarter);
@@ -286,9 +309,11 @@ fn test_rigid_push() -> vec4<bool> {
     );
 }
 
-// A twist about the scene's y axis meets an inverse inertia of 1. A turn of `a` radians takes the
-// z axis to (sin a, 0, cos a). A twist of 0.5 turns by 2 * atan(0.25) = 0.48996 radians, and one of 1
-// by 2 * atan(0.5) = 0.92730. A huge twist stays just below half a turn, where z has turned to -z.
+// The inverse inertia about the scene's y axis is 1. A turn of `a` radians about y
+// takes z to (sin(a), 0, cos(a)) and leaves the centre fixed. A twist of 0.5 gives
+// 2 × atan(0.25) ≈ 0.48996 radians. A twist of 1 gives 2 × atan(0.5) ≈ 0.92730 radians.
+// At 1000 the angle is 2 × atan(500), just short of half a turn, so z points nearly
+// along −z.
 @expects(vec4(true))
 fn test_rigid_turn() -> vec4<bool> {
     let pose = RigidPose_3d(vec3f(1.0, 2.0, 3.0), quarter);
@@ -304,11 +329,12 @@ fn test_rigid_turn() -> vec4<bool> {
     );
 }
 
-// ---- Corrected states ----
+// How pose corrections change velocity and spin
 
-// The correction moves the body by (0.01, -0.02, 0.03) m and turns it by 0.02 radians about the scene's
-// y axis within 0.01 s. That adds (1, -2, 3) m/s and 2 rad/s. The quaternions (sin(0.01), cos(0.01)) *
-// quarter are worked out by hand. Changing the sign of one doesn't change the turn.
+// In 0.01 s the correction moves the centre by (0.01, −0.02, 0.03) m and turns the body
+// by 0.02 radians about the scene's y axis. Dividing by 0.01 s adds (1, −2, 3) m/s to
+// velocity and 2 rad/s to spin about y. The corrected quaternion is the hand-calculated
+// product (0, sin(0.01), 0, cos(0.01)) × `quarter`. Negating it gives the same turn.
 @expects(vec4(true))
 fn test_rigid_correct() -> vec4<bool> {
     let predicted = RigidState_3d(
@@ -328,8 +354,8 @@ fn test_rigid_correct() -> vec4<bool> {
     );
 }
 
-// A body that no constraint moved keeps its motion exactly, even for a step of a microsecond. Try 32
-// orientations, because rounding would show in only some of them.
+// An unchanged pose must preserve velocity and spin exactly. A step of one microsecond
+// magnifies any rounding error. Check 32 orientations because only some reveal the error.
 @expects(vec2(true))
 fn test_rigid_correct_untouched() -> vec2<bool> {
     var kept = vec2(true);
@@ -346,8 +372,9 @@ fn test_rigid_correct_untouched() -> vec2<bool> {
     return kept;
 }
 
-// The smallest possible change to two components, e = 2^-25, turns the body by 2 * e radians about x. In a
-// microsecond that is 0.0596 rad/s. The other sign of the same orientation must give the same spin.
+// Lowering two components from 0.5 to the next smaller float changes each by e = 2^-25.
+// This gives a turn of about 2 × e radians about x. Dividing by one microsecond gives
+// 0.0596 rad/s for either sign of the corrected quaternion.
 @expects(vec2(true))
 fn test_rigid_correct_tiny_turn() -> vec2<bool> {
     let state = still(RigidPose_3d(vec3f(0.0), vec4f(0.5)));
@@ -365,10 +392,11 @@ fn angular_momentum(state: RigidState_3d, body: RigidBody_3d, place: vec3f) -> v
     return quat_rotate(state.pose.orientation, own) + cross(place, state.velocity / body.inverse_mass);
 }
 
-// Push two uneven bodies apart at a point they share. Their total momentum and angular momentum stay
-// zero. The first gains 0.01 / 0.01 = 1 kg m/s and angular momentum of (3, -4, 1) x (0.6, 0, 0.8) =
-// (-3.2, -1.8, 2.4) about its own centre. The bodies turn by up to 0.02 radians, which changes their
-// angular momentum by about 1%.
+// Equal and opposite pushes at a shared point should leave both total momentum and total
+// angular momentum at zero. The first body gains 0.01 / 0.01 = 1 kg m/s of momentum.
+// About its centre, the angular momentum gained is the offset crossed with that momentum,
+// (3, −4, 1) × (0.6, 0, 0.8) = (−3.2, −1.8, 2.4) kg m²/s. Allow about 1% variation in
+// angular momentum as the bodies turn by up to 0.02 radians.
 @expects(vec4(true))
 fn test_rigid_push_keeps_momentum() -> vec4<bool> {
     let other = RigidBody_3d(vec3f(0.2, 0.1, 0.15), 0.25);
@@ -389,9 +417,9 @@ fn test_rigid_push_keeps_momentum() -> vec4<bool> {
     );
 }
 
-// ---- A joint ----
+// A joint with a fixed hook
 
-// The example of the module's introduction.
+// Use the swinging sign from the module introduction to test a pendulum.
 fn swing(state: RigidState_3d, board: RigidBody_3d, edge: vec3f, hook: vec3f, dt: f32) -> RigidState_3d {
     let moved = rigid_step_3d(state, board, RigidLoad_3d(), vec3f(0.0, -9.81, 0.0), dt);
     let offset = quat_rotate(moved.pose.orientation, edge);
@@ -402,10 +430,13 @@ fn swing(state: RigidState_3d, board: RigidBody_3d, edge: vec3f, hook: vec3f, dt
     return rigid_correct_3d(moved, pose, dt);
 }
 
-// A thin rod of 2 m and 3 kg hangs by its upper end. Its inertia is 3 * 2² / 12 = 1 kg m² about its centre
-// and 1 + 3 * 1² = 4 about the hook. It swings at sqrt(3 * 9.81 * 1 / 4) = 2.71247 radians per second,
-// once every 2.316406 s. Released 0.1 m to the right, the lower end is as far to the left after half a
-// period, back after one, and passes the middle a quarter later. The solver may take 7% of the swing.
+// A thin rod 2 m long with a mass of 3 kg hangs from its upper end. Its moment of inertia
+// is 3 × 2² / 12 = 1 kg m² about the centre. The hook is 1 m away, so the moment there
+// is 1 + 3 × 1² = 4 kg m². For small swings the angular frequency is
+// √(3 × 9.81 × 1 / 4) ≈ 2.71247 rad/s, giving a period of 2π / 2.71247 ≈ 2.316406 s.
+// Release the lower end 0.1 m to the right. It should swing as far left after half a
+// period, return after one period and pass the middle a quarter period later. Allow
+// the solver to reduce the swing by up to 7%.
 @expects(vec4(true))
 fn test_rigid_pendulum() -> vec4<bool> {
     let rod = RigidBody_3d(1.0 / vec3f(1.0, 0.01, 1.0), 1.0 / 3.0);
