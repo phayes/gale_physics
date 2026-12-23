@@ -54,8 +54,9 @@ const SHADERS: [&str; 37] = [
 // Each entry gives the shader name, invocations per workgroup and shared memory in 32-bit
 // words. One workgroup updates one object or transforms one row or column of an ocean tile.
 //
-// Reserve 7 words per tree point, 3 per rope point and 6 per flag point. Flags need one more
-// word per 32 points to mark those pinned to the pole, and at least 128 invocations. Nibe's
+// Reserve 7 words per tree point, 3 per rope point and 6 per flag point. Use one extra
+// word per 32 flag points to mark which points stay pinned to the pole.
+// Use at least 128 invocations so each handles at most 4 flag points. Nibe's
 // Fourier transform uses 4 words per invocation.
 //
 // The largest sail uses 506 of 512 points. Reserve 3 words for the force at each of its 45

@@ -37,13 +37,15 @@ fn push(position: vec3f, wind: Wind) -> vec3f {
 
 ### Cost
 
-Sampling the wind is often the most expensive part of moving an object. When you split
-a frame into substeps, call `wind_velocity` once for each moving point and reuse the
-result in every substep. Still calculate drag in each substep, because the point's own
-velocity changes.
+Each call to `wind_velocity` samples both gusts and turbulence. If you
+split a frame into smaller steps, you can save work by sampling once at
+each point's starting position. Reuse that air velocity for the rest of
+the frame, but recalculate drag at each step as the point's velocity changes.
 
-This works while a point moves much less than one eddy width through the pattern each
-frame. For faster objects or finer eddies, sample the wind in every substep.
+Judge the point's motion relative to the moving wind pattern. Reuse the
+sample if the point crosses only a small fraction of a swirl (an eddy)
+in one frame.
+If it travels farther, sample the wind at each step to catch local changes.
 
 ### Units
 

@@ -4,9 +4,13 @@
 //! start with flat cloth. The demo flies one flag. The benchmark updates many flags at
 //! the same pole.
 //!
-//! When you create the pipeline, set `WORKGROUP_SIZE` to at least 128, and `SCRATCH_SIZE` to 6
-//! words per point plus 1 for every 32 points. The browser or other WebGPU implementation must
-//! support the WGSL language feature `unrestricted_pointer_parameters`.
+//! When you create the pipeline, set `WORKGROUP_SIZE` to at least 128 so each
+//! invocation handles at most four of the flag's 512 points. Set `SCRATCH_SIZE`
+//! to at least 3088 shared 32-bit words. Each point needs six words for motion
+//! and one bit to mark whether it stays pinned to the pole.
+//!
+//! Your WebGPU implementation must support the WGSL feature
+//! `unrestricted_pointer_parameters`.
 
 import gale_physics::collision::contact::contact_project_3d;
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d, plate_step};
@@ -51,11 +55,13 @@ const flag_size = vec2f(1.55, 0.75);
 const cloth_radius = 0.015;
 const steps_per_frame = 10u;
 
-// The most points one invocation updates. This happens at the smallest workgroup size.
+// Size each invocation's wind array for the smallest supported workgroup.
+// Divide the points among the invocations and round up to fit any extra point.
 const smallest_workgroup = 128u;
 const points_per_invocation = (flag_columns * flag_rows + smallest_workgroup - 1u) / smallest_workgroup;
 
-// Dividing by zero makes pipeline creation fail when the workgroup is too small.
+// A smaller workgroup could overrun the wind array. The zero divisor in
+// that case makes pipeline creation fail before the shader runs.
 override has_enough_invocations: u32 = 1u / u32(WORKGROUP_SIZE >= smallest_workgroup);
 
 // Each invocation starts at its own index and advances by `WORKGROUP_SIZE` points at a
@@ -67,8 +73,9 @@ fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let dt = scene.dt / f32(steps_per_frame);
     let first = group.x * flag_columns * flag_rows;
 
-    // Lay out the flag from the zeroed buffer and pin the first column to the pole. Sample the
-    // wind at each point's starting position and reuse it for all substeps in this frame.
+    // Start with a flat flag when the buffer is zeroed and pin the first
+    // column to the pole. Save the air velocity at each point's world
+    // position so all ten substeps can reuse that point's sample.
     var winds: array<vec3f, points_per_invocation>;
     var cloth = cloth_begin(flag_columns, flag_rows, cloth_rectangle(flag_size), ctx);
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {

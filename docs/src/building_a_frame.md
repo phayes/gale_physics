@@ -64,8 +64,10 @@ ordinary frame rate. Contact is different: it is only noticed where a step ends.
   deeper.
 
 When that shows, split the frame into substeps: divide `dt` by their number, then move
-and resolve the contact in each one. Each point can usually keep the same wind for the
-whole frame. See [the cost of wind](reference/fields/wind.md#cost).
+and resolve the contact in each one. If a point barely moves through a swirl of air
+(an eddy) during the frame, sample the wind once at the point's starting position
+and reuse that air velocity for all substeps. Recalculate drag at each substep.
+See [the cost of wind](reference/fields/wind.md#cost).
 
 Limit `dt` as well, for example to 1/30 of a second. After a pause, such as a hidden
 browser tab, the next frame could otherwise last many seconds.
