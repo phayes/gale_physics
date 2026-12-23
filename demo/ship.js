@@ -17,8 +17,9 @@ const SHADOW_SIZE = 2048;
 // Match `ship_state.wesl`. The sails and spars exchange forces this often in each frame.
 const EXCHANGES = 2;
 const SPARS = 26;
-const SHIP_BYTES = 384;
+const SHIP_BYTES = 496;
 const FIRST_SET = 72;
+const LAST_SET = 120;
 
 // Vertices for the cells of the largest sail.
 const SHEET_VERTICES = 22 * 21 * 6;
@@ -140,7 +141,7 @@ async function main() {
   const pulls = buffer('pulls', count('pins') * 16, STORAGE | COPY_DST);
   const places = buffer('rope places', count('rope_points') * 16, STORAGE);
   const waters = buffer('waters', count('hull_parts') * 64, STORAGE);
-  const missing = buffer('missing', 4, STORAGE | GPUBufferUsage.COPY_SRC);
+  const missing = buffer('missing', 4, STORAGE);
 
   // Put the ship back to where and how she was modelled, already under way.
   function resetShip() {
@@ -150,11 +151,11 @@ async function main() {
 
     // Match the field order of `Ship` in `ship_state.wesl`.
     const start = new Float32Array(SHIP_BYTES / 4);
-    const state = [0, 0.95, 0, 0, 0, Math.sin(COURSE / 2), 0, Math.cos(COURSE / 2), START_SPEED * Math.sin(COURSE), 0, START_SPEED * Math.cos(COURSE)];
+    const state = [0, -0.95, 0, 0, 0, Math.sin(COURSE / 2), 0, Math.cos(COURSE / 2), START_SPEED * Math.sin(COURSE), 0, START_SPEED * Math.cos(COURSE)];
     start.set(state, 0);
     start.set(state, 16);
     start.set([COURSE, 0, 1, 1], 40);
-    start.fill(1, FIRST_SET);
+    start.fill(1, FIRST_SET, LAST_SET);
     device.queue.writeBuffer(shipBuffer, 0, start);
   }
 
@@ -252,7 +253,7 @@ async function main() {
     at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(5, stored.pins), at(6, pulls), at(8, stored.tethers), at(12, missing),
   ]);
   const pressGroup = group(pressSpars, [
-    at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(8, stored.tethers), at(12, missing),
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(8, stored.tethers), at(12, missing),
   ]);
   const rigGroup = group(moveRig, [
     at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(5, stored.pins), at(6, pulls),
@@ -351,7 +352,7 @@ async function main() {
     integers.set([1, frame], 10);
     floats.set([...cloudDrift, 0, turn(Number(controls.rudder.value))], 12);
     integers.set([Number(controls.hold.checked)], 16);
-    floats.set([turn(Number(controls.fore.value)), turn(Number(controls.main.value)), Number(controls.sails.value) / 100], 17);
+    floats.set([turn(Number(controls.fore.value)), turn(Number(controls.main.value)), Number(controls.sails.value) / 100, canvas.height], 17);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -379,8 +380,7 @@ async function main() {
     writeScene(dt, frame);
 
     const encoder = device.createCommandEncoder();
-    const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });
-    const run = (pipeline, bindings, ...workgroups) => {
+    const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });    const run = (pipeline, bindings, ...workgroups) => {
       physics.setPipeline(pipeline);
       physics.setBindGroup(0, bindings);
       physics.dispatchWorkgroups(...workgroups);
@@ -402,7 +402,7 @@ async function main() {
     const shade = encoder.beginRenderPass({
       colorAttachments: [],
       depthStencilAttachment: { view: shadowMap, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
-      timestampWrites: timer && { querySet: timer.queries, beginningOfPassWriteIndex: 2 },
+      timestampWrites: timer ? { querySet: timer.queries, beginningOfPassWriteIndex: 2 } : undefined,
     });
     drawShip(shade, meshShadow, clothShadow);
     shade.setBindGroup(0, linesGroup);
@@ -420,7 +420,7 @@ async function main() {
 
       // Reversed depth runs from 1 at the near plane towards 0 at infinity.
       depthStencilAttachment: { view: depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
-      timestampWrites: timer && { querySet: timer.queries, endOfPassWriteIndex: 3 },
+      timestampWrites: timer ? { querySet: timer.queries, endOfPassWriteIndex: 3 } : undefined,
     });
     pass.setBindGroup(0, seaGroups[now]);
     pass.setPipeline(sky);

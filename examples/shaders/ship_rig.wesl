@@ -22,8 +22,10 @@ import package::ship_state::{
     Pin,
     bodies,
     exchanges,
+    hoisted_at,
     joints,
     missing,
+    mounted,
     on_board,
     passes,
     pin_place,
@@ -78,7 +80,7 @@ fn pin_load(pin: Pin, force: vec3f, spar: u32) -> RigidLoad_3d {
         load = rigid_load_add_3d(load, rigid_force_at_3d(arm, pin.share * force));
     }
     if pin.b >= spar_count && spar == spar_count {
-        load = rigid_load_add_3d(load, rigid_force_at_3d(pin_place(pin, true), pin.share * force));
+        load = rigid_load_add_3d(load, rigid_force_at_3d(mounted(pin.b, pin.b_point, true), pin.share * force));
     }
     return load;
 }
@@ -89,7 +91,7 @@ fn sail_load(spar: u32) -> RigidLoad_3d {
     for (var i = 0u; i < arrayLength(&pins); i++) {
         // While a sail is partly taken in, its corners hang between two places.
         let pin = pins[i];
-        let hoisted = ship.hoisted[pin.sheet];
+        let hoisted = hoisted_at(pin.sheet, true);
         load = rigid_load_add_3d(load, pin_load(pin, hoisted * pulls[i].xyz, spar));
         if hoisted < 1.0 {
             load = rigid_load_add_3d(load, pin_load(pins[pin.gathers_to], (1.0 - hoisted) * pulls[i].xyz, spar));
@@ -156,6 +158,8 @@ fn move_rig(ctx: WorkgroupContext) {
     }
     let total = rigging_total_load(share, ctx);
 
+    // Let every invocation finish reading the old poses before any of them changes.
+    storageBarrier();
     if rigging_ok(rigging) && scratch_max_missing(ctx) == 0u {
         if is_spar {
             bodies[ctx.index].before = bodies[ctx.index].now;
@@ -163,11 +167,9 @@ fn move_rig(ctx: WorkgroupContext) {
             break_mast(rigging, ctx.index);
         }
         if ctx.index == 0u {
-            let part = 1.0 / f32(exchanges);
+            let part = scene.dt / f32(exchanges);
             ship.rig_load = rigid_load_add_3d(ship.rig_load, RigidLoad_3d(part * total.force, part * total.torque));
-
-            // The lower corners of the staysails reach their new place in the first exchange.
-            ship.old_side = ship.side;
+            ship.exchange++;
         }
     }
     rigging_end(rigging, ctx);

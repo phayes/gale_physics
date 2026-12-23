@@ -12,6 +12,7 @@ import gale_physics::dynamics::rigid_body::{
 };
 import gale_physics::effects::floating::{FloatingPart, FloatingWater, floating_part_load};
 import nibe_gpu::math::consts::tau;
+import nibe_gpu::math::float::periodic::wrap_to_period_centred_f32;
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_from_rotation_vector, quat_rotate};
 import package::ocean_sample::water_between;
 import package::ship_state::{
@@ -20,6 +21,7 @@ import package::ship_state::{
     rudder_body,
     sail_count,
     scene,
+    sea_density,
     ship,
     spar_count,
     wheel_body
@@ -42,16 +44,17 @@ struct HullWater {
 @group(0) @binding(22) var old_displacement: texture_2d_array<f32>;
 @group(0) @binding(23) var new_displacement: texture_2d_array<f32>;
 
-const density = 1000.0;
 const longest_step = 1.0 / 120.0;
 
 // The ship weighs 1614 tonnes with everything on board. She rolls more easily than she pitches.
 const mass = 1.614e6;
 const hull_mass = RigidBody_3d(1.0 / vec3f(2.4e8, 2.4e8, 3.7e7), 1.0 / mass);
 
-// The middle of the rudder, and its area in square metres.
+// The middle of the rudder, its height in metres and its area in square metres. A real ship of
+// this size has about 6 square metres and takes several minutes to turn into the wind.
 const rudder_place = vec3f(0.0, -1.6, -23.5);
-const rudder_area = 10.0;
+const rudder_height = 5.0;
+const rudder_area = 40.0;
 
 // The furthest that the rudder turns, and how fast, in radians and radians per second.
 const widest_rudder = 0.61;
@@ -88,8 +91,18 @@ fn sample_water(@builtin(global_invocation_id) id: vec3u) {
 }
 
 fn turn_between(first: f32, second: f32) -> f32 {
-    let turn = second - first;
-    return turn - tau * round(turn / tau);
+    return wrap_to_period_centred_f32(second - first, tau);
+}
+
+// Returns the water at a box during the frame, at `share` of the way from its start to its end.
+// The motion of a wave fades with depth. Give the height of the place in the ship's axes.
+fn water_at(part: u32, height: f32, share: f32) -> FloatingWater {
+    let calmer = exp(0.15 * min(height, 0.0));
+    let water = waters[part];
+    return FloatingWater(
+        mix(water.start.height, water.end.height, share),
+        calmer * mix(water.start.velocity, water.end.velocity, share),
+    );
 }
 
 fn approach(value: f32, goal: f32, step: f32) -> f32 {
@@ -145,18 +158,28 @@ fn set_sails() {
         }
     }
 
+    ship.exchange = 0u;
     for (var i = 0u; i < sail_count; i++) {
+        ship.old_hoisted[i] = ship.hoisted[i];
         ship.hoisted[i] = approach(ship.hoisted[i], scene.sails, furling_speed * scene.dt);
     }
 }
 
-// Returns the load of the water on the rudder.
-fn rudder_load(hull: RigidState_3d) -> RigidLoad_3d {
+// Returns the load of the water on the rudder. `share` is how much of the frame has passed.
+fn rudder_load(hull: RigidState_3d, share: f32) -> RigidLoad_3d {
+    // The first box lies at the stern. Only the part of the rudder under water does anything.
+    let water = water_at(0u, rudder_place.y, share);
     let offset = quat_rotate(hull.pose.orientation, rudder_place);
-    let through = quat_rotate(quat_conjugate(hull.pose.orientation), rigid_point_velocity_3d(hull.velocity, hull.spin, offset));
+    let depth = water.height - hull.pose.position.y - offset.y;
+    let area = rudder_area * saturate(0.5 + depth / rudder_height);
+
+    // The water pushes harder the further it has to turn, until the flow breaks away. The hull
+    // ahead of the rudder takes out about half of any sideways flow.
+    let moving = rigid_point_velocity_3d(hull.velocity, hull.spin, offset) - water.velocity;
+    let through = quat_rotate(quat_conjugate(hull.pose.orientation), moving);
     let ahead = through.z;
-    let drift = atan2(through.x, max(abs(ahead), 0.5)) * sign(ahead);
-    let push = -0.5 * density * rudder_area * 2.6 * sin(clamp(ship.rudder + drift, -0.6, 0.6)) * ahead * abs(ahead);
+    let drift = 0.5 * atan2(through.x, max(abs(ahead), 0.5)) * sign(ahead);
+    let push = -0.5 * sea_density * area * 2.6 * sin(clamp(ship.rudder + drift, -0.6, 0.6)) * ahead * abs(ahead);
     return rigid_force_at_3d(offset, quat_rotate(hull.pose.orientation, vec3f(push, 0.0, 0.0)));
 }
 
@@ -175,31 +198,26 @@ fn step_ship() {
     let heading = atan2(bow.x, bow.z);
     steer(heading, hull.spin.y, dot(hull.velocity, bow));
 
-    // The load of the rig comes from the previous frame.
+    // Pass on the whole push of the rig in the previous frame, even if this one is shorter.
     let rig = RigidLoad_3d(
-        quat_rotate(hull.pose.orientation, ship.rig_load.force),
-        quat_rotate(hull.pose.orientation, ship.rig_load.torque),
+        quat_rotate(hull.pose.orientation, ship.rig_load.force) / scene.dt,
+        quat_rotate(hull.pose.orientation, ship.rig_load.torque) / scene.dt,
     );
     ship.rig_load = RigidLoad_3d();
     ship.before = hull;
     let steps = clamp(u32(ceil(scene.dt / longest_step)), 1u, 4u);
     for (var k = 0u; k < steps; k++) {
         let share = (f32(k) + 0.5) / f32(steps);
-        var load = rigid_load_add_3d(rig, rudder_load(hull));
+        var load = rigid_load_add_3d(rig, rudder_load(hull, share));
 
         // The hull slips ahead easily and resists drifting sideways, more so at speed.
         let ahead = abs(dot(hull.velocity, bow));
         let drag = vec3f(1.0, 1.0, 0.012);
-        let damping = vec3f(0.12 + 0.05 * ahead, 1.0, 0.001);
+        let damping = vec3f(0.06 + 0.035 * ahead, 1.0, 0.001);
         for (var i = 0u; i < arrayLength(&parts); i++) {
-            // The motion of a wave fades with depth.
-            let calmer = exp(0.15 * min(parts[i].centre.y, 0.0));
-            let water = FloatingWater(
-                mix(waters[i].start.height, waters[i].end.height, share),
-                calmer * mix(waters[i].start.velocity, waters[i].end.velocity, share),
-            );
             let part = FloatingPart(parts[i].centre, parts[i].size, drag, damping);
-            load = rigid_load_add_3d(load, floating_part_load(hull, part, water, density, 9.81));
+            let water = water_at(i, part.centre.y, share);
+            load = rigid_load_add_3d(load, floating_part_load(hull, part, water, sea_density, 9.81));
         }
 
         // The wind also pushes on the hull itself.

@@ -3,6 +3,8 @@
 //! Each source picture holds one square cell per layer, in rows of `columns`. The hull's
 //! pictures hold a single wide one.
 
+import nibe_gpu::colour::transfer::srgb_decode_vec3f;
+
 @group(0) @binding(0) var colour_picture: texture_2d<f32>;
 @group(0) @binding(1) var normal_picture: texture_2d<f32>;
 
@@ -26,9 +28,8 @@ fn picked(picture: texture_2d<f32>, id: vec3u) -> vec4f {
 @compute @workgroup_size(8, 8)
 fn pack_colours(@builtin(global_invocation_id) id: vec3u) {
     if all(id.xy < textureDimensions(packed)) {
-        let screen = picked(colour_picture, id).rgb;
-        let linear = select(pow((screen + 0.055) / 1.055, vec3f(2.4)), screen / 12.92, screen < vec3f(0.04045));
-        textureStore(packed, id.xy, id.z, vec4f(sqrt(linear), picked(rough_picture, id).g));
+        let colour = srgb_decode_vec3f(picked(colour_picture, id).rgb);
+        textureStore(packed, id.xy, id.z, vec4f(sqrt(colour), picked(rough_picture, id).g));
     }
 }
 

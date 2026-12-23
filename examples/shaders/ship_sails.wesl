@@ -28,8 +28,12 @@ import gale_physics::effects::cloth::{
 };
 import gale_physics::fields::wind::{Wind, wind_velocity};
 import gale_physics::solvers::xpbd::xpbd_multiplier_change_vec3f;
-import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
+import nibe_gpu::collectives::reduce::{reduce_max_vec3f, reduce_min_vec3f, reduce_or_u32};
+import nibe_gpu::geom::box::{Box_3d_f32, box_pad_3d, box_ray_interval_3d};
+import nibe_gpu::geom::segment::{segment_closest_parameter_3d, segment_distance_squared_3d};
+import nibe_gpu::math::vector::cross_2d;
 import nibe_gpu::sdf::gradient::sdf_capsule_grad_3d;
+import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
 import package::ship_state::{
     Pin,
     Sheet,
@@ -37,6 +41,7 @@ import package::ship_state::{
     cloth_points,
     exchanges,
     gaff_sail,
+    hoisted_at,
     hull_body,
     missing,
     mounted,
@@ -45,6 +50,7 @@ import package::ship_state::{
     pins,
     pulls,
     scene,
+    sea_density,
     sheet_points,
     sheets,
     ship,
@@ -58,7 +64,6 @@ import workgroup::scratch::scratch_report_exhaustion;
 
 const steps_per_second = 1200.0;
 const air_density = 1.2;
-const water_density = 1000.0;
 
 // How canvas rubs on wood, and how far one step may lift it out of a spar, in metres.
 const friction = 0.3;
@@ -69,6 +74,9 @@ const max_correction = 0.01;
 const near_rods = 4u;
 const near_distance = 1.0;
 const rope_radius = 0.03;
+
+// Words that hold one bit for each spar and rope.
+const rod_words = 8u;
 
 // Seconds that a stretched rope takes to recover most of its length without a load.
 const rope_resist_seconds = 0.02;
@@ -102,35 +110,37 @@ fn flow_on_board(place: vec3f) -> Flow {
     // A sail that dips into the sea drags through still water. Leave out the waves.
     let wet = smoothstep(0.5, -0.5, position.y);
     let velocity = (1.0 - wet) * height * wind_velocity(position, wind) - moving;
-    return Flow(quat_rotate(quat_conjugate(hull.pose.orientation), velocity), mix(air_density, water_density, wet));
+    return Flow(quat_rotate(quat_conjugate(hull.pose.orientation), velocity), mix(air_density, sea_density, wet));
 }
 
-// A spar or a taut rope close to a point of a sail. Its ends are measured from the sheet's origin.
+// A spar or a taut rope as the points of a sheet meet it, measured from the sheet's origin.
+struct Rod {
+    start: vec3f,
+    end: vec3f,
+    radius: f32,
+}
+
+// A rod close to a point of a sail, at the start and at the end of this dispatch.
 struct NearRod {
     // The spar, or `spar_count` plus the rope's place in `tethers`.
     index: u32,
-    radius: f32,
-    start: vec3f,
-    end: vec3f,
-    // How far each end moves during this dispatch.
-    start_path: vec3f,
-    end_path: vec3f,
+    before: Rod,
+    after: Rod,
 }
 
 // Returns the surface of a rod near a point. `share` is how much of the dispatch has passed, and
 // `seconds` is how long all of it takes.
 fn rod_surface(rod: NearRod, point: vec3f, share: f32, seconds: f32) -> SurfaceSample_3d {
-    let start = rod.start + share * rod.start_path;
-    let end = rod.end + share * rod.end_path;
-    let line = end - start;
-    let along = clamp(dot(point - start, line) / dot(line, line), 0.0, 1.0);
-    let velocity = mix(rod.start_path, rod.end_path, along) / seconds;
-    return surface_from_grad_3d(sdf_capsule_grad_3d(point, start, end, rod.radius), velocity);
+    let start = mix(rod.before.start, rod.after.start, share);
+    let end = mix(rod.before.end, rod.after.end, share);
+    let along = segment_closest_parameter_3d(point, start, end);
+    let velocity = mix(rod.after.start - rod.before.start, rod.after.end - rod.before.end, along) / seconds;
+    return surface_from_grad_3d(sdf_capsule_grad_3d(point, start, end, rod.before.radius), velocity);
 }
 
-// Returns a spar or a rope as the points of a sheet meet it.
-fn near_rod(index: u32, sheet: Sheet) -> NearRod {
-    var bodies_at = vec2u(index);
+// Returns where a rod is now or before the spars last moved.
+fn rod_at(index: u32, sheet: Sheet, is_now: bool) -> Rod {
+    var held_by = vec2u(index);
     var start = vec3f();
     var end = vec3f();
     var radius = rope_radius;
@@ -143,17 +153,46 @@ fn near_rod(index: u32, sheet: Sheet) -> NearRod {
         let rope = index - spar_count;
         let first = tethers[rope].points[0];
         let last = tethers[rope].points[tethers[rope].count - 1u];
-        bodies_at = vec2u(first.body, last.body);
+        held_by = vec2u(first.body, last.body);
         start = first.point;
         end = last.point;
     }
 
     // Only the points of the cloth collide. Keep them far enough away that the cloth between
     // two of them stays outside too.
-    let old_start = mounted(bodies_at.x, start, false);
-    let old_end = mounted(bodies_at.y, end, false);
-    return NearRod(index, length(vec2f(radius, 0.5 * sheet.spacing)), old_start - sheet.origin, old_end - sheet.origin,
-        mounted(bodies_at.x, start, true) - old_start, mounted(bodies_at.y, end, true) - old_end);
+    return Rod(mounted(held_by.x, start, is_now) - sheet.origin, mounted(held_by.y, end, is_now) - sheet.origin,
+        length(vec2f(radius, 0.5 * sheet.spacing)));
+}
+
+// Returns one bit for each rod that comes near a sheet. Bit `i` of word `w` stands for rod
+// `32 * w + i`. Every invocation must call this.
+fn rods_near_sheet(sheet: Sheet, base: u32, ctx: WorkgroupContext) -> array<u32, rod_words> {
+    // Find the box around the whole sheet.
+    var low = vec3f(1e9);
+    var high = vec3f(-1e9);
+    for (var point = ctx.index; point < sheet.columns * sheet.rows; point += WORKGROUP_SIZE) {
+        let position = cloth_points[base + point].position;
+        low = min(low, position);
+        high = max(high, position);
+    }
+    let box = Box_3d_f32(reduce_min_vec3f(low, ctx), reduce_max_vec3f(high, ctx));
+
+    // Share the rods out among the invocations. The ropes before the first solid one don't collide.
+    var near = array<u32, rod_words>();
+    for (var i = ctx.index; i < spar_count + arrayLength(&tethers); i += WORKGROUP_SIZE) {
+        if i < spar_count || i >= spar_count + sheet.first_solid_rope {
+            let rod = rod_at(i, sheet, false);
+            let reach = box_pad_3d(box, vec3f(near_distance + rod.radius));
+            let hit = box_ray_interval_3d(reach, rod.start, rod.end - rod.start, 0.0, 1.0);
+            if hit.x <= hit.y {
+                near[i / 32u] |= 1u << (i % 32u);
+            }
+        }
+    }
+    for (var word = 0u; word < rod_words; word++) {
+        near[word] = reduce_or_u32(near[word], ctx);
+    }
+    return near;
 }
 
 // Returns the pattern of a sail with only a share of it set. The crew folds the rest away.
@@ -174,9 +213,19 @@ fn shortened(sheet: Sheet, hoisted: f32) -> ClothCut {
     return cut;
 }
 
-// Returns where a held point is with a share of the sail set, measured from the sheet's origin.
-fn held_place(pin: Pin, hoisted: f32, origin: vec3f, is_now: bool) -> vec3f {
+// Returns the area of a pattern in square metres. The curve of the lower edge adds two thirds of
+// the rectangle around it.
+fn cut_area(cut: ClothCut) -> f32 {
+    let straight = 0.5 * cross_2d(cut.last_row_end - cut.first_row_start, cut.last_row_start - cut.first_row_end);
+    let curved = 2.0 / 3.0 * cross_2d(cut.last_row_end - cut.last_row_start, cut.last_row_bulge);
+    return abs(straight + curved);
+}
+
+// Returns where a held point is at the start or at the end of this exchange, measured from the
+// sheet's origin.
+fn held_place(pin: Pin, origin: vec3f, is_now: bool) -> vec3f {
     let place = pin_place(pin, is_now);
+    let hoisted = hoisted_at(pin.sheet, is_now);
     if hoisted == 1.0 {
         return place - origin;
     }
@@ -197,17 +246,19 @@ fn rope_pull(offset: vec3f, slip: vec3f, give: f32, mass: f32, dt: f32) -> vec3f
 fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let sheet = sheets[group.x];
     let base = group.x * sheet_points;
+
     // A sail keeps its weight when the crew folds it up.
-    let hoisted = ship.hoisted[group.x];
-    let area = select(hoisted, hoisted * hoisted, sheet.kind == triangular_sail);
-    let material = ClothMaterial(sheet.weight / area, 1e-6, 1e-4, sheet.bend);
+    let hoisted = hoisted_at(group.x, true);
+    let cut = shortened(sheet, hoisted);
+    let material = ClothMaterial(sheet.weight * cut_area(sheet.cut) / cut_area(cut), 1e-6, 1e-4, sheet.bend);
     let steps = clamp(u32(ceil(scene.dt * steps_per_second / f32(exchanges))), 1u, 20u);
     let dt = scene.dt / f32(exchanges * steps);
     let frame = on_board();
+    let near = rods_near_sheet(sheet, base, ctx);
 
     // Find the wind and the path of each held point once. The yards hold their points firmly.
     // Ropes hold the others and give a little.
-    var cloth = cloth_begin_with_pull(sheet.columns, sheet.rows, shortened(sheet, hoisted), sheet.pin_count, ctx);
+    var cloth = cloth_begin_with_pull(sheet.columns, sheet.rows, cut, sheet.pin_count, ctx);
     var flows = array<Flow, own_points>();
     var rods = array<array<NearRod, near_rods>, own_points>();
     var rod_counts = array<u32, own_points>();
@@ -224,8 +275,8 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         touched[own] = hull_body;
         let is_held = stored.pin != hull_body;
         if is_held {
-            starts[own] = held_place(pins[stored.pin], hoisted, sheet.origin, false);
-            ends[own] = held_place(pins[stored.pin], hoisted, sheet.origin, true);
+            starts[own] = held_place(pins[stored.pin], sheet.origin, false);
+            ends[own] = held_place(pins[stored.pin], sheet.origin, true);
             gives[own] = pins[stored.pin].give;
         } else {
             // Find the spars and ropes that this point can reach. Leave out the stay that a
@@ -234,13 +285,15 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             if sheet.kind == square_sail && f32(point / sheet.columns) * hoisted < 2.0 {
                 ignored = pins[sheet.first_pin].a;
             }
-            let solid = spar_count + arrayLength(&tethers) - sheet.first_solid_rope;
-            for (var number = 0u; number < solid && rod_counts[own] < near_rods; number++) {
-                let i = select(number + sheet.first_solid_rope, number, number < spar_count);
-                let rod = near_rod(i, sheet);
-                if i != ignored && sdf_capsule_grad_3d(stored.position, rod.start, rod.end, rod.radius).x < near_distance {
-                    rods[own][rod_counts[own]] = rod;
-                    rod_counts[own]++;
+            for (var word = 0u; word < rod_words; word++) {
+                for (var bits = near[word]; bits != 0u && rod_counts[own] < near_rods; bits &= bits - 1u) {
+                    let i = 32u * word + countTrailingZeros(bits);
+                    let rod = rod_at(i, sheet, false);
+                    let reach = near_distance + rod.radius;
+                    if i != ignored && segment_distance_squared_3d(stored.position, rod.start, rod.end) < reach * reach {
+                        rods[own][rod_counts[own]] = NearRod(i, rod, rod_at(i, sheet, true));
+                        rod_counts[own]++;
+                    }
                 }
             }
         }

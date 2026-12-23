@@ -1,6 +1,6 @@
-//! Follow the foam that lingers around the camera, for the demos with a boat and with a ship.
+//! Follow the foam that lingers around the boat or the ship.
 //!
-//! As the camera moves, wrap grid coordinates at the texture edges. Cells still in view keep
+//! As she moves, wrap grid coordinates at the texture edges. Cells still in view keep
 //! their storage locations, so their foam can keep fading.
 
 import gale_physics::effects::ocean::{OceanFoam, OceanSurface, ocean_foam_step, ocean_fold, ocean_surface_add};

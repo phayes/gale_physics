@@ -10,6 +10,7 @@ import package::ship_state::{
     hull_body,
     missing,
     mounted,
+    scene,
     sheet_points,
     sheets,
     ship,
@@ -45,10 +46,11 @@ fn press_spar(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 
     var load = RigidLoad_3d();
     for (var point = ctx.index; point < arrayLength(&cloth_points); point += WORKGROUP_SIZE) {
-        let cloth = cloth_points[point];
-        if cloth.touched != hull_body {
-            let place = sheets[point / sheet_points].origin + cloth.position;
-            let force = share_of(cloth.touched, place, group.x) * cloth.touch;
+        // Few points touch anything, so read the rest of a point only when it does.
+        let touched = cloth_points[point].touched;
+        if touched != hull_body {
+            let place = sheets[point / sheet_points].origin + cloth_points[point].position;
+            let force = share_of(touched, place, group.x) * cloth_points[point].touch;
             load = rigid_load_add_3d(load, rigid_force_at_3d(place - centre, force));
         }
     }
@@ -56,7 +58,7 @@ fn press_spar(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let total = rigging_total_load(load, ctx);
     if ctx.index == 0u {
         if is_hull {
-            let part = 1.0 / f32(exchanges);
+            let part = scene.dt / f32(exchanges);
             ship.rig_load = rigid_load_add_3d(ship.rig_load, RigidLoad_3d(part * total.force, part * total.torque));
         } else {
             bodies[group.x].press = total;

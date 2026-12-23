@@ -1,6 +1,7 @@
 //! Draw the ship's ropes as thin strips that face the camera.
 
-import package::ship_look::{Surface, in_scene, lit, shadow_clip, sun_direction, view};
+import package::ocean_scene::view_angle;
+import package::ship_look::{Surface, in_scene, lit, scene, shadow_clip, sun_direction, view};
 
 struct Segment {
     first: u32,
@@ -18,15 +19,12 @@ struct Point {
     @builtin(position) clip: vec4f,
     @location(0) position: vec3f,
     // From -1 to 1 across the strip.
-    @location(1) across: f32,
+    @location(1) @interpolate(perspective, centroid) across: f32,
     @location(2) sideways: vec3f,
     // Share of the strip's width that the rope covers.
     @location(3) cover: f32,
     @location(4) @interpolate(flat) is_tarred: u32,
 }
-
-// Height of the picture in pixels, for ropes thinner than one.
-override picture_height = 1000.0;
 
 fn strip_corner(vertex: u32) -> vec2f {
     var corners = array<vec2f, 6>(
@@ -46,7 +44,7 @@ fn line_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) inst
     let sideways = normalize(cross(end - start, to_eye) + 1e-9);
 
     // Draw thin ropes at least one pixel wide, and fade them instead.
-    let pixel = 0.9 * length(to_eye) / picture_height;
+    let pixel = 2.0 * tan(0.5 * view_angle) * length(to_eye) / scene.picture_height;
     let half_width = max(segment.radius, 0.6 * pixel);
     let position = middle + corner.y * half_width * sideways;
     return Point(
@@ -73,7 +71,7 @@ fn line_shadow(@builtin(vertex_index) vertex: u32, @builtin(instance_index) inst
 fn paint_line(point: Point) -> @location(0) vec4f {
     // Round the strip's normal across its width.
     let towards = normalize(view.eye - point.position);
-    let side = 0.95 * point.across;
+    let side = 0.95 * clamp(point.across, -1.0, 1.0);
     let normal = normalize(side * normalize(point.sideways) + sqrt(1.0 - side * side) * towards);
     let colour = select(vec3f(0.30, 0.21, 0.12), vec3f(0.035, 0.028, 0.022), point.is_tarred == 1u);
     let light = lit(Surface(colour, normal, 0.85, 0.0, 0.9, 0.0), point.position);

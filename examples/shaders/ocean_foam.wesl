@@ -1,4 +1,4 @@
-//! Update the foam that lingers around the boat's camera.
+//! Update the foam that lingers around the boat.
 
 import package::ocean_lingering::lingering_foam;
 

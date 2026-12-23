@@ -2,7 +2,7 @@
 
 import gale_physics::effects::ocean::{OceanSea, OceanTile};
 
-/// Written by `demo/ocean.js` every frame. Match the field order there.
+/// Written by `demo/ocean.js` and `demo/ship.js` every frame. Match the field order there.
 public struct OceanScene {
     /// Wind velocity along x and z in m/s.
     wind: vec2f,
@@ -40,6 +40,8 @@ public struct OceanScene {
     main_trim: f32,
     /// Share of each of the tall ship's sails that is set, above 0 and up to 1.
     sails: f32,
+    /// Height of the tall ship's picture in pixels.
+    picture_height: f32,
 }
 
 /// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.

@@ -9,7 +9,8 @@ use workgroup::config::WorkgroupConfig;
 
 // Build the simulation shaders for each effect. The main demo runs `bake_rock` once at
 // startup, draws the scene with `draw` and adds flames with `volume`. The benchmark alone
-// uses `benchmark_water` and `benchmark_ground`. The ocean page uses the `ocean_` shaders.
+// uses `benchmark_water` and `benchmark_ground`. The ocean page uses the `ocean_` shaders. The
+// ship page adds the `ship_` shaders to some of those.
 const SHADERS: [&str; 37] = [
     "meadow",
     "grass",

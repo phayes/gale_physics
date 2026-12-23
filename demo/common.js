@@ -90,17 +90,19 @@ export function drawingTargets(device, canvas, format, sampleCount) {
   };
 }
 
-// Call `draw(clock, dt)` for every frame while the canvas is in view, and show the frame rate
-// and the times of the passes about twice per second.
+// Call `draw(dt)` for every frame while the canvas is in view, with the seconds since the last
+// one. Show the frame rate and the times of the passes about twice per second. If `draw` throws,
+// show the error and stop.
 export function runFrames({ canvas, device, isLost, timer, longestStep, draw }) {
   let isFirst = true;
   let last = performance.now();
   let shown = last;
   let frames = 0;
   let visible = true;
+  let failed = false;
   new IntersectionObserver((entries) => { visible = entries.at(-1).isIntersecting; }).observe(canvas);
   function tick(clock) {
-    if (isLost()) return;
+    if (isLost() || failed) return;
     requestAnimationFrame(tick);
 
     // Pause while an embedded demo is scrolled out of view.
@@ -111,7 +113,13 @@ export function runFrames({ canvas, device, isLost, timer, longestStep, draw }) 
     }
     const dt = limit((clock - last) / 1000, 0.001, longestStep);
     last = clock;
-    draw(dt);
+    try {
+      draw(dt);
+    } catch (error) {
+      failed = true;
+      showFailure(error);
+      return;
+    }
 
     // Hide the spinner once the GPU finishes drawing the first frame.
     if (isFirst) device.queue.onSubmittedWorkDone().then(() => loading.remove());

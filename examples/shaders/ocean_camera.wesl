@@ -1,4 +1,4 @@
-//! Follow a boat or ship with the camera and keep the foam grid centred on the camera.
+//! Follow a boat or ship with the camera and keep the foam grid centred on her.
 
 import gale_physics::dynamics::rigid_body::RigidState_3d;
 import nibe_gpu::transforms::frame::look_at_basis;
@@ -76,5 +76,5 @@ fn place_camera() {
     view.eye = eye;
 
     view.old_foam_first = view.foam_first;
-    view.foam_first = vec2i(floor(eye.xz / foam_spacing)) - foam_cells / 2;
+    view.foam_first = vec2i(floor(view.look_at.xz / foam_spacing)) - foam_cells / 2;
 }

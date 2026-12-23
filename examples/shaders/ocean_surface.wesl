@@ -65,7 +65,7 @@ public fn sky_colour(point: SkyPoint) -> vec4f {
 
 // Build the sea from square rings around the camera. Each ring spans 16 by 16 patches of 8 by
 // 8 cells. Skip patches covered by the inner ring. Double the cell width at each ring so
-// distant water uses fewer triangles. Keep these counts in sync with `demo/ocean.js`.
+// distant water uses fewer triangles. Keep these counts in sync with `demo/sea.js`.
 const patch_cells = 8.0;
 const ring_patches = 16u;
 const finest_cell = 0.25;
@@ -153,7 +153,9 @@ public fn water_colour(point: WaterPoint, hull: HullEffect) -> vec4f {
         roughness += max(part_details.y - dot(part_slopes.xy, part_slopes.xy), 0.0);
     }
     let foam_size = foam_spacing * f32(foam_cells);
-    surface.slopes += hull.slopes;
+
+    // The hull's waves lie on the displaced sea. Measure their slopes along the flat one.
+    surface.slopes += (1.0 + surface.stretch.xy) * hull.slopes + surface.stretch.z * hull.slopes.yx;
     let stored_foam = textureSample(lingering, repeating, point.rest / foam_size);
     let width = max(length(fwidth(point.rest)), 1e-4);
 

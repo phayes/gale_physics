@@ -49,25 +49,34 @@ public const exchanges = 2u;
 
 public const earth_gravity = vec3f(0.0, -9.81, 0.0);
 
+/// Density of sea water in kilograms per cubic metre.
+public const sea_density = 1025.0;
+
 /// The hull and her crew.
 public struct Ship {
     /// The hull now and at the end of the previous frame, in the scene.
     now: RigidState_3d,
     before: RigidState_3d,
-    /// Load of the sails and spars on the hull, in her own axes.
+    /// Load of the sails and spars on the hull over the previous frame, in her own axes. This is
+    /// the load times the frame's length: an impulse in newton seconds, and in newton metre
+    /// seconds for the turning part.
     rig_load: RigidLoad_3d,
     /// Direction the crew tries to steer, in radians about the y axis from +z towards +x.
     course: f32,
     /// Angle of the rudder in radians. Positive values turn the bow to port.
     rudder: f32,
     /// 1 while the crew has set the staysails for wind from port and -1 for wind from starboard,
-    /// now and in the previous frame. It changes gradually while the sails move across.
+    /// at the end of this frame and at its start. It changes gradually while the sails move across.
     side: f32,
     old_side: f32,
     /// Turn of each spar from the way it was modelled, in radians.
     angles: array<f32, body_count>,
-    /// Share of each sail that is set, from nearly 0 for a furled sail to 1.
+    /// Share of each sail that is set, from nearly 0 for a furled sail to 1, at the end of this
+    /// frame and at its start. Use `hoisted_at` for the times between.
     hoisted: array<f32, sheet_count>,
+    old_hoisted: array<f32, sheet_count>,
+    /// How many of this frame's `exchanges` are done.
+    exchange: u32,
 }
 
 /// A spar, with its pose, velocity and spin in the ship's axes.
@@ -138,8 +147,6 @@ public struct Pin {
     b_point: vec3f,
     b: u32,
     share: f32,
-    /// Index of the held point in its sheet.
-    point: u32,
     /// 1 to pass the pull to the hull instead of the bodies.
     load_hull: u32,
     /// Distance in metres that the ropes holding this point give per newton. Zero for a point
@@ -174,6 +181,20 @@ public struct RopePoint {
 @group(0) @binding(10) var<storage, read> rope_points: array<RopePoint>;
 @group(0) @binding(11) var<storage, read_write> rope_places: array<vec4f>;
 @group(0) @binding(12) var<storage, read_write> missing: atomic<u32>;
+
+/// Returns how much of the frame has passed at the start of the current exchange, or at its end
+/// for `is_now`. After the last exchange, the result is 1 either way.
+@must_use
+public fn frame_share(is_now: bool) -> f32 {
+    return min(f32(ship.exchange + u32(is_now)) / f32(exchanges), 1.0);
+}
+
+/// Returns the share of a sail that is set at the start or at the end of the current exchange.
+@must_use
+public fn hoisted_at(sheet: u32, is_now: bool) -> f32 {
+    return mix(ship.old_hoisted[sheet], ship.hoisted[sheet], frame_share(is_now));
+}
+
 /// Returns how the hull's motion in this frame feels on board.
 @must_use
 public fn on_board() -> MovingFrame_3d {
@@ -185,7 +206,7 @@ public fn on_board() -> MovingFrame_3d {
 @must_use
 public fn mounted(body: u32, point: vec3f, is_now: bool) -> vec3f {
     if body == mirrored_hull {
-        return vec3f(point.x * select(ship.old_side, ship.side, is_now), point.yz);
+        return vec3f(point.x * mix(ship.old_side, ship.side, frame_share(is_now)), point.yz);
     }
     if body >= body_count {
         return point;
