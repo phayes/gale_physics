@@ -93,19 +93,29 @@ push the mast. Everything stays on the GPU:
    number of points that you pin.
 2. Read the yard's pose at the start and end of the frame from a buffer. In every step,
    move the pinned points part of the way with `cloth_move_pin`.
-3. After the last step, write `cloth_pull` for each pinned point to a buffer.
-4. In a later pass, the yard's shader reads those forces. It turns each into a load with
-   `rigid_force_at_3d`, adds the loads up and takes its own steps with the total.
-5. The new pose of the yard goes to the sail in the next frame.
+3. After the last step, save the position and velocity of every point, including the pinned
+   ones. Write `cloth_pull` for each pinned point to another buffer.
+4. In a later pass, the yard's shader reads the forces at the points that this yard holds.
+   It turns each into a load with `rigid_force_at_3d` and adds the loads up. The lower
+   corners of the sail belong to another yard or to ropes.
+5. The yard takes its own steps with the total load. With
+   [`effects::rigging`](reference/effects/rigging.md), pass it to `rigging_move`. The new
+   pose goes to the sail in the next frame.
 
-The pull is the average over the frame, along the scene's axes. It includes the weight of
-the cloth and the wind on it, so don't add those to the yard.
+The pull is the average over the frame. It includes the weight of the cloth and the wind on
+it, so don't add those to the yard.
 
-The yard feels the sail one frame late. At 60 frames per second, that works if the yard has
-at least four times the mass of its sail. A lighter yard can shake when the sail is tight.
-Then run the two shaders in turn two or four times per frame, each with its share of the
-steps. Slow the yard down a little with damping in any case. The introduction to
-[`effects::cloth`](reference/effects/cloth.md) gives the limits.
+The pull points along the axes that you store the sail in. `effects::rigging` works along
+the hull's axes. If you store the sail along those too, its load fits as it is. A load along
+the scene's axes must first be turned into the hull's. In both cases, measure the sail's
+positions from a point near the sail. At 30 m from the origin, rounding can change the
+weight of a sail by more than a tenth.
+
+The yard feels the sail one frame late, so a light yard can start to shake. At 60 frames per
+second, one exchange per frame is a good start if the yard has at least four times the mass
+of its sail. For a lighter yard, run the two shaders in turn two or four times per frame,
+each with its share of the steps. Slow the yard down a little with damping in any case. The
+introduction to [`effects::cloth`](reference/effects/cloth.md) gives the details.
 
 Don't average the pull over several frames to calm the yard. The extra delay makes it shake
 more.
@@ -130,7 +140,7 @@ you create the pipeline. It is counted in words of 4 bytes:
 | `rope` | 3 per point | 32 points: 96 |
 | `rigged_tree` | 7 per point | 32 points: 224 |
 | `cloth` | 6 per point, plus 1 for every 32 points, rounded up | 32 × 16 points: 3,088 |
-| `cloth` with its pull | 1 more for every 32 points, 3 for each pinned point and 1 | 23 × 22 points, 25 of them pinned: 3,144 |
+| `cloth` with its pull | 1 more for every 32 points, 3 for each of `max_pins` and 1 | 23 × 22 points and 25 pins: 3,144 |
 
 Every WebGPU device offers at least 16,384 bytes of workgroup memory. The allocator
 uses 32 of them, so `SCRATCH_SIZE` can be up to 4,088 if your shader declares no other

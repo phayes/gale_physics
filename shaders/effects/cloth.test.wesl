@@ -376,8 +376,9 @@ fn test_cloth_mass_of_a_triangle(ctx: WorkgroupContext) -> vec3<bool> {
 
 // Pin every third point in a sheet of 35. The pin bits span two words, so this
 // checks that pins survive the word boundary. Free and pinned points keep their
-// velocities. The x velocity is the next number above 1 and may lose its last bit,
-// which must not turn a free point into a pinned one.
+// velocities. The x velocities differ in their lowest bits. Each may lose its last bit,
+// but no other one, and a last bit that is set must not turn a free point into a pinned
+// one.
 //
 // Out-of-range points must read as unpinned with zero state and normal. The
 // four words after the sheet's 212 words are nonzero with the low bit set. An
@@ -396,7 +397,7 @@ fn test_cloth_share_pins(ctx: WorkgroupContext) -> vec4<bool> {
         }
     }
     for (var p = ctx.index; p < 40u; p += WORKGROUP_SIZE) {
-        let velocity = vec3f(bitcast<f32>(0x3f800001u), 2.0, f32(p));
+        let velocity = vec3f(bitcast<f32>(0x3f800000u + p), 2.0, f32(p));
         cloth_store(cloth, p, ParticleState_3d(vec3f(f32(p)), velocity), p % 3u == 0u);
     }
     cloth_share_pins(cloth, ctx);
@@ -407,7 +408,8 @@ fn test_cloth_share_pins(ctx: WorkgroupContext) -> vec4<bool> {
         let state = cloth_load(cloth, p);
         pins &= cloth_pinned(cloth, p) == (p % 3u == 0u);
         states &= all(state.position == vec3f(f32(p)))
-            && abs(state.velocity.x - 1.0) <= 1.2e-7 && all(state.velocity.yz == vec2f(2.0, f32(p)));
+            && (bitcast<u32>(state.velocity.x) | 1u) == ((0x3f800000u + p) | 1u)
+            && all(state.velocity.yz == vec2f(2.0, f32(p)));
     }
     let past = !cloth_pinned(cloth, 64u) && all(cloth_load(cloth, 36u).position == vec3f(0.0))
         && all(cloth_solved(cloth, 36u) == vec3f(0.0)) && all(cloth_normal(cloth, 42u) == vec3f(0.0));
@@ -765,7 +767,7 @@ fn test_cloth_fills_a_large_square_sail(ctx: WorkgroupContext) -> vec4<bool> {
 
 // Record how the same sail pulls on its 25 pins. That takes 16 + 3 × 25 + 1 = 92 more words.
 // The same CPU model adds up the push of every link on every pin and gives the averages over
-// the 480 steps. In single precision its values change by at most 0.1. The corners at the
+// the 480 steps. In single precision its values change by at most 0.12. The corners at the
 // foot carry the most, about 8000 each. A row's end on the yard is pulled up and outwards.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 3144u)

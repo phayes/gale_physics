@@ -48,7 +48,7 @@
 //! 3. Read the result with `cloth_load`, write your buffers and call `cloth_end`.
 //!
 //! Number points along each row using `column + row * columns`. Only one invocation
-//! may store, predict or finish a given point. The example splits this work evenly.
+//! may store, predict, move or finish a given point. The example splits this work evenly.
 //!
 //! ### Cut the sheet to shape
 //!
@@ -106,48 +106,94 @@
 //!
 //! ### Let the sheet push what holds it
 //!
-//! A sail pushes its yard. To find that force on every pinned point, create the sheet with
-//! `cloth_begin_with_pull` and read `cloth_pull` after the last step of the frame. The result
-//! is the average over all those steps.
+//! A sail pushes its yard, the crossbar it hangs from. To find that force on every pinned
+//! point, create the sheet with `cloth_begin_with_pull` and read `cloth_pull` after the last
+//! step of the frame. The result is the average over all those steps.
 //!
 //! ```wesl
-//! import gale_physics::effects::cloth::{
-//!     Cloth, ClothMaterial, cloth_count, cloth_move_pin, cloth_pinned, cloth_pull
+//! import gale_physics::dynamics::rigid_body::{
+//!     RigidLoad_3d, RigidPose_3d, rigid_force_at_3d, rigid_load_add_3d, rigid_point_position_3d
 //! };
+//! import gale_physics::effects::cloth::{Cloth, ClothMaterial, cloth_count, cloth_move_pin, cloth_pull};
 //! import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 //!
 //! @group(0) @binding(0) var<storage, read_write> pulls: array<vec4f>;
 //!
-//! // Carry the pinned points along with a holder that moves by `movement` in a frame of
-//! // `steps` steps. Call this in every step, right after the loop with `cloth_predict`.
-//! // `start` holds the position of each point at the start of the frame.
-//! fn follow_holder(cloth: Cloth, start: vec3f, movement: vec3f, point: u32, step: u32, steps: u32, dt: f32) {
-//!     let part = f32(step + 1u) / f32(steps);
-//!     cloth_move_pin(cloth, point, start + part * movement, dt);
+//! // Carry a pinned point along with its yard. In every step, call this right after
+//! // `cloth_predict` for the same point. `held` is the point's fixed place on the yard,
+//! // measured from the yard's centre of mass along its own axes. `part` is the share of the
+//! // frame that has passed at the end of the step, from 0 to 1.
+//! fn follow_yard(
+//!     cloth: Cloth, point: u32, held: vec3f, before: RigidPose_3d, after: RigidPose_3d, part: f32, dt: f32,
+//! ) {
+//!     let start = rigid_point_position_3d(before, held);
+//!     let end = rigid_point_position_3d(after, held);
+//!     cloth_move_pin(cloth, point, mix(start, end, part), dt);
 //! }
 //!
-//! // After the last step, save the pull for the shader that moves the holder.
-//! fn save_pulls(cloth: Cloth, material: ClothMaterial, ctx: WorkgroupContext) {
+//! // After the last step, save the pull for the yard's shader. Give every sheet its own part
+//! // of the buffer, starting at `first`.
+//! fn save_pulls(cloth: Cloth, material: ClothMaterial, first: u32, ctx: WorkgroupContext) {
 //!     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
-//!         pulls[point] = vec4f(cloth_pull(cloth, material, point), 0.0);
+//!         pulls[first + point] = vec4f(cloth_pull(cloth, material, point), 0.0);
 //!     }
+//! }
+//!
+//! // In the yard's shader, add up the loads of the points that this yard holds. Here they are
+//! // the first `count` points of the sheet.
+//! fn yard_load(yard: RigidPose_3d, place: array<vec3f, 23>, first: u32, count: u32) -> RigidLoad_3d {
+//!     var load = RigidLoad_3d();
+//!     for (var i = 0u; i < min(count, 23u); i++) {
+//!         let offset = rigid_point_position_3d(yard, place[i]) - yard.position;
+//!         load = rigid_load_add_3d(load, rigid_force_at_3d(offset, pulls[first + i].xyz));
+//!     }
+//!     return load;
 //! }
 //! ```
 //!
-//! In the holder's shader, turn each force into a load with
-//! `gale_physics::dynamics::rigid_body::rigid_force_at_3d`. Measure the offset from the
-//! holder's centre of mass to the pinned point.
+//! Give each force to the body that holds that point. The lower corners of a sail usually
+//! belong to another yard or to ropes.
+//!
+//! The pull points along the same axes as the positions you store. The rigging solver
+//! `gale_physics::effects::rigging` measures everything along the axes of the ship's hull.
+//!
+//! - **Sail stored along the hull's axes.** Pass the load to `rigging_move` as it is. Use
+//!   `gale_physics::dynamics::moving_frame::moving_frame_acceleration_3d` in place of gravity
+//!   for every point, and the wind as felt on the moving hull. That function needs positions
+//!   from the hull's origin. The sheet needs them from a fixed point near the sail, so
+//!   subtract that point when you store the sheet, and also from the yard's poses.
+//! - **Sail stored along the scene's axes.** Turn the force and the torque of the load into the
+//!   hull's axes with `quat_rotate(quat_conjugate(orientation), v)` from
+//!   `nibe_gpu::transforms::quaternion`, where `orientation` is that of the hull. Turn and move
+//!   the yard's poses the other way before you use them for the pins.
+//!
+//! The pull is less exact than the look of the sheet. In one step a point falls only a few
+//! micrometres, which a large coordinate can't hold. For a sail 24 m wide in a light wind, with
+//! 1200 steps per second, a simulation gave these errors in the total weight. More wind makes
+//! the error smaller compared with the pull.
+//!
+//! | Distance of the sail from the origin | Error in its weight |
+//! |---|---|
+//! | 0 | 1% |
+//! | 30 to 100 m | 12% |
+//! | 300 m | 94% |
+//!
+//! So measure positions from the middle of the sail or its yard. Don't take more steps than
+//! you need: with 600 per second, the error at the origin was 0.1%.
 //!
 //! The holder reacts one exchange late, so a light holder can start to shake. The table gives
 //! the number of exchanges that kept a yard calm in a simulation. It had sails of 23 by 22
-//! points, 60 frames and 1200 steps per second, and a yard that turns about its centre and
-//! can rise and sink. Drag slowed the yard at a rate of 1 per second.
+//! points, 60 frames and 1200 steps per second, and a yard of even thickness that turns about
+//! its centre and can rise and sink. Drag slowed the yard at a rate of 1 per second.
 //!
 //! | Mass of the yard divided by that of the sail | Sail held tight | Sail with 3% of slack |
 //! |---|---|---|
-//! | 4 or more | 1 per frame | 1 per frame |
-//! | 1.5 to 4 | 2 per frame | 1 per frame |
-//! | 0.5 to 1.5 | 4 per frame | 2 per frame |
+//! | At least 4 | 1 per frame | 1 per frame |
+//! | At least 1.5 | 2 per frame | 1 per frame |
+//! | At least 0.5 | 4 per frame | 2 per frame |
+//!
+//! Use these numbers as a start. A sheet that pulls far from the centre of a holder that is
+//! easy to turn needs more. If the holder shakes, double the number of exchanges.
 //!
 //! For two exchanges per frame, run the shaders of the sail and the yard in turn, each with
 //! half of the frame's steps. More damping, adding the sail's mass to the yard or averaging
@@ -175,7 +221,8 @@
 //!
 //! Store positions relative to a point near the sheet, such as a fixed corner. The distance
 //! that a point moves in one short step is tiny, and is lost when its coordinates are
-//! large. See `gale_physics::effects::rope` for how far is too far.
+//! large. See `gale_physics::effects::rope` for how far is too far. If you use the pull, stay
+//! much closer, as described above.
 //!
 //! ### Step length and stretch
 //!
@@ -220,13 +267,14 @@
 //! ### Rules for calling
 //!
 //! `cloth_begin`, `cloth_begin_with_pull`, `cloth_share_pins`, `cloth_restart_pull`,
-//! `cloth_relax_xpbd`, `cloth_advance` and `cloth_end` are collective. Every invocation in the workgroup must call them in the same order,
-//! including invocations without a point. All arguments must be the same, apart from each
-//! invocation's own `ctx`. Calls must not depend on a condition that differs between
-//! invocations.
+//! `cloth_relax_xpbd`, `cloth_advance` and `cloth_end` are collective. Every invocation in
+//! the workgroup must call them in the same order, including invocations without a point. All
+//! arguments must be the same, apart from each invocation's own `ctx`. Calls must not depend
+//! on a condition that differs between invocations.
 //!
-//! If you return early or skip collective calls when `cloth_ok` is false, supply the cut
-//! and both grid dimensions from constants, a uniform buffer or a read-only storage buffer.
+//! If you return early or skip collective calls when `cloth_ok` is false, supply the cut,
+//! both grid dimensions and `max_pins` from constants, a uniform buffer or a read-only
+//! storage buffer.
 //! If any input comes from a `read_write` buffer, browsers reject the shader. They cannot
 //! verify that every invocation takes the same branch.
 //!
@@ -305,7 +353,7 @@ public struct ClothCut {
     last_column_bulge: vec2f,
 }
 
-/// A sheet held in scratch memory. Create it with `cloth_begin`.
+/// A sheet held in scratch memory. Create it with `cloth_begin` or `cloth_begin_with_pull`.
 public struct Cloth {
     /// The scratch memory that holds the points. Its length is zero if the sheet could not
     /// be created.
@@ -397,9 +445,9 @@ public fn cloth_begin(columns: u32, rows: u32, cut: ClothCut, ctx: WorkgroupCont
 /// points. Read the result with `cloth_pull`. This is a collective call. Every invocation
 /// must pass the same values.
 ///
-/// `max_pins` is the largest number of points you will pin. Each takes 3 more words of
-/// scratch memory. If you pin more, `cloth_pull_ok` returns false. Zero records no pull and
-/// takes no extra memory.
+/// `max_pins` is the largest number of points you will pin. If you pin more, `cloth_pull_ok`
+/// returns false. The module introduction gives the scratch memory it takes. Zero records no
+/// pull and takes no extra memory.
 @must_use
 public fn cloth_begin_with_pull(
     columns: u32,
@@ -613,22 +661,29 @@ public fn cloth_predict(cloth: Cloth, point: u32, velocity: vec3f, dt: f32) {
 
     // The holder stops the pinned point's cloth, so it takes up all of its momentum.
     store_words(other_start(cloth, point), bitcast<vec3u>(position));
-    add_pull(cloth, point, velocity * point_area(cloth, point));
+    if cloth.pull_room > 0u {
+        add_pull(cloth, point, velocity * point_area(cloth, point));
+    }
 }
 
 /// Moves a pinned point to `position` during the coming step, dragging the cloth along.
+/// Free points and points past the end of the sheet are left alone.
+///
 /// Call it at most once per step, after `cloth_predict` for that point and before
-/// `cloth_relax_xpbd`. Pass the same `dt` as to those. Free points and points past the end of
-/// the sheet are left alone.
+/// `cloth_relax_xpbd`. Pass the same `dt` as to those. The invocation that predicts a point
+/// must also move it. If another one does, all invocations must call `workgroupBarrier()`
+/// in between.
 ///
 /// Spread a movement evenly over the steps of a frame. A jump in one step jerks the cloth.
 public fn cloth_move_pin(cloth: Cloth, point: u32, position: vec3f, dt: f32) {
     if !cloth_pinned(cloth, point) {
         return;
     }
-    let velocity = (position - load_vector(position_start(cloth, point))) / dt;
     store_words(other_start(cloth, point), bitcast<vec3u>(position));
-    add_pull(cloth, point, -velocity * point_area(cloth, point));
+    if cloth.pull_room > 0u {
+        let velocity = (position - load_vector(position_start(cloth, point))) / dt;
+        add_pull(cloth, point, -velocity * point_area(cloth, point));
+    }
 }
 
 /// Adjusts the predicted positions to bring links back towards their rest lengths.
@@ -666,9 +721,12 @@ public fn cloth_solved(cloth: Cloth, point: u32) -> vec3f {
     return load_vector(other_start(cloth, point));
 }
 
-/// Returns whether the sheet records the pull on every pinned point. It is false if you
-/// pinned more points than the `max_pins` of `cloth_begin_with_pull`, or if that function did
-/// not create the sheet. Call it after `cloth_share_pins`.
+/// Returns whether the sheet records the pull on every pinned point. Call it after
+/// `cloth_share_pins`. It is false if:
+///
+/// - you pinned more points than the `max_pins` of `cloth_begin_with_pull`,
+/// - `max_pins` was zero or you used `cloth_begin`, or
+/// - the sheet could not be created.
 ///
 /// Browsers cannot tell that every invocation gets the same answer, so don't use it to skip
 /// collective calls.
@@ -682,9 +740,13 @@ public fn cloth_pull_ok(cloth: Cloth) -> bool {
     return pins <= cloth.pull_room;
 }
 
-/// Returns the force that the sheet puts on whatever holds a pinned point, along the scene's
-/// axes. It is the average over all steps since `cloth_share_pins` or `cloth_restart_pull`.
-/// With metres and kilograms, it is in newtons.
+/// Returns the force that the sheet puts on whatever holds a pinned point, along the axes of
+/// the stored positions. It is the average over all steps since `cloth_share_pins` or
+/// `cloth_restart_pull`. With metres and kilograms, it is in newtons.
+///
+/// Average over a whole frame. In a single step, rounding can swing the force on a moving pin
+/// by several newtons per kilogram of its cloth. That cancels out over a frame. Restart the
+/// average at least every minute, or rounding adds up to more than about 0.2%.
 ///
 /// The force includes everything that reaches the holder at this point:
 ///
@@ -693,8 +755,16 @@ public fn cloth_pull_ok(cloth: Cloth) -> bool {
 /// - the force needed to speed up or slow down that share when the pin moves.
 ///
 /// Don't add the weight of the cloth to the holder, because the pull contains it. For a
-/// sheet at rest, the pulls of all pins add up to the sheet's weight plus the wind on it.
-/// Links between two pinned points add nothing.
+/// sheet at rest that touches nothing else, the pulls of all pins add up to the sheet's
+/// weight plus the wind on it, as you passed them to `cloth_predict`. The module introduction
+/// tells how exact this is.
+///
+/// Links between two pinned points add nothing, even if they are stretched. That makes no
+/// difference if one body holds both. If two bodies hold neighbouring points, connect the
+/// bodies with a rope or joint instead.
+///
+/// With SI units, forces far beyond any real sheet are fine. In general, the force times the
+/// averaging time, divided by the mass per unit area, must stay below 2^120.
 ///
 /// Pass the `material` you solved with. You can call this for any point after
 /// `cloth_relax_xpbd` until the next `cloth_predict`. Call `workgroupBarrier()` before that
@@ -727,8 +797,8 @@ public fn cloth_restart_pull(cloth: Cloth, ctx: WorkgroupContext) {
 /// Sets a point's position and velocity at the end of the step. Call it for every point
 /// after `cloth_relax_xpbd`, then call `cloth_advance`.
 ///
-/// Give a pinned point the velocity it moved with, like any other point. The pull on a
-/// moving pin is wrong if its velocity is.
+/// Give a pinned point the velocity it moved with, like any other point, and store it for the
+/// next frame. With a velocity of zero, the pull on a moving pin is wrong.
 ///
 /// After finishing a point, wait for `cloth_advance` before reading it again. Until
 /// then, `cloth_load` and `cloth_solved` can read the wrong values.
@@ -750,8 +820,8 @@ public fn cloth_advance(cloth: Cloth) -> Cloth {
     return Cloth(cloth.allocation, cloth.size, 1u - cloth.front, cloth.cut, cloth.pull_room);
 }
 
-/// Releases the sheet's scratch memory. Collective. Call it once for every `cloth_begin`,
-/// also when `cloth_ok` is false.
+/// Releases the sheet's scratch memory. Collective. Call it once for every `cloth_begin` or
+/// `cloth_begin_with_pull`, also when `cloth_ok` is false.
 ///
 /// First release everything you acquired from the stack end of `workgroup::scratch`
 /// after creating this sheet. Otherwise the sheet's memory stays reserved.
@@ -841,8 +911,8 @@ fn relax_link(
     let error = distance_error_3d(points, rest_length);
     let change = xpbd_multiplier_change_f32(error.value, weights.x + weights.y, compliance, 0.0, dt);
 
-    // The movement is a mass times a distance. Dividing it by `dt` gives the push on
-    // `second`. The push on `first` is the opposite.
+    // The movement is a mass times a distance. Dividing it by `dt` gives the impulse on
+    // `second`. `first` gets the opposite one.
     let movement = error.direction * change;
     store_words(other_start(cloth, first), bitcast<vec3u>(points.a - movement * weights.x));
     store_words(other_start(cloth, second), bitcast<vec3u>(points.b + movement * weights.y));

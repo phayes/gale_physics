@@ -208,6 +208,78 @@ fn test_cloth_pull_needs_memory(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(failed, missing == 3u, silent);
 }
 
+// Fill the memory with ones as floats before the sheet takes it over. The old values must
+// not count as a pull or as elapsed time, neither before the first step nor after it. Each
+// of the 9 pinned points has mass 1, so a velocity of 1 in a step of 0.1 seconds takes a
+// force of 10.
+//
+// The sheet has room for no more pins than points, so even the largest `max_pins` takes only
+// 55 + 1 + 27 + 1 = 84 words.
+@expects(vec3(true))
+@pipeline_override(SCRATCH_SIZE, 84u)
+fn test_cloth_pull_starts_from_zero(ctx: WorkgroupContext) -> vec3<bool> {
+    let used = scratch_acquire(84u, ctx);
+    for (var word = ctx.index; word < used.length; word += WORKGROUP_SIZE) {
+        scratch[used.first + word] = bitcast<u32>(1.0);
+    }
+    _ = scratch_release(used, ctx);
+
+    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0);
+    let cloth = cloth_begin_with_pull(3u, 3u, cloth_rectangle(vec2f(0.2)), 0xffffffffu, ctx);
+    for (var p = ctx.index; p < 9u; p += WORKGROUP_SIZE) {
+        cloth_store(cloth, p, ParticleState_3d(vec3f(0.0), vec3f(0.0)), true);
+    }
+    cloth_share_pins(cloth, ctx);
+    let ready = cloth_ok(cloth) && cloth_pull_ok(cloth);
+    var before = true;
+    for (var p = 0u; p < 9u; p++) {
+        before &= all(cloth_pull(cloth, material, p) == vec3f(0.0));
+    }
+    workgroupBarrier();
+
+    for (var p = ctx.index; p < 9u; p += WORKGROUP_SIZE) {
+        cloth_predict(cloth, p, vec3f(0.0, 0.0, 1.0), 0.1);
+    }
+    cloth_relax_xpbd(cloth, material, 0.1, ctx);
+    var after = true;
+    for (var p = 0u; p < 9u; p++) {
+        after &= approx_eq_abs_vec3f(cloth_pull(cloth, material, p), vec3f(0.0, 0.0, 10.0), 1e-5);
+    }
+    cloth_end(cloth, ctx);
+    return vec3(ready, before, after);
+}
+
+// All memory is taken, so the sheet fails. Using it anyway must leave every word alone.
+@expects(vec2(true))
+@pipeline_override(SCRATCH_SIZE, 60u)
+fn test_cloth_pull_failed_sheet_writes_nothing(ctx: WorkgroupContext) -> vec2<bool> {
+    let taken = scratch_acquire(60u, ctx);
+    for (var word = ctx.index; word < taken.length; word += WORKGROUP_SIZE) {
+        scratch[taken.first + word] = 7u;
+    }
+    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0);
+    var cloth = cloth_begin_with_pull(3u, 3u, cloth_rectangle(vec2f(0.2)), 9u, ctx);
+    let failed = !cloth_ok(cloth) && !cloth_pull_ok(cloth);
+    let state = ParticleState_3d(vec3f(1.0), vec3f(1.0));
+    cloth_store(cloth, ctx.index, state, true);
+    cloth_share_pins(cloth, ctx);
+    cloth_predict(cloth, ctx.index, vec3f(1.0), 0.1);
+    cloth_move_pin(cloth, ctx.index, vec3f(1.0), 0.1);
+    cloth_relax_xpbd(cloth, material, 0.1, ctx);
+    cloth_finish(cloth, ctx.index, state);
+    cloth = cloth_advance(cloth);
+    cloth_restart_pull(cloth, ctx);
+    let silent = all(cloth_pull(cloth, material, 0u) == vec3f(0.0));
+
+    var untouched = taken.length == 60u;
+    for (var word = 0u; word < taken.length; word++) {
+        untouched &= scratch[taken.first + word] == 7u;
+    }
+    cloth_end(cloth, ctx);
+    _ = scratch_release(taken, ctx);
+    return vec2(failed && silent, untouched);
+}
+
 // Three points hang in a row, with 0.5 between neighbours. The outer two are pinned at
 // (0, 0) and (0.7, -0.1). The middle one falls until it hangs at (0.3, -0.4), where both
 // links are 0.5 long and make a right angle. Each point weighs W = 9.8 × 1 (mass 1 per area
@@ -266,13 +338,15 @@ struct Dragged {
 // Hang the sheet of 4 columns and 6 rows from its first row and move that row upwards from
 // rest with a steady acceleration of `lift`, while gravity pulls with `weight`. The air moves
 // at the speed that the pins had in the previous step. It calms the sheet, but doesn't push
-// it once the sheet follows the pins. Average the pull over the last quarter of 4 seconds.
+// it once the sheet follows the pins. The pins start 4 × `lift` below the origin and end
+// as far above it, which keeps rounding small. Average the pull over the last quarter of 4
+// seconds.
 fn drag_sheet(lift: f32, weight: f32, ctx: WorkgroupContext) -> Dragged {
     let dt = 1.0 / 240.0;
     let material = ClothMaterial(1.0, 1e-4, 1e3, 1e3);
     var cloth = cloth_begin_with_pull(4u, 6u, cloth_rectangle(vec2f(0.3, 0.5)), 4u, ctx);
     for (var p = ctx.index; p < 24u; p += WORKGROUP_SIZE) {
-        let start = vec3f(0.1 * f32(p % 4u), -0.1 * f32(p / 4u), 0.0);
+        let start = vec3f(0.1 * f32(p % 4u), -4.0 * lift - 0.1 * f32(p / 4u), 0.0);
         cloth_store(cloth, p, ParticleState_3d(start, vec3f(0.0)), p < 4u);
     }
     cloth_share_pins(cloth, ctx);
@@ -286,7 +360,8 @@ fn drag_sheet(lift: f32, weight: f32, ctx: WorkgroupContext) -> Dragged {
             let state = cloth_load(cloth, p);
             let slowed = air + (state.velocity - air) * exp(-5.0 * dt);
             cloth_predict(cloth, p, slowed + vec3f(0.0, -weight * dt, 0.0), dt);
-            cloth_move_pin(cloth, p, vec3f(0.1 * f32(p % 4u), 0.5 * lift * time * time, 0.0), dt);
+            let height = lift * (0.5 * time * time - 4.0);
+            cloth_move_pin(cloth, p, vec3f(0.1 * f32(p % 4u), height, 0.0), dt);
         }
         cloth_relax_xpbd(cloth, material, dt, ctx);
         for (var p = ctx.index; p < 24u; p += WORKGROUP_SIZE) {
@@ -318,8 +393,7 @@ fn test_cloth_pull_of_a_hanging_sheet(ctx: WorkgroupContext) -> vec3<bool> {
 
 // Speeding up at 1 adds to the weight of the whole sheet, including the pinned row: the pull
 // is 0.24 × (9.8 + 1) = 2.592. Leaving out the pinned points' own share would lose a sixth
-// of it. In the last step, the sheet moves at 4 - 0.5 / 240 = 3.9979. A faster sheet would
-// get so far from the origin that rounding shows.
+// of it. In the last step, the sheet moves at 4 - 0.5 / 240 = 3.9979.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 159u)
 fn test_cloth_pull_of_a_sheet_that_speeds_up(ctx: WorkgroupContext) -> vec3<bool> {
