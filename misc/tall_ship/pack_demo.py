@@ -334,8 +334,9 @@ def pack_joints(pack, ship):
         joints.append((a, b, np.asarray(point, float), bend, twist))
 
     # The mast sections overlap. Join each to the one below in the middle of the overlap.
+    # A stiff spar on a springy joint then leans as far as a beam bends under a push at its end.
     def give(spar):
-        return 0.75 * spar.length / (PINE_STIFFNESS * np.pi * spar.radius**4 / 4)
+        return spar.length / (3 * PINE_STIFFNESS * np.pi * spar.radius**4 / 4)
 
     def overlap(lower, upper):
         along = spars[lower].centre - spars[upper].centre

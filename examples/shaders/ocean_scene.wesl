@@ -31,6 +31,9 @@ public struct OceanScene {
     throttle: f32,
     /// Steering angle in radians. Positive values turn the boat right under forward power.
     rudder: f32,
+    /// Wind speed in m/s that the wind is changing towards. The ship's crew prepares for it.
+    /// Only the tall ship uses it.
+    coming_wind: f32,
 }
 
 /// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.

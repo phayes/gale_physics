@@ -318,7 +318,7 @@ async function main() {
     let turning = turn(Number(controls.direction.value)) - wind.direction;
     turning -= 2 * Math.PI * Math.round(turning / (2 * Math.PI));
     const isChanging = speed !== wind.speed || turning !== 0;
-    wind.speed += limit(speed - wind.speed, -3 * dt, 3 * dt);
+    wind.speed += limit(speed - wind.speed, -2 * dt, 1.25 * dt);
     wind.direction += limit(turning, -0.5 * dt, 0.5 * dt);
     if (Math.abs(turning) < 1e-9) wind.direction = turn(Number(controls.direction.value));
     return isChanging;
@@ -336,7 +336,7 @@ async function main() {
     floats.set([look.yaw, look.pitch, look.distance, canvas.width / canvas.height], 4);
     floats.set([1.15 + 0.25 * storm, storm], 8);
     integers.set([1, frame], 10);
-    floats.set([...cloudDrift, 0, 0], 12);
+    floats.set([...cloudDrift, 0, 0, Number(controls.wind.value)], 12);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
