@@ -26,6 +26,10 @@ const LAST_SET = 120;
 // Keep this equal to `gust_period` in `ocean_scene.wesl` to avoid a sudden shift.
 const GUST_PERIOD = 512;
 
+// Milliseconds between updates of the speed and heading on the page.
+const LOG_INTERVAL = 250;
+const KNOTS_PER_METRE_PER_SECOND = 3600 / 1852;
+
 // Vertex count for drawing the largest sail grid.
 const SHEET_VERTICES = 22 * 21 * 6;
 
@@ -107,6 +111,50 @@ async function loadTextures(device, layers) {
   return packed;
 }
 
+// Show the ship's speed and heading. The simulation stays on the GPU, so copy its result back a
+// few times per second without waiting for it. Call `copy` before submitting a frame and `show`
+// after.
+class ShipLog {
+  constructor(device, shipBuffer) {
+    this.shipBuffer = shipBuffer;
+    this.readback = device.createBuffer({ size: 64, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    this.idle = true;
+    this.last = -Infinity;
+  }
+
+  copy(encoder) {
+    this.copied = this.idle && performance.now() - this.last >= LOG_INTERVAL;
+    if (this.copied) encoder.copyBufferToBuffer(this.shipBuffer, 0, this.readback, 0, 64);
+  }
+
+  async show() {
+    if (!this.copied) return;
+    this.idle = false;
+    this.last = performance.now();
+    try {
+      // The hull's state comes first in `Ship`: position, orientation, then velocity.
+      await this.readback.mapAsync(GPUMapMode.READ);
+      const state = new Float32Array(this.readback.getMappedRange().slice(0));
+      this.readback.unmap();
+      const [x, y, z, w] = state.subarray(4, 8);
+      const bow = [2 * (x * z + w * y), 1 - 2 * (x * x + y * y)];
+      const speed = (state[8] * bow[0] + state[10] * bow[1]) / Math.hypot(...bow);
+
+      // +x points to port, so a turn towards it lowers the compass heading.
+      const degrees = Math.round((-Math.atan2(...bow) * 180) / Math.PI);
+
+      // Adding zero turns a rounded -0 into 0.
+      const knots = Math.round(10 * speed * KNOTS_PER_METRE_PER_SECOND) / 10 + 0;
+      document.querySelector('#knots').textContent = `${knots.toFixed(1)} knots`;
+      document.querySelector('#heading').textContent = `${(degrees + 360) % 360}°`;
+    } catch (error) {
+      console.warn('Could not read the speed and heading.', error);
+    } finally {
+      this.idle = true;
+    }
+  }
+}
+
 async function main() {
   if (navigator.gpu && !navigator.gpu.wgslLanguageFeatures?.has(SCRATCH_FEATURE)) {
     fail(`The ship needs a browser with the WGSL feature ${SCRATCH_FEATURE}.`);
@@ -117,7 +165,7 @@ async function main() {
   const linearFormat = `${format}-srgb`;
   context.configure({ device, format, viewFormats: [linearFormat], alphaMode: 'opaque' });
 
-  const { STORAGE, UNIFORM, VERTEX, INDEX, COPY_DST } = GPUBufferUsage;
+  const { STORAGE, UNIFORM, VERTEX, INDEX, COPY_DST, COPY_SRC } = GPUBufferUsage;
   const buffer = (label, size, usage) => device.createBuffer({ label, size, usage });
   const sceneBuffer = buffer('scene', SCENE_BYTES, UNIFORM | COPY_DST);
   const viewBuffer = buffer('view', VIEW_BYTES, STORAGE);
@@ -145,7 +193,8 @@ async function main() {
   const vertexBuffer = upload('vertices', VERTEX);
   const indexBuffer = upload('indices', INDEX);
   const count = (name) => ship.sections[name].count;
-  const shipBuffer = buffer('ship', SHIP_BYTES, STORAGE | COPY_DST);
+  const shipBuffer = buffer('ship', SHIP_BYTES, STORAGE | COPY_DST | COPY_SRC);
+  const shipLog = new ShipLog(device, shipBuffer);
   const pulls = buffer('pulls', count('pins') * 16, STORAGE | COPY_DST);
   const places = buffer('rope places', count('rope_points') * 16, STORAGE);
   const waters = buffer('waters', count('hull_parts') * 64, STORAGE);
@@ -464,8 +513,10 @@ async function main() {
     pass.draw(6, count('rope_segments'));
     pass.end();
     timer?.resolve(encoder);
+    shipLog.copy(encoder);
     device.queue.submit([encoder.finish()]);
     timer?.collect();
+    shipLog.show();
     frame++;
   }
   runFrames({ canvas, device, isLost, timer, longestStep: MAX_FRAME_DT, draw: drawFrame });
