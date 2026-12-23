@@ -17,7 +17,7 @@ With the usual side-by-side checkouts, the same files are in
 
 - **No templates.** Write WESL directly in `shaders/`, with tests beside it in
   `*.test.wesl`. Write out 2D and 3D versions by hand and keep them together.
-  Constraints, solvers and connected effects such as ropes are 3D only for now.
+  Rigid bodies, constraints, solvers and connected effects such as ropes are 3D only for now.
 - **No documentation tags.** Leave out Nibe's `@family` and `@variant` lines.
 - **Links in comments** use a plain code span, such as `particle_step_3d`.
 

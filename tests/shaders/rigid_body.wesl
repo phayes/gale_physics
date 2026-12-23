@@ -1,5 +1,5 @@
-// Swing signs in the wind. Each hangs by its upper edge from a beam that can't move, and a stop
-// under the beam keeps it from twisting.
+// Swing signs in the wind. Each hangs by its upper edge from a beam that can't move. A spring turns it
+// back, and a rope keeps it from swinging too far out.
 
 import gale_physics::constraints::distance::{PointPair_3d, distance_error_3d};
 import gale_physics::dynamics::rigid_body::{
@@ -19,7 +19,8 @@ import gale_physics::dynamics::rigid_body::{
 };
 import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
 import nibe_gpu::linalg::matrix::positive_definite_solve_3x3;
-import nibe_gpu::transforms::quaternion::quat_rotate;
+import nibe_gpu::math::vector::normalize_or_zero_vec3f;
+import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_mul, quat_rotate, quat_to_rotation_vector};
 
 struct Street {
     wind: vec3f,
@@ -64,11 +65,12 @@ fn step_signs(@builtin(global_invocation_id) id: vec3u) {
         pose = rigid_push_3d(pose, board, lower, pull * rope.direction);
     }
 
-    // Turn the board back in line with the beam.
-    let axis = vec3f(0.0, 1.0, 0.0);
-    let twisted = quat_rotate(pose.orientation, vec3f(0.0, 0.0, 1.0)).x;
-    let turning = xpbd_multiplier_change_f32(twisted, rigid_inverse_inertia_3d(pose, board, axis), 1e-4, 0.0, street.dt);
-    pose = rigid_turn_3d(pose, board, turning * axis);
+    // A soft spring turns the board back in line with the beam.
+    let turned = quat_to_rotation_vector(quat_mul(pose.orientation, quat_conjugate(support.orientation)));
+    let axis = normalize_or_zero_vec3f(turned);
+    let twist_weight = rigid_inverse_inertia_3d(pose, board, axis) + rigid_inverse_inertia_3d(support, beam, axis);
+    let twist = xpbd_multiplier_change_f32(length(turned), twist_weight, 1.0, 0.0, street.dt);
+    pose = rigid_turn_3d(pose, board, twist * axis);
 
     signs[id.x] = rigid_correct_3d(moved, pose, street.dt);
 }

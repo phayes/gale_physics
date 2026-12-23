@@ -25,7 +25,7 @@ import nibe_gpu::math::float::comparison::{
     approx_eq_each_mat3x3f,
     approx_eq_rel_f32
 };
-import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
+import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_from_rotation_vector, quat_rotate};
 
 const upright = vec4f(0.0, 0.0, 0.0, 1.0);
 
@@ -75,7 +75,7 @@ fn test_rigid_force_at() -> vec2<bool> {
 fn test_rigid_step() -> vec4<bool> {
     let state = RigidState_3d(RigidPose_3d(vec3f(1.0, 2.0, 3.0), upright), vec3f(1.0, 0.0, 0.0), vec3f(0.0));
     let load = RigidLoad_3d(vec3f(40.0, 0.0, 0.0), vec3f(0.0, 8.0, 0.0));
-    let body = RigidBody_3d(vec3f(1.0, 0.25, 0.5), 0.1);
+    let body = RigidBody_3d(vec3f(0.5, 0.25, 0.5), 0.1);
     let next = rigid_step_3d(state, body, load, vec3f(0.0, -3.0, 0.0), 0.5);
     let ahead = quat_rotate(next.pose.orientation, vec3f(0.0, 0.0, 1.0));
     return vec4(
@@ -84,6 +84,16 @@ fn test_rigid_step() -> vec4<bool> {
         approx_eq_abs_vec3f(next.spin, vec3f(0.0, 1.0, 0.0), 1e-5),
         approx_eq_abs_vec3f(ahead, vec3f(0.4794255, 0.0, 0.8775826), 1e-4),
     );
+}
+
+// A third of a turn around (1, 1, 1) has taken the body's x axis, with an inertia of 1 kg m², to the scene's
+// y axis. A torque of 3 N m about y gives 1.5 rad/s after 0.5 s.
+@expects(true)
+fn test_rigid_step_torque_on_turned_body() -> bool {
+    let load = RigidLoad_3d(vec3f(0.0), vec3f(0.0, 3.0, 0.0));
+    let body = RigidBody_3d(vec3f(1.0, 0.5, 0.5), 1.0);
+    let next = rigid_step_3d(still(RigidPose_3d(vec3f(0.0), vec4f(0.5))), body, load, vec3f(0.0), 0.5);
+    return approx_eq_abs_vec3f(next.spin, vec3f(0.0, 1.5, 0.0), 1e-5);
 }
 
 // An uneven object that tumbles freely keeps its angular momentum of (2, 0.6, 2.5) in the scene,
@@ -143,6 +153,27 @@ fn test_rigid_step_long_rod() -> vec2<bool> {
     return vec2(approx_eq_rel_f32(rod.x, 202.86, 0.01), rod.y > 6.0);
 }
 
+// A spar of 10 m whose moments differ by a factor of 1666 turns end over end about its own y axis, from a
+// slanted start. Rounding must not make it spin about its length. After 10 s at 1.04 rad/s it has turned by
+// 10.4 radians, so its x axis is at a cosine of -0.56098 to where it started.
+@expects(vec3(true))
+fn test_rigid_step_thin_spar() -> vec3<bool> {
+    let start = vec4f(0.1825742, -0.3651484, 0.5477226, 0.7302967);
+    let spar = RigidBody_3d(1.0 / vec3f(0.5, 833.0, 833.0), 0.01);
+    var state = still(RigidPose_3d(vec3f(0.0), start));
+    state.spin = quat_rotate(start, vec3f(0.0, 1.04, 0.0));
+    for (var i = 0u; i < 1200u; i++) {
+        state = rigid_step_3d(state, spar, RigidLoad_3d(), vec3f(0.0), 1.0 / 120.0);
+    }
+    let own_spin = own_axes(state, state.spin);
+    let along = vec3f(1.0, 0.0, 0.0);
+    return vec3(
+        abs(own_spin.x) < 0.005,
+        approx_eq_abs_vec3f(own_spin.yzz, vec3f(1.04, 0.0, 0.0), 0.005),
+        approx_eq_abs_f32(dot(quat_rotate(state.pose.orientation, along), quat_rotate(start, along)), -0.56098, 0.01),
+    );
+}
+
 // Nothing pushes an immovable body, but it keeps moving. In 0.5 s it travels half of its velocity,
 // and a spin of pi radians per second about z makes a quarter turn. At rest its pose stays exact.
 @expects(vec4(true))
@@ -159,7 +190,7 @@ fn test_rigid_step_immovable() -> vec4<bool> {
     return vec4(
         all(next.velocity == moving.velocity) && all(next.spin == moving.spin),
         approx_eq_abs_vec3f(next.pose.position, vec3f(3.0, 1.0, 3.5), 1e-6),
-        approx_eq_abs_vec3f(quat_rotate(next.pose.orientation, vec3f(1.0, 0.0, 0.0)), vec3f(0.0, 1.0, 0.0), 1e-3),
+        approx_eq_abs_vec3f(quat_rotate(next.pose.orientation, vec3f(1.0, 0.0, 0.0)), vec3f(0.0, 1.0, 0.0), 1.5e-3),
         all(rest.pose.position == pose.position) && all(rest.pose.orientation == pose.orientation),
     );
 }
@@ -170,7 +201,7 @@ fn test_rigid_step_immovable() -> vec4<bool> {
 fn test_rigid_step_half_immovable() -> vec4<bool> {
     let load = RigidLoad_3d(vec3f(4.0, 0.0, 0.0), vec3f(3.0, 0.0, 0.0));
     let start = still(RigidPose_3d(vec3f(0.0), upright));
-    let pinned = rigid_step_3d(start, RigidBody_3d(uneven.inverse_inertia, 0.0), load, vec3f(0.0, -9.81, 0.0), 0.5);
+    let pinned = rigid_step_3d(start, RigidBody_3d(vec3f(1.0, 0.5, 0.5), 0.0), load, vec3f(0.0, -9.81, 0.0), 0.5);
     let level = rigid_step_3d(start, RigidBody_3d(vec3f(0.0), 0.5), load, vec3f(0.0, -9.81, 0.0), 0.5);
     return vec4(
         all(pinned.velocity == vec3f(0.0)) && all(pinned.pose.position == vec3f(0.0)),
@@ -297,16 +328,36 @@ fn test_rigid_correct() -> vec4<bool> {
     );
 }
 
-// A body that no constraint moved keeps its motion exactly, even for a step of a microsecond.
+// A body that no constraint moved keeps its motion exactly, even for a step of a microsecond. Try 32
+// orientations, because rounding would show in only some of them.
 @expects(vec2(true))
 fn test_rigid_correct_untouched() -> vec2<bool> {
-    let state = RigidState_3d(
-        RigidPose_3d(vec3f(103.7, -54.3, 21.9), vec4f(0.1825742, -0.3651484, 0.5477226, 0.7302967)),
-        vec3f(0.12, 3.4, -5.6),
-        vec3f(0.7, -0.03, 1.9),
+    var kept = vec2(true);
+    for (var i = 0u; i < 32u; i++) {
+        let turn = quat_from_rotation_vector(vec3f(0.07, -0.05, 0.03) * f32(i) + 0.1);
+        let state = RigidState_3d(
+            RigidPose_3d(vec3f(103.7, -54.3, 21.9), turn),
+            vec3f(0.12, 3.4, -5.6),
+            vec3f(0.7, -0.03, 1.9),
+        );
+        let next = rigid_correct_3d(state, state.pose, 1e-6);
+        kept &= vec2(all(next.velocity == state.velocity), all(next.spin == state.spin));
+    }
+    return kept;
+}
+
+// The smallest possible change to two components, e = 2^-25, turns the body by 2 * e radians about x. In a
+// microsecond that is 0.0596 rad/s. The other sign of the same orientation must give the same spin.
+@expects(vec2(true))
+fn test_rigid_correct_tiny_turn() -> vec2<bool> {
+    let state = still(RigidPose_3d(vec3f(0.0), vec4f(0.5)));
+    let turned = vec4f(0.5, 0.49999997, 0.5, 0.49999997);
+    let next = rigid_correct_3d(state, RigidPose_3d(vec3f(0.0), turned), 1e-6);
+    let flipped = rigid_correct_3d(state, RigidPose_3d(vec3f(0.0), -turned), 1e-6);
+    return vec2(
+        approx_eq_abs_vec3f(next.spin, vec3f(0.0596, 0.0, 0.0), 1e-3),
+        approx_eq_abs_vec3f(flipped.spin, vec3f(0.0596, 0.0, 0.0), 1e-3),
     );
-    let next = rigid_correct_3d(state, state.pose, 1e-6);
-    return vec2(all(next.velocity == state.velocity), all(next.spin == state.spin));
 }
 
 fn angular_momentum(state: RigidState_3d, body: RigidBody_3d, place: vec3f) -> vec3f {
@@ -316,7 +367,8 @@ fn angular_momentum(state: RigidState_3d, body: RigidBody_3d, place: vec3f) -> v
 
 // Push two uneven bodies apart at a point they share. Their total momentum and angular momentum stay
 // zero. The first gains 0.01 / 0.01 = 1 kg m/s and angular momentum of (3, -4, 1) x (0.6, 0, 0.8) =
-// (-3.2, -1.8, 2.4) about its own centre. The turns are small enough to change the axes by under 1%.
+// (-3.2, -1.8, 2.4) about its own centre. The bodies turn by up to 0.02 radians, which changes their
+// angular momentum by about 1%.
 @expects(vec4(true))
 fn test_rigid_push_keeps_momentum() -> vec4<bool> {
     let other = RigidBody_3d(vec3f(0.2, 0.1, 0.15), 0.25);

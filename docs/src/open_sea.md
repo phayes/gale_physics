@@ -47,8 +47,9 @@ The sea depends only on the time. Wrap your clock at the `repeat_time` that you 
 
 ## Float a boat
 
-Describe the hull as a few boxes, and give it a mass and a
-[moment of inertia](reference/dynamics/rigid_body.md#rigidbody_3d). In every step, find the water at
+Describe the hull as a few boxes. Store
+[one divided by its mass and by its moments of inertia](reference/dynamics/rigid_body.md#rigidbody_3d).
+In every step, find the water at
 each box, add up the loads and call
 [`rigid_step_3d`](reference/dynamics/rigid_body.md#rigid_step_3d).
 

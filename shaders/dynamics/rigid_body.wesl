@@ -68,14 +68,29 @@
 //!
 //! ### Choose the step
 //!
-//! Keep the turn per step, `length(spin) * dt`, below a quarter of a radian. A long, thin body
-//! needs shorter steps: keep the turn below its thickness divided by its length. In general, keep
-//! it below `0.7 * sqrt(smallest / largest)` of the body's three moments of inertia. A freely
-//! tumbling body then keeps its energy to about 1%. Far beyond the limit its energy can explode.
+//! Keep the turn per step, `length(spin) * dt`, below a quarter of a radian. Count the spin that a
+//! torque adds during the step. A long, thin body needs shorter steps: keep the turn below 0.8
+//! times its thickness divided by its length. In general, keep it below `0.7 * sqrt(smallest / largest)` of
+//! the body's three moments of inertia.
+//!
+//! Within these limits, the energy of a freely tumbling body changes by less than about 1% in
+//! 1200 steps. At half the limit it lasts more than ten times as long. Far beyond the limit the
+//! energy can explode.
+//!
+//! These limits hold for moments of inertia that a real object can have: none is larger than the
+//! sum of the other two. If you change a moment by hand to steady a body, keep to this rule.
+//!
+//! ### Limits
+//!
+//! - Keep bodies near the origin. `rigid_correct_3d` divides the rounding of a position by `dt`.
+//!   At 1000 m from the origin with steps of 1/480 s, this can change a velocity by 0.03 m/s.
+//! - Keep all inputs, and the torques, turns, velocities, momenta and inverse masses that they
+//!   lead to, below 2^60 in magnitude.
 
 import nibe_gpu::transforms::quaternion::{
     quat_apply_rotation_vector,
     quat_conjugate,
+    quat_from_rotation_vector,
     quat_mul,
     quat_normalize,
     quat_rotate,
@@ -157,7 +172,8 @@ public fn rigid_load_add_3d(a: RigidLoad_3d, b: RigidLoad_3d) -> RigidLoad_3d {
 /// A body with an inverse mass of zero ignores forces and `acceleration`. One with an inverse
 /// inertia of zero ignores torques. Such a body keeps its velocity or spin.
 ///
-/// `dt` must be nonnegative. See the module introduction for the longest step.
+/// `dt` must be nonnegative. See the module introduction for the longest step, and for the moments
+/// of inertia it applies to.
 @must_use
 public fn rigid_step_3d(
     state: RigidState_3d,
@@ -183,18 +199,23 @@ public fn rigid_step_3d(
     }
 
     // Update angular momentum from torque. Without torque, momentum stays constant even as a
-    // tumbling body's spin changes.
-    let axes = quat_to_mat3(start);
-    let momentum = axes * ((state.spin * axes) / body.inverse_inertia) + dt * load.torque;
+    // tumbling body's spin changes. Measure momentum and spin along the axes the body has at the
+    // start. Along the scene's axes, rounding would make a long, thin body spin about its length.
+    let to_own = quat_conjugate(start);
+    let momentum = quat_rotate(to_own, state.spin) / body.inverse_inertia + dt * quat_rotate(to_own, load.torque);
 
     // Refine the estimate of spin halfway through the step. Using the initial spin for the
     // entire step would speed up a tumbling body.
-    var spin = turning_response(start, body, momentum);
+    var spin = body.inverse_inertia * momentum;
     for (var i = 0u; i < 3u; i++) {
-        spin = turning_response(quat_apply_rotation_vector(start, 0.5 * dt * spin), body, momentum);
+        let half_way = quat_from_rotation_vector(0.5 * dt * spin);
+        spin = quat_rotate(half_way, spin_after_turn(half_way, body, momentum));
     }
-    next.pose.orientation = quat_apply_rotation_vector(start, dt * spin);
-    next.spin = turning_response(next.pose.orientation, body, momentum);
+
+    // Turn by the refined spin, and find the spin the body has at the end.
+    let turn = quat_from_rotation_vector(dt * spin);
+    next.pose.orientation = quat_normalize(quat_mul(start, turn));
+    next.spin = quat_rotate(next.pose.orientation, spin_after_turn(turn, body, momentum));
     return next;
 }
 
@@ -223,10 +244,15 @@ public fn rigid_inverse_mass_at_3d(
 /// at that point moves it by the matrix times the push.
 ///
 /// Use it to close a joint in all three directions with one push, which leaves smaller gaps than
-/// pushing along the gap alone. Add up the matrices of both bodies, and pass the sum and the gap to
-/// `nibe_gpu::linalg::matrix::positive_definite_solve_3x3`. The result is the push that moves the
-/// first body's point by the gap relative to the second body's point. At least one of the bodies
-/// must have a positive inverse mass.
+/// pushing along the gap alone:
+///
+/// 1. Add up the matrices of both bodies. At least one must have a positive inverse mass.
+/// 2. Subtract the first body's point from the second body's point to get the gap.
+/// 3. Pass the sum and the gap to `nibe_gpu::linalg::matrix::positive_definite_solve_3x3`.
+/// 4. Give the result to the first body with `rigid_push_3d`, and its negative to the second.
+///
+/// The solve gets less accurate for a point far from the centre of a body that turns very easily.
+/// Keep the largest inverse mass at the point below about a million times the smallest.
 ///
 /// `offset` leads from the centre of mass to the point, along the scene's axes. The matrix is
 /// symmetric up to rounding. For a single direction, `rigid_inverse_mass_at_3d` is cheaper.
@@ -318,10 +344,13 @@ public fn rigid_turn_3d(pose: RigidPose_3d, body: RigidBody_3d, twist: vec3f) ->
 /// Call it once per step, after the last correction.
 @must_use
 public fn rigid_correct_3d(predicted: RigidState_3d, corrected: RigidPose_3d, dt: f32) -> RigidState_3d {
+    // Of the two quaternions for the corrected orientation, take the one closer to `before`.
+    let before = predicted.pose.orientation;
+    let after = select(corrected.orientation, -corrected.orientation, dot(corrected.orientation, before) < 0.0);
+
     // Build the turn from the difference between the quaternions. Multiplying one by the inverse
     // of the other would add rounding noise, which a short step magnifies.
-    let before = predicted.pose.orientation;
-    let turn = quat_mul(corrected.orientation - before, quat_conjugate(before)) + vec4f(0.0, 0.0, 0.0, 1.0);
+    let turn = quat_mul(after - before, quat_conjugate(before)) + vec4f(0.0, 0.0, 0.0, 1.0);
     return RigidState_3d(
         corrected,
         predicted.velocity + (corrected.position - predicted.pose.position) / dt,
@@ -329,8 +358,14 @@ public fn rigid_correct_3d(predicted: RigidState_3d, corrected: RigidPose_3d, dt
     );
 }
 
-// Multiplies `torque` by the body's inverse inertia in the scene's axes. An angular momentum gives
-// the body's spin, and the angular part of a push gives its turn in radians.
+// Returns the spin along the body's own axes after it turned by `turn`. Both `turn` and `momentum`
+// are along the axes the body had before the turn.
+fn spin_after_turn(turn: vec4f, body: RigidBody_3d, momentum: vec3f) -> vec3f {
+    return body.inverse_inertia * quat_rotate(quat_conjugate(turn), momentum);
+}
+
+// Returns the turn in radians that `torque`, the angular part of a push, gives the body. Both are
+// along the scene's axes.
 fn turning_response(orientation: vec4f, body: RigidBody_3d, torque: vec3f) -> vec3f {
     // Keep `own_response` separate: Naga's Metal output doesn't compile without it.
     let axes = quat_to_mat3(orientation);

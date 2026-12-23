@@ -70,14 +70,28 @@ fn swing(state: RigidState_3d, board: RigidBody_3d, edge: vec3f, hook: vec3f, dt
 ```
 
 For a constraint between two bodies, add up both inverse masses and give the bodies opposite
-pushes.
+pushes. For a joint, `rigid_inverse_mass_matrix_3d` closes the gap more tightly.
 
 ### Choose the step
 
-Keep the turn per step, `length(spin) * dt`, below a quarter of a radian. A long, thin body
-needs shorter steps: keep the turn below its thickness divided by its length. In general, keep
-it below `0.7 * sqrt(smallest / largest)` of the body's three moments of inertia. A freely
-tumbling body then keeps its energy to about 1%. Far beyond the limit its energy can explode.
+Keep the turn per step, `length(spin) * dt`, below a quarter of a radian. Count the spin that a
+torque adds during the step. A long, thin body needs shorter steps: keep the turn below 0.8
+times its thickness divided by its length. In general, keep it below `0.7 * sqrt(smallest / largest)` of
+the body's three moments of inertia.
+
+Within these limits, the energy of a freely tumbling body changes by less than about 1% in
+1200 steps. At half the limit it lasts more than ten times as long. Far beyond the limit the
+energy can explode.
+
+These limits hold for moments of inertia that a real object can have: none is larger than the
+sum of the other two. If you change a moment by hand to steady a body, keep to this rule.
+
+### Limits
+
+- Keep bodies near the origin. `rigid_correct_3d` divides the rounding of a position by `dt`.
+  At 1000 m from the origin with steps of 1/480 s, this can change a velocity by 0.03 m/s.
+- Keep all inputs, and the torques, turns, velocities, momenta and inverse masses that they
+  lead to, below 2^60 in magnitude.
 
 ## Structs
 
@@ -208,7 +222,8 @@ Add up all forces except weight in `load`. Pass gravity as `acceleration`, such 
 A body with an inverse mass of zero ignores forces and `acceleration`. One with an inverse
 inertia of zero ignores torques. Such a body keeps its velocity or spin.
 
-`dt` must be nonnegative. See the module introduction for the longest step.
+`dt` must be nonnegative. See the module introduction for the longest step, and for the moments
+of inertia it applies to.
 
 ### `rigid_inverse_mass_at_3d`
 
@@ -232,6 +247,34 @@ between two bodies, add up the results of both.
 - `direction` is usually a unit vector along the scene's axes. For another length, the result
   grows with the square of that length. This suits a constraint gradient of any length. A zero
   direction gives zero.
+
+### `rigid_inverse_mass_matrix_3d`
+
+```wesl
+@must_use
+public fn rigid_inverse_mass_matrix_3d(
+    pose: RigidPose_3d,
+    body: RigidBody_3d,
+    offset: vec3f,
+) -> mat3x3f
+```
+
+Returns the body's inverse mass at one point for all directions at once. For small turns, a push
+at that point moves it by the matrix times the push.
+
+Use it to close a joint in all three directions with one push, which leaves smaller gaps than
+pushing along the gap alone:
+
+1. Add up the matrices of both bodies. At least one must have a positive inverse mass.
+2. Subtract the first body's point from the second body's point to get the gap.
+3. Pass the sum and the gap to `nibe_gpu::linalg::matrix::positive_definite_solve_3x3`.
+4. Give the result to the first body with `rigid_push_3d`, and its negative to the second.
+
+The solve gets less accurate for a point far from the centre of a body that turns very easily.
+Keep the largest inverse mass at the point below about a million times the smallest.
+
+`offset` leads from the centre of mass to the point, along the scene's axes. The matrix is
+symmetric up to rounding. For a single direction, `rigid_inverse_mass_at_3d` is cheaper.
 
 ### `rigid_inverse_inertia_3d`
 
