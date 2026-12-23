@@ -430,10 +430,12 @@ async function main() {
     floats.set([...velocity, 0.6 * speed], 32);
     floats.set([...drift, 0.25 * speed], 36);
     floats.set([period, period, period], 40);
-    // Use multiples of `wind_cells` in `breeze.wesl` for both counts.
-    integers[43] = 7;
+
+    // Leave the seed at 0. The pattern comes from the texture, which uses `wind_seed` in
+    // `breeze.wesl`. Both counts must be multiples of `wind_cells` there.
     integers.set([8, 8, 8], 44);
     integers.set([40, 40, 40], 48);
+
     signed.set(snowWindow, 52);
     integers[54] = Number(controls.snow.checked);
     integers[55] = Number(controls.meadow.checked);

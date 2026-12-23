@@ -35,6 +35,7 @@ import nibe_gpu::math::vector::cross_2d;
 import nibe_gpu::sdf::gradient::sdf_capsule_grad_3d;
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
 import package::breeze::{baked_wind, wind_seed};
+import package::ocean_scene::gust_period;
 import package::ship_state::{
     Pin,
     Sheet,
@@ -100,8 +101,8 @@ fn flow_on_board(place: vec3f) -> Flow {
     // Gusts 64 m wide and swirls 8 m wide drift with the wind.
     let mean = vec3f(scene.wind.x, 0.0, scene.wind.y);
     let speed = length(mean);
-    let drift = vec3f(scene.cloud_drift.x, 0.0, scene.cloud_drift.y) / 0.0012;
-    let period = vec3f(512.0);
+    let drift = vec3f(scene.gust_drift.x, 0.0, scene.gust_drift.y);
+    let period = vec3f(gust_period);
     let wind = Wind(mean, 0.18 * speed, drift, 0.07 * speed, period, wind_seed, vec3i(8), vec3i(64));
 
     // Wind slows near the sea surface. The wind control sets the speed at 10 m.

@@ -65,9 +65,12 @@ function sceneData(hasMeadow) {
   floats.set([4.8, 0, 1.4, 3], 32);
   floats.set([0, 0, 0, 1.25], 36);
   floats.set([64, 64, 64], 40);
-  integers[43] = 7;
+
+  // Use the same counts as `main.js`. Both must be multiples of `wind_cells` in
+  // `breeze.wesl`.
   integers.set([8, 8, 8], 44);
   integers.set([40, 40, 40], 48);
+
   integers[55] = Number(hasMeadow);
   integers[56] = 1;
   return scene;

@@ -22,6 +22,10 @@ const SHIP_BYTES = 880;
 const FIRST_SET = 72;
 const LAST_SET = 120;
 
+// Distance in metres after which the wind pattern repeats. Match `gust_period` in
+// `ocean_scene.wesl`.
+const GUST_PERIOD = 512;
+
 // Vertex count for drawing the largest sail grid.
 const SHEET_VERTICES = 22 * 21 * 6;
 
@@ -327,6 +331,7 @@ async function main() {
   const turn = (degrees) => (degrees * Math.PI) / 180;
   const wind = { speed: Number(controls.wind.value), direction: turn(Number(controls.direction.value)) };
   const cloudDrift = [0, 0];
+  const gustDrift = [0, 0];
   let time = 0;
 
   // Change wind speed and direction gradually so the waves build smoothly. Return true if the
@@ -346,8 +351,10 @@ async function main() {
     // The slider measures where wind comes from, clockwise from the initial heading (+z).
     // Convert to the direction it blows towards, with +x to the left of +z.
     const toward = [wind.speed * Math.sin(wind.direction), -wind.speed * Math.cos(wind.direction)];
-    cloudDrift[0] += 0.0012 * toward[0] * dt;
-    cloudDrift[1] += 0.0012 * toward[1] * dt;
+    toward.forEach((speed, i) => {
+      cloudDrift[i] += 0.0012 * speed * dt;
+      gustDrift[i] = (((gustDrift[i] + speed * dt) % GUST_PERIOD) + GUST_PERIOD) % GUST_PERIOD;
+    });
     const rise = (from, to) => {
       const t = limit((wind.speed - from) / (to - from), 0, 1);
       return t * t * (3 - 2 * t);
@@ -364,6 +371,7 @@ async function main() {
     integers.set([Number(controls.hold.checked)], 16);
     floats.set([turn(Number(controls.fore.value)), turn(Number(controls.main.value)), Number(controls.sails.value) / 100, canvas.height], 17);
     floats.set([300000 * 0.25 ** anger, 1 + 1.1 * anger], 21);
+    floats.set(gustDrift, 24);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 

@@ -1,4 +1,4 @@
-// The reference sample uses f64 noise from `periodic.py` and `curl.py` in Nibe's
+// The reference tests use f64 noise from `periodic.py` and `curl.py` in Nibe's
 // `misc/tools/references/noise`. The remaining tests check how the field behaves.
 
 import gale_physics::fields::wind::{
@@ -211,10 +211,17 @@ fn test_wind_advance_keeps_other_fields() -> bool {
 // (0.6875, 7.8125, 2.1875) cells. Its y neighbours cross the tile's edge. The expected
 // eddy velocity comes from `curl3` in `curl.py` and the gust noise from `n3p` in
 // `periodic.py`, both with seed 9 and a period of 8 on each axis.
-@expects(true)
-fn test_wind_tile_texel_reference() -> bool {
-    let expected = vec4f(0.273054812, -1.09901005, 1.17536051, 0.0675797491);
-    return approx_eq_abs_vec4f(wind_tile_texel(vec3u(5u, 62u, 17u), 64u, 8, 9u), expected, 5e-6);
+//
+// The second tile has 96 texels across 6 cells and seed 7. Its texel (5, 94, 17) is centred
+// at (5.5, 94.5, 17.5) / 16 = (0.34375, 5.90625, 1.09375) cells.
+@expects(vec2(true))
+fn test_wind_tile_texel_reference() -> vec2<bool> {
+    let first = vec4f(0.273054812, -1.09901005, 1.17536051, 0.0675797491);
+    let second = vec4f(-0.817154859, 0.5284582, 1.03478031, -0.322554602);
+    return vec2(
+        approx_eq_abs_vec4f(wind_tile_texel(vec3u(5u, 62u, 17u), 64u, 8, 9u), first, 5e-6),
+        approx_eq_abs_vec4f(wind_tile_texel(vec3u(5u, 94u, 17u), 96u, 6, 7u), second, 5e-6),
+    );
 }
 
 // The drift is (1, 2, 0.5), so the point is at (4.25, -5.5, 2.25) in the pattern. Gusts
@@ -261,7 +268,7 @@ fn read_tile(uv: vec3f) -> vec4f {
 }
 
 // When the wind has as many gusts and eddies as the tile has cells, both ways of getting
-// the wind follow the same pattern. A separate model in Python puts the error at 4.75% of
+// the wind follow the same pattern. `misc/wind_tile_error.py` puts the error at 4.75% of
 // the eddy speed and 1.3% of the gust strength. That is about 0.071 and 0.025 here, or
 // 0.076 together. The wind itself varies by about 1.7, so a wrong pattern fails.
 @expects(vec2(true))

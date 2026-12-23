@@ -8,8 +8,8 @@ Sample the same moving wind across a scene so grass, leaves and dust respond to 
 passing gust together.
 
 Large gusts strengthen or weaken the wind along its mean direction. Smaller swirls
-of turbulence move air in all directions without concentrating particles into
-clumps. The mean wind carries both patterns along.
+of turbulence move air in all directions. `wind_velocity` gives swirls that never
+concentrate particles into clumps. The mean wind carries both patterns along.
 
 Advance the wind once per frame on the CPU or in a shader. Share the resulting
 `Wind` across all objects.
@@ -17,10 +17,10 @@ Advance the wind once per frame on the CPU or in a shader. Share the resulting
 ```wesl
 import gale_physics::fields::wind::{Wind, wind_advance, wind_velocity};
 
-// Blow along x with a pattern that repeats every 64 m. Gusts span
-// 64 / 4 = 16 m and smaller eddies span 64 / 32 = 2 m.
+// Blow along x with a pattern that repeats every 128 m. Gusts span
+// 128 / 8 = 16 m and smaller eddies span 128 / 64 = 2 m.
 fn breeze(seed: u32) -> Wind {
-    return Wind(vec3f(4.0, 0.0, 0.0), 2.0, vec3f(0.0), 1.0, vec3f(64.0), seed, vec3i(4), vec3i(32));
+    return Wind(vec3f(4.0, 0.0, 0.0), 2.0, vec3f(0.0), 1.0, vec3f(128.0), seed, vec3i(8), vec3i(64));
 }
 
 // Save the updated wind and reuse it at every point this frame.
@@ -50,13 +50,13 @@ If it travels farther, sample the wind at each step to catch local changes.
 ### Read the wind from a texture
 
 For thousands of blades of grass or leaves, read the pattern from a 3D texture
-instead of calculating it at every point. This can halve the time of a large field.
+instead of calculating it at every point. This is usually faster, but less exact.
 Fill the texture once at startup. You can change the wind's velocity and both
 strengths at any time. Fill the texture again only to change `seed`.
 
 The texture holds a cube of the pattern, called a tile, that repeats in every
 direction. This tile is 8 gusts or eddies wide, with 64 texels (texture cells) on
-each side. It takes 2 MB.
+each side. It takes 2 MB and suits the `breeze` above.
 
 ```wesl
 import gale_physics::fields::wind::{Wind, wind_tile_texel, wind_tile_uv, wind_velocity_from_tile};
@@ -88,18 +88,21 @@ fn fast_wind(position: vec3f, wind: Wind) -> vec3f {
 - Make every component of `gust_cells` and `turbulence_cells` a multiple of the tile's
   cells. Otherwise the wind jumps each time `drift` wraps. To reach a multiple without
   resizing the gusts, increase the period and the counts together.
-- The same eddies return after one tile, here every 8 eddies, however long the period
-  is. If you notice the repeats, use a wider tile and more texels.
+- The same gusts and eddies return after one tile, here every 8 gusts or 8 eddies,
+  however long the period is. If you notice the repeats, use a wider tile and more
+  texels.
 - Read the wind the same way for everything in a scene. The texture and
   `wind_velocity` give different patterns unless both counts equal the tile's cells.
-
+- Expect particles to bunch up slightly. Blended swirls only roughly keep the air
+  evenly spread.
 - Don't estimate slopes, such as the spin of the air, by comparing nearby readings.
-  Samplers round the blend to about 256 steps between texels, which spoils small
-  differences. Use `wind_velocity` for that.
+  Slopes change in steps from texel to texel, and samplers also round the blend by an
+  amount that depends on the device. If you need slopes, use `wind_velocity` for the
+  whole scene.
 
-Blending between texels smooths the swirls. This table compares the result with the
-exact pattern. Errors are root mean square values, as a share of the root mean square
-eddy speed and of `gust_strength`.
+Blending between texels smooths the swirls. This table shows the error from blending
+alone, compared with the exact pattern of the same tile. Errors are root mean square
+values, as a share of the root mean square eddy speed and of `gust_strength`.
 
 | Texels per cell | Error in eddies | Loss of eddy speed | Error in gusts | Size with 8 cells |
 |---|---|---|---|---|
@@ -223,12 +226,17 @@ proportion to the mean speed. With no mean wind, only turbulence remains.
 public fn wind_tile_texel(texel: vec3u, side: u32, cells: i32, seed: u32) -> vec4f
 ```
 
-Returns the value to store at `texel` when filling a wind tile. Use a cube of
-`rgba16float` texels.
+Returns the value to store at `texel` when filling a wind tile. The first three
+components hold the eddies and the last holds the gusts, before either strength is
+applied.
 
-`side` is the number of texels along each edge. `cells` is the number of gusts or
-eddies along each edge. Both must be positive. Use at least 8 texels per cell for
-smooth wind. `seed` selects the pattern, as in `Wind`.
+Use a cube of `rgba16float` texels. Values can be negative and eddies can exceed 1, so
+formats that only hold 0 to 1 or -1 to 1 cut them off.
+
+`side` is the number of texels along each edge. Every component of `texel` must be
+less than `side`. `cells` is the number of gusts or eddies along each edge, from 1 to
+4096. Use at least 8 texels per cell for smooth wind. `seed` selects the pattern, as
+in `Wind`.
 
 ### `wind_tile_uv`
 
@@ -241,7 +249,8 @@ Returns where to read a wind tile for the air at `position`. Pass the same `cell
 in `wind_tile_texel`.
 
 Every component of `wind.gust_cells` and `wind.turbulence_cells` must be a multiple of
-`cells` for the wind to stay smooth when `drift` wraps.
+`cells` for the wind to stay smooth when `drift` wraps. Keep `position` within the
+distances listed under Accuracy in the module documentation.
 
 ### `wind_velocity_from_tile`
 
