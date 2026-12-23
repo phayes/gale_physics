@@ -89,6 +89,9 @@ together by joints and taut ropes. One workgroup simulates the rigging of one sh
   [`moving_frame_rigid_load_3d`](reference/dynamics/moving_frame.md#moving_frame_rigid_load_3d) for
   each pole.
 
+The wind, the poles, the hull's motion and the load can all stay in GPU buffers. Later passes can
+then draw the masts and move the hull without waiting for the CPU.
+
 Start with 480 steps per second. For ropes that hang loose, use
 [`effects::rope`](reference/effects/rope.md).
 

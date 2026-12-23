@@ -54,8 +54,23 @@ struct MastResult {
     load: RigidLoad_3d,
     // Widest gap of this invocation's joints after any step, in metres.
     widest_gap: f32,
-    // Largest stretch of this invocation's ropes in the last step, as a fraction.
+    // Largest stretch of this invocation's ropes after any step, as a fraction of the rest length.
     stretch: f32,
+}
+
+// Measures a rope along its path between the bodies.
+fn rope_length(rigging: Rigging, tether: RiggingTether) -> f32 {
+    var points = tether.points;
+    var total = 0.0;
+    var last = vec3f(0.0);
+    for (var i = 0u; i < tether.count; i++) {
+        let place = rigid_point_position_3d(rigging_load(rigging, points[i].body).pose, points[i].point);
+        if i > 0u {
+            total += distance(last, place);
+        }
+        last = place;
+    }
+    return total;
 }
 
 // Leave only the mast's foot in place without holding its angle, so that nothing but ropes
@@ -92,9 +107,6 @@ fn sail(rigging: Rigging, steps: u32, with_ropes: bool, ctx: WorkgroupContext) -
                 let tether = tethers[now.first_tether + item];
                 let pull = rigging_relax_tether(rigging, tether, dt);
                 load = rigid_load_add_3d(load, pull.frame_load);
-                if step == steps - 1u {
-                    result.stretch = max(result.stretch, pull.tension * tether.compliance / tether.rest_length);
-                }
             }
             for (var item = ctx.index; item < now.joint_count; item += WORKGROUP_SIZE) {
                 load = rigid_load_add_3d(load, rigging_relax_joint(rigging, mast_joint(now.first_joint + item), dt));
@@ -106,6 +118,9 @@ fn sail(rigging: Rigging, steps: u32, with_ropes: bool, ctx: WorkgroupContext) -
             let a = rigid_point_position_3d(rigging_load(rigging, joints[item].a).pose, joints[item].a_point);
             let b = rigid_point_position_3d(rigging_load(rigging, joints[item].b).pose, joints[item].b_point);
             result.widest_gap = max(result.widest_gap, distance(a, b));
+        }
+        for (var item = ctx.index; item < arrayLength(&tethers); item += WORKGROUP_SIZE) {
+            result.stretch = max(result.stretch, rope_length(rigging, tethers[item]) / tethers[item].rest_length - 1.0);
         }
         workgroupBarrier();
         if step >= steps - steps / 4u {

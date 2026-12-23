@@ -450,14 +450,18 @@ mod tests {
         let built = words(&to_json(&lay_out(&fore_mast(), 100.0)));
         assert_eq!(committed.len(), built.len());
 
-        // Sines and square roots can round differently between computers.
+        // Sines and square roots can round differently between computers, so allow numbers of
+        // ordinary size a few units in the last place. Counts, body numbers and names must be
+        // the same. As bits, all of these are far below the smallest such number.
+        let ordinary = 1e-20_f32.to_bits();
         for (committed, built) in committed.iter().zip(&built) {
-            if let (Ok(a), Ok(b)) = (committed.parse::<u32>(), built.parse::<u32>()) {
-                assert!(
-                    a.abs_diff(b) <= 4,
-                    "run `cargo run --example build_rigging`"
-                );
-            }
+            let same = match (committed.parse::<u32>(), built.parse::<u32>()) {
+                (Ok(a), Ok(b)) if a != FRAME && b != FRAME && a.min(b) >= ordinary => {
+                    a.abs_diff(b) <= 4
+                }
+                _ => committed == built,
+            };
+            assert!(same, "run `cargo run --example build_rigging`");
         }
     }
 }

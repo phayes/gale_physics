@@ -86,16 +86,18 @@
 //!
 //! Start with 480 steps per second. Each step solves every joint and rope once, so a load
 //! travels only partway through the structure. This leaves small gaps in the joints. They grow
-//! with the load. Halving the step reduces them to between a half and a quarter.
+//! with the load and with how suddenly it comes. Halving the step reduces them to between a half
+//! and a quarter.
 //!
 //! This table shows a ship's fore mast: three sections and four yards from 49 kg to 6 tonnes,
-//! with 61 ropes. A wind of 100 N/m² pushes its four sails with 51 kN in total.
+//! with 61 ropes and a springy foot. A wind of 100 N/m² pushes its four sails with 51 kN in
+//! total. The damping is that of the example above. The gaps are the widest in 20 seconds.
 //!
-//! | Steps per second | Widest gap |
-//! |---|---|
-//! | 240 | 5 mm |
-//! | 480 | 2.6 mm |
-//! | 960 | 0.8 mm |
+//! | Steps per second | The wind builds up over 5 s | The wind hits at full strength |
+//! |---|---|---|
+//! | 240 | 5.5 mm | 17.7 mm |
+//! | 480 | 2.7 mm | 8.5 mm |
+//! | 960 | 0.8 mm | 2.7 mm |
 //!
 //! ### Stand on something that moves
 //!
@@ -105,13 +107,18 @@
 //! you get back is also along these axes and about this point. Turn it into the scene with the
 //! hull's orientation and add it to the hull's other loads in its next step.
 //!
+//! Use the average load over several steps. The load of a single step also contains rounding
+//! noise, which grows with the mass of the bodies, their distance from the origin and the number
+//! of steps per second. For the mast above, it can reach 2 kN of a load of 96 kN.
+//!
 //! The load contains the structure's weight and its resistance to being moved. The hull thus
 //! feels it one step late. This is stable while the structure is light. If its mass comes near
 //! the hull's, or its moment of inertia about the hull's centre comes near the hull's own, the
 //! two throw each other about with growing force. To avoid this, or if the hull's mass already
 //! includes the structure:
 //!
-//! 1. Give the hull the mass and moments of inertia of the whole, structure included.
+//! 1. Give the hull the mass and moments of inertia of the whole, structure included. Measure
+//!    all poses from the centre of mass of the whole.
 //! 2. For each body, subtract
 //!    `gale_physics::dynamics::moving_frame::moving_frame_rigid_load_3d` from the load. Only
 //!    what the structure does beyond riding along then acts on the hull.
@@ -127,9 +134,10 @@
 //!
 //! `rigging_begin`, `rigging_total_load` and `rigging_end` are collective. Every invocation in
 //! the workgroup must call them in the same order, with the same arguments apart from its own
-//! `ctx` and its own part of the load. The same goes for the barriers between passes. In
-//! Chrome, the number of steps and passes must therefore come from a constant or a uniform
-//! buffer, not a storage buffer.
+//! `ctx` and its own part of the load. The same goes for the barriers between passes. Chrome
+//! refuses a shader unless it can see that all invocations take the same number of steps and
+//! passes. Use constants, or have every invocation read the same place in a uniform buffer or a
+//! read-only storage buffer. A `read_write` storage buffer doesn't work.
 //!
 //! The other functions are ordinary calls. They do nothing if the memory could not be reserved.
 //!
@@ -138,9 +146,11 @@
 //! A structure needs 17 words of `workgroup::scratch` per body. `rigging_total_load` borrows 4
 //! more per invocation while it runs. A ship with 27 bodies takes 459 words, and 256 more in a
 //! workgroup of 64. That is 2.9 KB of the 16 KB that WebGPU guarantees. Set the scratch size when
-//! you create the pipeline, because the default of 4 words per invocation is often too small. If
-//! the memory does not fit, `rigging_ok` is false and
-//! `workgroup::scratch::scratch_report_exhaustion` reports how many words are missing.
+//! you create the pipeline, because the default of 4 words per invocation is often too small.
+//!
+//! If the bodies don't fit, `rigging_ok` is false. The sum can also run out of memory when the
+//! bodies fit. Check that `workgroup::scratch::scratch_max_missing` is zero before you use the
+//! results or write them to your buffers. It covers both.
 //!
 //! These functions need the WGSL language feature `unrestricted_pointer_parameters`.
 
@@ -277,7 +287,9 @@ public fn rigging_count(rigging: Rigging) -> u32 {
 /// pose, velocity and spin relative to the frame.
 ///
 /// A body with zero inverse mass and inertia rides along with the frame and counts as part
-/// of it: loads on it are added to the frame's. Set either both to zero or neither.
+/// of it. What joints and ropes put on it is added to the load on the frame. Its own weight
+/// and the outside forces on it are not: add those to the frame yourself. Set either both to
+/// zero or neither.
 public fn rigging_store(rigging: Rigging, body: u32, state: RigidState_3d, mass: RigidBody_3d) {
     if body < rigging_count(rigging) {
         store_state(rigging, body, state);
@@ -304,7 +316,8 @@ public fn rigging_load(rigging: Rigging, body: u32) -> RigidState_3d {
 /// then call `workgroupBarrier()` before you solve joints and ropes.
 ///
 /// - Add up the wind and other forces on the body in `load`, along the frame's axes with the
-///   torque about the body's centre of mass. Leave out weight, which `frame` provides.
+///   torque about the body's centre of mass. Leave out weight, which `frame` provides. A body
+///   with zero inverse mass ignores its load, and the frame doesn't feel it either.
 /// - Pass the same `frame`, `damping` and `dt` for every body. `dt` must be positive.
 ///
 /// Numbers past the last body are ignored.
@@ -372,7 +385,11 @@ public fn rigging_relax_joint(rigging: Rigging, joint: RiggingJoint, dt: f32) ->
 ///
 /// Call this once per step for every rope, in the order of the passes. In the same pass, no
 /// other call may use the same bodies. `dt` must be positive. A number past the last body counts
-/// as the frame.
+/// as the frame. A rope that touches only one body does nothing.
+///
+/// Give a rope some compliance if the bodies may be unable to make it shorter. An example is a
+/// block on a rope that is stretched straight between two points of the frame. With zero
+/// compliance, such a rope throws the block away.
 @must_use
 public fn rigging_relax_tether(rigging: Rigging, tether: RiggingTether, dt: f32) -> RiggingPull {
     var points = tether.points;
@@ -393,10 +410,12 @@ public fn rigging_relax_tether(rigging: Rigging, tether: RiggingTether, dt: f32)
     // than once. Keep the sum at the body's first point.
     var loads = array<RigidLoad_3d, tether_max_points>();
     var weight_sum = 0.0;
+    var body_count = 0u;
     for (var i = 0u; i < count; i++) {
         if !is_first_visit(tether, i) {
             continue;
         }
+        body_count++;
         let pose = rigging_load(rigging, points[i].body).pose;
         for (var j = i; j < count; j++) {
             if points[j].body == points[i].body {
@@ -405,6 +424,12 @@ public fn rigging_relax_tether(rigging: Rigging, tether: RiggingTether, dt: f32)
             }
         }
         weight_sum += rigid_inverse_mass_along_3d(pose, load_mass(rigging, points[i].body), loads[i]);
+    }
+
+    // A rope can't move the only body it touches. Rounding would leave a tiny load here, and
+    // the solve would blow it up.
+    if body_count < 2u {
+        return RiggingPull();
     }
 
     // Shift the bodies. An immovable one passes its load on to the frame.

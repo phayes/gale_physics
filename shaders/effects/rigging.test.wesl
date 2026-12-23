@@ -46,10 +46,6 @@ fn still(position: vec3f, orientation: vec4f) -> RigidState_3d {
     return RigidState_3d(RigidPose_3d(position, orientation), vec3f(0.0), vec3f(0.0));
 }
 
-fn total_of(a: RigidLoad_3d, b: RigidLoad_3d) -> RigidLoad_3d {
-    return rigid_load_add_3d(a, b);
-}
-
 // A mast on a springy foot, a yard that swings on it and a weight below the end of the yard.
 // Three ropes hold them. One of these passes over a pulley and touches the mast twice.
 
@@ -141,19 +137,19 @@ fn step_small(rigging: Rigging, frame: MovingFrame_3d, damping: RiggingDamping, 
 
     var load = RigidLoad_3d();
     for (var item = ctx.index; item < 2u; item += WORKGROUP_SIZE) {
-        load = total_of(load, rigging_relax_tether(rigging, small_tether(2u * item), small_dt).frame_load);
+        load = rigid_load_add_3d(load, rigging_relax_tether(rigging, small_tether(2u * item), small_dt).frame_load);
     }
     workgroupBarrier();
     if ctx.index == 0u {
-        load = total_of(load, rigging_relax_tether(rigging, small_tether(1u), small_dt).frame_load);
+        load = rigid_load_add_3d(load, rigging_relax_tether(rigging, small_tether(1u), small_dt).frame_load);
     }
     workgroupBarrier();
     for (var item = ctx.index; item < 2u; item += WORKGROUP_SIZE) {
-        load = total_of(load, rigging_relax_joint(rigging, small_joint(item), small_dt));
+        load = rigid_load_add_3d(load, rigging_relax_joint(rigging, small_joint(item), small_dt));
     }
     workgroupBarrier();
     if ctx.index == 0u {
-        load = total_of(load, rigging_relax_joint(rigging, small_joint(2u), small_dt));
+        load = rigid_load_add_3d(load, rigging_relax_joint(rigging, small_joint(2u), small_dt));
     }
     workgroupBarrier();
     return load;
@@ -186,7 +182,7 @@ fn test_rigging_matches_reference(ctx: WorkgroupContext) -> vec4<bool> {
     store_small(rigging, ctx);
     var load = RigidLoad_3d();
     for (var step = 0u; step < 60u; step++) {
-        load = total_of(load, step_small(rigging, frame, RiggingDamping(0.4, 0.7), ctx));
+        load = rigid_load_add_3d(load, step_small(rigging, frame, RiggingDamping(0.4, 0.7), ctx));
     }
     let total = rigging_total_load(RigidLoad_3d(load.force / 60.0, load.torque / 60.0), ctx);
     let mast = rigging_load(rigging, 0u);
@@ -196,30 +192,30 @@ fn test_rigging_matches_reference(ctx: WorkgroupContext) -> vec4<bool> {
     return vec4(
         is_near(
             mast,
-            vec3f(0.034890, 2.991459, 0.221854),
-            vec3f(0.995345, -0.018556, 0.094572),
-            vec3f(0.011570, 0.997199, 0.073896),
-            vec3f(-0.02786, -0.07559, 1.14860),
-            vec3f(0.41010, 2.36096, 0.18946),
+            vec3f(0.034675, 2.991453, 0.221989),
+            vec3f(0.995377, -0.018465, 0.094253),
+            vec3f(0.011497, 0.997196, 0.073941),
+            vec3f(-0.03218, -0.07265, 1.15026),
+            vec3f(0.41032, 2.36633, 0.19101),
         ),
         is_near(
             yard,
-            vec3f(0.525642, 3.968549, 0.492088),
-            vec3f(0.997496, -0.006355, -0.070436),
-            vec3f(0.011569, 0.997201, 0.073869),
-            vec3f(0.49975, -0.16949, 1.41566),
-            vec3f(0.37166, -1.05579, -0.05867),
+            vec3f(0.525423, 3.968572, 0.492172),
+            vec3f(0.997488, -0.006269, -0.070561),
+            vec3f(0.011496, 0.997198, 0.073914),
+            vec3f(0.49551, -0.16428, 1.41718),
+            vec3f(0.37206, -1.05499, -0.05762),
         ),
         is_near(
             weight,
-            vec3f(3.312408, 2.572131, -0.274432),
-            vec3f(0.924834, -0.252624, 0.284363),
-            vec3f(0.137109, 0.918746, 0.370280),
-            vec3f(0.19249, 0.65311, 2.65957),
-            vec3f(1.56098, 1.17202, 0.07255),
+            vec3f(3.312420, 2.572296, -0.274517),
+            vec3f(0.924999, -0.252310, 0.284107),
+            vec3f(0.136939, 0.918826, 0.370143),
+            vec3f(0.18958, 0.65920, 2.66047),
+            vec3f(1.55928, 1.17692, 0.07609),
         ),
-        approx_eq_abs_vec3f(total.force, vec3f(57.8615, -254.1377, -69.5655), 1.0)
-            && approx_eq_abs_vec3f(total.torque, vec3f(-243.4538, 124.3342, -385.6905), 4.0),
+        approx_eq_abs_vec3f(total.force, vec3f(58.1252, -254.8992, -69.7667), 0.3)
+            && approx_eq_abs_vec3f(total.torque, vec3f(-244.1632, 124.3960, -387.3579), 1.0),
     );
 }
 
@@ -233,7 +229,7 @@ fn small_momentum(rigging: Rigging) -> RigidLoad_3d {
         let momentum = state.velocity / mass.inverse_mass;
         let own_spin = quat_rotate(quat_conjugate(state.pose.orientation), state.spin);
         let own_momentum = quat_rotate(state.pose.orientation, own_spin / mass.inverse_inertia);
-        sum = total_of(sum, RigidLoad_3d(momentum, cross(state.pose.position, momentum) + own_momentum));
+        sum = rigid_load_add_3d(sum, RigidLoad_3d(momentum, cross(state.pose.position, momentum) + own_momentum));
     }
     return sum;
 }
@@ -263,10 +259,10 @@ fn test_rigging_load_balances_momentum(ctx: WorkgroupContext) -> vec4<bool> {
             let push = small_load(body);
             let force = push.force + resting_frame.gravity / small_mass(body).inverse_mass;
             let arm = rigging_load(rigging, body).pose.position;
-            outside = total_of(outside, RigidLoad_3d(force, push.torque + cross(arm, force)));
+            outside = rigid_load_add_3d(outside, RigidLoad_3d(force, push.torque + cross(arm, force)));
         }
         workgroupBarrier();
-        load = total_of(load, step_small(rigging, resting_frame, undamped, ctx));
+        load = rigid_load_add_3d(load, step_small(rigging, resting_frame, undamped, ctx));
     }
     let total = rigging_total_load(load, ctx);
     let after = small_momentum(rigging);
@@ -310,7 +306,7 @@ fn test_rigging_moves_a_free_hull(ctx: WorkgroupContext) -> vec3<bool> {
             reaction.torque -= push.torque + cross(arm, push.force);
         }
         workgroupBarrier();
-        let load = total_of(rigging_total_load(step_small(rigging, frame, undamped, ctx), ctx), reaction);
+        let load = rigid_load_add_3d(rigging_total_load(step_small(rigging, frame, undamped, ctx), ctx), reaction);
         largest = max(largest, length(load.force));
 
         // Turn the load into the scene.
@@ -350,7 +346,7 @@ fn joint_momentum(rigging: Rigging, hull: RigidState_3d, hull_body: RigidBody_3d
         let to_own = quat_conjugate(state.pose.orientation);
         let spin = quat_rotate(to_own, quat_rotate(quat_conjugate(turn), hull.spin) + state.spin);
         let turning = quat_rotate(turn, quat_rotate(state.pose.orientation, spin / mass.inverse_inertia));
-        sum = total_of(sum, RigidLoad_3d(part, cross(hull.pose.position + arm, part) + turning));
+        sum = rigid_load_add_3d(sum, RigidLoad_3d(part, cross(hull.pose.position + arm, part) + turning));
     }
     return sum;
 }
@@ -396,7 +392,7 @@ fn test_rigging_rides_on_a_light_carrier(ctx: WorkgroupContext) -> vec3<bool> {
         carrier = rigid_step_3d(
             carrier,
             whole,
-            total_of(extra, RigidLoad_3d(vec3f(8.0, 0.0, 0.0), vec3f(0.0, 0.0, 14.0))),
+            rigid_load_add_3d(extra, RigidLoad_3d(vec3f(8.0, 0.0, 0.0), vec3f(0.0, 0.0, 14.0))),
             vec3f(0.0),
             small_dt,
         );
@@ -454,6 +450,35 @@ fn test_rigging_loop_shares_the_weight(ctx: WorkgroupContext) -> vec4<bool> {
             && approx_eq_abs_vec3f(total.torque, vec3f(0.0), 0.02),
         none.tension == 0.0 && all(none.frame_load.force == vec3f(0.0)),
     );
+}
+
+// A rope between two rings on the same body is stretched by 0.02 m and can't get shorter. It must
+// leave the body exactly as it is. Far from the origin, rounding of the positions would otherwise
+// give the body a fast spin. The same rope still pulls when a third point is on the frame.
+@expects(vec3(true))
+@pipeline_override(SCRATCH_SIZE, 1041u)
+fn test_rigging_rope_on_one_body(ctx: WorkgroupContext) -> vec3<bool> {
+    let start = still(vec3f(32.0, 0.0, 0.0), upright);
+    var rope = RiggingTether();
+    rope.points[0] = RiggingPoint(vec3f(0.0), 0u);
+    rope.points[1] = RiggingPoint(vec3f(0.2, 1.0, 0.0), 0u);
+    rope.points[2] = RiggingPoint(vec3f(32.2, 3.0, 0.0), rigging_frame);
+    rope.count = 2u;
+    rope.rest_length = 1.0;
+
+    let rigging = rigging_begin(1u, ctx);
+    var pull = RiggingPull();
+    var held = RiggingPull();
+    var after = start;
+    if ctx.index == 0u {
+        rigging_store(rigging, 0u, start, RigidBody_3d(vec3f(1.0), 1.0));
+        pull = rigging_relax_tether(rigging, rope, small_dt);
+        after = rigging_load(rigging, 0u);
+        rope.count = 3u;
+        held = rigging_relax_tether(rigging, rope, small_dt);
+    }
+    rigging_end(rigging, ctx);
+    return vec3(pull.tension == 0.0, same_state(after, start), ctx.index != 0u || held.tension > 0.0);
 }
 
 // Body 0 is immovable and holds body 1 at (2, 0, 0) by a fixed joint. The load on it is the
@@ -565,12 +590,18 @@ fn test_rigging_stays_in_its_memory(ctx: WorkgroupContext) -> vec4<bool> {
     let origin = rigging_load(rigging, rigging_frame);
     _ = scratch_release(after, ctx);
     rigging_end(rigging, ctx);
-    _ = scratch_release(before, ctx);
+
+    // The words below the structure can only be released once the structure's are free. All
+    // 40 words must then be available again.
+    let released = scratch_release(before, ctx);
+    let everything = scratch_acquire(40u, ctx);
+    let available = allocation_ok(everything);
+    _ = scratch_release(everything, ctx);
     return vec4(
         guarded,
         same_state(first, first_state) && same_state(second, second_state),
         same_state(origin, still(vec3f(0.0), upright)),
-        scratch_max_missing(ctx) == 0u,
+        released && available,
     );
 }
 

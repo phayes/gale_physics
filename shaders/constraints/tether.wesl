@@ -44,10 +44,13 @@
 //!
 //! ### Longer paths
 //!
-//! A path has at most five points. Leave out any part that starts and ends on the same body,
-//! because its length never changes: skip its inner points and shorten the rest length to
-//! match. If more than five points remain, split the rope in two at a pulley. Each part
-//! then has its own tension.
+//! A path has at most five points. If three or more points in a row are on the same body, the
+//! rope between them never changes length. Keep only the first and the last of them, and
+//! shorten the rest length by as much as this shortens the path. Points on other bodies in
+//! between must stay.
+//!
+//! If more than five points remain, split the rope in two at a pulley. Each part then has its
+//! own tension, and no rope slips from one part to the other.
 
 import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
@@ -111,8 +114,10 @@ public fn tether_pull_3d(path: TetherPath_3d, rest_length: f32) -> TetherPull_3d
 /// - `weight_sum` is the sum over all bodies of
 ///   `gale_physics::dynamics::rigid_body::rigid_inverse_mass_along_3d`. If it is zero, nothing
 ///   can move and the result is zero.
-/// - `compliance` is how far the rope stretches per unit of force. Zero lets it stretch no
-///   further than its rest length.
+/// - `compliance` is how far the rope stretches per unit of force. With zero, one correction
+///   brings the rope back to its rest length. Use a positive value if the bodies may be unable
+///   to shorten the rope, such as a block on a rope stretched straight between two fixed
+///   points. With zero, the block could be thrown far away.
 /// - `dt` is the length of the step in seconds and must be positive.
 ///
 /// Solve once per step. The limits in `gale_physics::solvers::xpbd` apply.

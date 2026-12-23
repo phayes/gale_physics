@@ -73,12 +73,13 @@ public fn moving_frame_3d(
     gravity: vec3f,
     dt: f32,
 ) -> MovingFrame_3d {
-    // Describe the start of the step. `spin_rate` then leads to the spin at its end.
-    let to_own = quat_conjugate(before.pose.orientation);
+    // Give the spin at the start. `spin_rate` then leads to the spin at the end.
+    let start_spin = quat_rotate(quat_conjugate(before.pose.orientation), before.spin);
+    let to_own = quat_conjugate(after.pose.orientation);
     return MovingFrame_3d(
         quat_rotate(to_own, gravity - (after.velocity - before.velocity) / dt),
-        quat_rotate(to_own, before.spin),
-        quat_rotate(to_own, (after.spin - before.spin) / dt),
+        start_spin,
+        (quat_rotate(to_own, after.spin) - start_spin) / dt,
     );
 }
 
@@ -98,7 +99,9 @@ public fn moving_frame_acceleration_3d(frame: MovingFrame_3d, position: vec3f, v
 /// to the frame.
 ///
 /// This is `gale_physics::dynamics::rigid_body::rigid_step_3d` for a moving frame. Give
-/// `load` along the frame's axes and leave out weight, which `frame.gravity` provides.
+/// `load` along the frame's axes and leave out weight, which `frame.gravity` provides. To turn
+/// a load from the scene into the frame, use the carrier's orientation in the `after` state that
+/// you gave to `moving_frame_3d`.
 ///
 /// - With zero inverse mass, the body ignores forces and the frame's acceleration. It keeps
 ///   its velocity relative to the frame.
@@ -114,31 +117,38 @@ public fn moving_frame_rigid_step_3d(
     frame: MovingFrame_3d,
     dt: f32,
 ) -> RigidState_3d {
-    // Solve for a velocity that is deflected by the average of itself and the old one.
-    // This bends the path without adding speed.
-    var start = state;
-    if body.inverse_mass > 0.0 {
-        let acceleration = load.force * body.inverse_mass + resting_acceleration(frame, state.pose.position);
-        let half_turn = dt * frame.spin;
-        let known = state.velocity + dt * acceleration - cross(half_turn, state.velocity);
-        start.velocity = (known - cross(half_turn, known) + dot(half_turn, known) * half_turn)
-            / (1.0 + dot(half_turn, half_turn));
-    }
-    let turns = any(body.inverse_inertia > vec3f(0.0));
-    if !turns {
-        return rigid_step_3d(start, body, RigidLoad_3d(), vec3f(0.0), dt);
+    let end_spin = frame.spin + dt * frame.spin_rate;
+    if all(frame.spin == vec3f(0.0)) && all(end_spin == vec3f(0.0)) {
+        return rigid_step_3d(state, body, load, frame.gravity, dt);
     }
 
-    // Turn the body with its full spin, as seen from outside, then turn everything back by
-    // the frame's own turn.
-    start.spin += frame.spin;
-    var next = rigid_step_3d(start, body, RigidLoad_3d(vec3f(0.0), load.torque), vec3f(0.0), dt);
-    let end_spin = frame.spin + dt * frame.spin_rate;
-    next.spin -= end_spin;
-    if any(end_spin != vec3f(0.0)) {
-        let back = quat_from_rotation_vector(-dt * end_spin);
+    // Take the motion as seen from outside. What cannot be pushed or turned keeps its motion
+    // as seen from the frame.
+    let moves = body.inverse_mass > 0.0;
+    let turns = any(body.inverse_inertia > vec3f(0.0));
+    var start = state;
+    if moves {
+        start.velocity += cross(frame.spin, state.pose.position);
+    }
+    if turns {
+        start.spin += frame.spin;
+    }
+
+    // Step along the axes that the frame has at the start. The loads are given along those at
+    // the end, so that a body at rest passes them on unchanged.
+    let ahead = quat_from_rotation_vector(dt * end_spin);
+    let turned_load = RigidLoad_3d(quat_rotate(ahead, load.force), quat_rotate(ahead, load.torque));
+    var next = rigid_step_3d(start, body, turned_load, quat_rotate(ahead, frame.gravity), dt);
+
+    // Look at the result from the frame again, which has turned in the meantime.
+    let back = quat_conjugate(ahead);
+    if moves {
+        next.pose.position = quat_rotate(back, next.pose.position);
+        next.velocity = quat_rotate(back, next.velocity) - cross(end_spin, next.pose.position);
+    }
+    if turns {
         next.pose.orientation = quat_normalize(quat_mul(back, next.pose.orientation));
-        next.spin = quat_rotate(back, next.spin);
+        next.spin = quat_rotate(back, next.spin - end_spin);
     }
     return next;
 }

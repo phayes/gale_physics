@@ -1,6 +1,7 @@
 // Each test explains how to work out the expected angles and positions by hand.
 
 import gale_physics::constraints::joint::{
+    JointAngles_3d,
     JointEnd_3d,
     JointSettings_3d,
     joint_angles_3d,
@@ -97,19 +98,26 @@ fn test_joint_hinge_straightens() -> vec3<bool> {
     );
 }
 
+// Starts with a twist and returns the twist that the hinge leaves.
+fn settled_twist(start: vec4f, settings: JointSettings_3d, repeats: u32) -> f32 {
+    return joint_angles_3d(upright, settle(start, uneven, settings, repeats), settings).twist;
+}
+
 // A twist of 0.5 passes an upper limit of 0.3 and a lower limit of 0.6. It must end on the
 // limit. A joint with equal limits holds that angle.
-@expects(vec3(true))
-fn test_joint_limits() -> vec3<bool> {
-    let start = quat_from_rotation_vector(0.5 * up);
-    let high = joint_angles_3d(upright, settle(start, uneven, hinge(-0.2, 0.3), 3u), hinge(0.0, 0.0));
-    let low = joint_angles_3d(upright, settle(start, uneven, hinge(0.6, 1.0), 3u), hinge(0.0, 0.0));
-    let held = joint_angles_3d(upright, settle(start, uneven, hinge(0.2, 0.2), 3u), hinge(0.0, 0.0));
-    return vec3(
-        approx_eq_abs_f32(high.twist, 0.3, 1e-3),
-        approx_eq_abs_f32(low.twist, 0.6, 1e-3),
-        approx_eq_abs_f32(held.twist, 0.2, 1e-3),
-    );
+@expects(true)
+fn test_joint_upper_limit() -> bool {
+    return approx_eq_abs_f32(settled_twist(quat_from_rotation_vector(0.5 * up), hinge(-0.2, 0.3), 3u), 0.3, 1e-3);
+}
+
+@expects(true)
+fn test_joint_lower_limit() -> bool {
+    return approx_eq_abs_f32(settled_twist(quat_from_rotation_vector(0.5 * up), hinge(0.6, 1.0), 3u), 0.6, 1e-3);
+}
+
+@expects(true)
+fn test_joint_equal_limits() -> bool {
+    return approx_eq_abs_f32(settled_twist(quat_from_rotation_vector(0.5 * up), hinge(0.2, 0.2), 3u), 0.2, 1e-3);
 }
 
 // The body's own y and z axes are slanted, so a twist about the scene's z axis alone would also
@@ -122,6 +130,92 @@ fn test_joint_holds_an_angle_that_is_already_right() -> vec2<bool> {
     let start = quat_mul(quat_from_rotation_vector(vec3f(0.0, 0.0, 0.1)), rest);
     let angles = joint_angles_3d(upright, settle(start, uneven, fixed, 1u), fixed);
     return vec2(abs(angles.twist) < 1e-3, length(angles.bend) < 1e-3);
+}
+
+// Angles go round: a twist of 3.2 reads as -3.083. It is 0.1 past an upper limit of 3.1 and must
+// go back there, not the long way to the lower limit of 0. The same holds the other way round.
+// Both signs of a quaternion mean the same orientation.
+@expects(true)
+fn test_joint_upper_limit_across_half_a_turn() -> bool {
+    let start = quat_from_rotation_vector(3.2 * up);
+    return approx_eq_abs_f32(settled_twist(start, hinge(0.0, 3.1), 1u), 3.1, 1e-3);
+}
+
+@expects(true)
+fn test_joint_upper_limit_with_negated_quaternion() -> bool {
+    let start = -quat_from_rotation_vector(3.2 * up);
+    return approx_eq_abs_f32(settled_twist(start, hinge(0.0, 3.1), 1u), 3.1, 1e-3);
+}
+
+@expects(true)
+fn test_joint_lower_limit_across_half_a_turn() -> bool {
+    let start = quat_from_rotation_vector(-3.2 * up);
+    return approx_eq_abs_f32(settled_twist(start, hinge(-3.1, 0.0), 1u), -3.1, 1e-3);
+}
+
+// Without an upper limit, a hinge may turn from -1 all the way up to π. A twist of -1.9 is 0.9
+// below the lower limit, and 1.24 past π on the other way round. It must go to the lower limit.
+@expects(true)
+fn test_joint_single_limit() -> bool {
+    let start = quat_from_rotation_vector(-1.9 * up);
+    return approx_eq_abs_f32(settled_twist(start, hinge(-1.0, 4.0), 3u), -1.0, 1e-3);
+}
+
+// This body turns four times as easily about its z axis as about the other two.
+const slim = RigidBody_3d(vec3f(0.25, 0.25, 1.0), 1.0);
+const along_z = vec3f(0.0, 0.0, 1.0);
+
+fn slanted(bend_limit: f32, lowest: f32, highest: f32) -> JointSettings_3d {
+    // At rest, the body is turned by 45° about y, so its axes are slanted to the joint's.
+    let rest = quat_from_rotation_vector(vec3f(0.0, 0.7853982, 0.0));
+    return JointSettings_3d(along_z, 0.0, rest, bend_limit, lowest, highest, 0.0, 0.0);
+}
+
+fn settle_slanted(tilt: f32, twist: f32, settings: JointSettings_3d) -> JointAngles_3d {
+    let turn = quat_mul(quat_from_rotation_vector(vec3f(tilt, 0.0, 0.0)), quat_from_rotation_vector(twist * along_z));
+    return joint_angles_3d(upright, settle(quat_mul(turn, settings.rest), slim, settings, 1u), settings);
+}
+
+// A joint that bends freely but must not twist is bent by 120°. One correction must remove the
+// twist of 0.01 and leave the bend alone. A twist about the axis of `a` alone would increase it.
+@expects(vec2(true))
+fn test_joint_holds_twist_while_bent() -> vec2<bool> {
+    let settings = JointSettings_3d(along_z, 0.0, upright, 4.0, 0.0, 0.0, 0.0, 0.0);
+    let bent = quat_from_rotation_vector(vec3f(2.0943951, 0.0, 0.0));
+    let start = quat_mul(bent, quat_from_rotation_vector(0.01 * along_z));
+    let angles = joint_angles_3d(upright, settle(start, slim, settings, 1u), settings);
+    return vec2(abs(angles.twist) < 1e-5, approx_eq_abs_f32(length(angles.bend), 2.0943951, 1e-3));
+}
+
+// Straightening a tilt of this body also changes its twist by half as much. In the first case,
+// that carries the twist from -0.001 past the limit of 0, so the stop must hold it there. In the
+// second, it carries the twist from 0.001 back inside the limits, so the stop must do nothing. A
+// separate double-precision program gives a twist of -0.004999.
+@expects(true)
+fn test_joint_stop_holds_what_straightening_adds() -> bool {
+    let stopped = settle_slanted(-0.01, -0.001, slanted(0.0, -1.0, 0.0));
+    return approx_eq_abs_f32(stopped.twist, 0.0, 1e-5) && length(stopped.bend) < 1e-4;
+}
+
+@expects(true)
+fn test_joint_stop_pushes_only_inwards() -> bool {
+    let left = settle_slanted(0.01, 0.001, slanted(0.0, -1.0, 0.0));
+    return approx_eq_abs_f32(left.twist, -0.004999, 1e-5) && length(left.bend) < 1e-4;
+}
+
+// Taking out a twist of 0.02 brings a tilt of 0.102 back inside its limit of 0.1. The limit must
+// not hold the tilt there. The same program gives a tilt of 0.09001. Tilted the other way, the
+// twist adds to the tilt, and both stops must hold.
+@expects(true)
+fn test_joint_bend_limit_pushes_only_inwards() -> bool {
+    let left = settle_slanted(0.102, 0.02, slanted(0.1, -1.0, 0.0));
+    return approx_eq_abs_f32(length(left.bend), 0.09001, 2e-5) && abs(left.twist) < 2e-5;
+}
+
+@expects(true)
+fn test_joint_holds_both_limits() -> bool {
+    let stopped = settle_slanted(-0.102, 0.02, slanted(0.1, -1.0, 0.0));
+    return approx_eq_abs_f32(length(stopped.bend), 0.1, 2e-5) && abs(stopped.twist) < 2e-5;
 }
 
 // Turning the other body the other way must give the same limit. Both bodies have a moment of
@@ -163,14 +257,29 @@ fn test_joint_bend_limit() -> vec3<bool> {
 // inverse moment. About y, `w` is 0.25 and `c / dt²` = 0.0075 / 0.01 = 0.75. This removes a
 // quarter: a twist of 0.2 becomes 0.15. About x, `w` is 1 and `c / dt²` = 0.03 / 0.01 = 3, which
 // also removes a quarter: a tilt of 0.1 becomes 0.075.
-@expects(vec2(true))
-fn test_joint_softness() -> vec2<bool> {
-    let soft = JointSettings_3d(up, 0.0, upright, 0.0, 0.0, 0.0, 0.03, 0.0075);
-    let twisted = settle(quat_from_rotation_vector(0.2 * up), uneven, soft, 1u);
+const soft = JointSettings_3d(up, 0.0, upright, 0.0, 0.0, 0.0, 0.03, 0.0075);
+
+@expects(true)
+fn test_joint_twist_compliance() -> bool {
+    return approx_eq_abs_f32(settled_twist(quat_from_rotation_vector(0.2 * up), soft, 1u), 0.15, 2e-4);
+}
+
+@expects(true)
+fn test_joint_bend_compliance() -> bool {
     let tilted = settle(quat_from_rotation_vector(vec3f(0.1, 0.0, 0.0)), uneven, soft, 1u);
+    return approx_eq_abs_vec3f(joint_angles_3d(upright, tilted, soft).bend, vec3f(0.075, 0.0, 0.0), 1e-4);
+}
+
+// A fixed joint without an axis or a resting orientation leaves a tilted body alone.
+@expects(vec2(true))
+fn test_joint_without_axis_or_rest() -> vec2<bool> {
+    let a = end(upright, immovable);
+    let b = end(quat_from_rotation_vector(vec3f(0.1, 0.0, 0.2)), uneven);
+    let no_axis = JointSettings_3d(vec3f(0.0), 0.0, upright, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let no_rest = JointSettings_3d(up, 0.0, vec4f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
     return vec2(
-        approx_eq_abs_f32(joint_angles_3d(upright, twisted, soft).twist, 0.15, 2e-4),
-        approx_eq_abs_vec3f(joint_angles_3d(upright, tilted, soft).bend, vec3f(0.075, 0.0, 0.0), 1e-4),
+        all(joint_twist_3d(a, b, no_axis, 0.1) == vec3f(0.0)),
+        all(joint_twist_3d(a, b, no_rest, 0.1) == vec3f(0.0)),
     );
 }
 
@@ -261,14 +370,23 @@ fn bend_pole(steps: u32, damping: f32, dt: f32) -> Bent {
 // Without damping it swings up to twice as far. The moment about the foot is 1 + 3 × 1² =
 // 4 kg m², so the angular frequency is √(1 / (0.01 × 4)) = 5 rad/s. It reaches the far end after
 // π / 5 ≈ 0.63 s, at about 0.2 radians or 0.198 m. After a full 1.26 s it is back near zero.
-@expects(vec3(true))
-fn test_joint_springy_pole() -> vec3<bool> {
+//
+// Each test simulates the pole only once. On Apple Silicon, a shader that calls the same looping
+// function several times can return wrong values.
+@expects(true)
+fn test_joint_springy_pole_at_rest() -> bool {
     let rest = bend_pole(2000u, 5.0, 0.002);
+    return approx_eq_abs_f32(rest.state.pose.position.x, 0.09934, 5e-4);
+}
+
+@expects(true)
+fn test_joint_springy_pole_swings_out() -> bool {
     let swing = bend_pole(315u, 0.0, 0.002);
+    return swing.state.pose.position.x > 0.185 && swing.state.pose.position.x < 0.2;
+}
+
+@expects(true)
+fn test_joint_springy_pole_swings_back() -> bool {
     let back = bend_pole(628u, 0.0, 0.002);
-    return vec3(
-        approx_eq_abs_f32(rest.state.pose.position.x, 0.09934, 5e-4),
-        swing.state.pose.position.x > 0.185 && swing.state.pose.position.x < 0.2,
-        abs(back.state.pose.position.x) < 0.015 && back.furthest > 0.185,
-    );
+    return abs(back.state.pose.position.x) < 0.015 && back.furthest > 0.185;
 }

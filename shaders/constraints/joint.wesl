@@ -71,11 +71,12 @@
 //! ### Accuracy
 //!
 //! One correction closes the joint, but others that follow on the same bodies open it again.
-//! What remains shrinks with the square of the step. Solve the joints after the ropes, and
-//! the joint whose gap shows most last.
+//! Shorter steps leave smaller gaps. Solve the joints after the ropes, and the joint whose gap
+//! shows most last.
 
 import gale_physics::dynamics::rigid_body::{RigidBody_3d, RigidPose_3d, rigid_inverse_mass_matrix_3d};
 import nibe_gpu::linalg::matrix::positive_definite_solve_3x3;
+import nibe_gpu::math::consts::{pi, tau};
 import nibe_gpu::transforms::frame::orthonormal_basis;
 import nibe_gpu::transforms::quaternion::{
     quat_conjugate,
@@ -157,44 +158,76 @@ public fn joint_angles_3d(a: vec4f, b: vec4f, settings: JointSettings_3d) -> Joi
 /// and its negative to `b`, with `rigid_turn_3d` or `rigid_shift_3d`.
 ///
 /// The result is along the scene's axes in mass times length squared. It is zero within the
-/// limits, and if neither body can turn. `dt` is the length of the step in seconds and must
+/// limits, if neither body can turn, and if `settings.axis` or `settings.rest` is zero. All
+/// joints need these two, even a fixed joint, for which any axis will do.
+///
+/// - A joint stops the bodies at a limit but doesn't pull them there.
+/// - A twist outside the limits goes back the shorter way round.
+/// - Within about 0.045 radians of a bend of half a turn, the twist is left alone.
+///
+/// `dt` is the length of the step in seconds and must
 /// be positive. Solve once per step. The limits in `gale_physics::solvers::xpbd` apply.
 @must_use
 public fn joint_twist_3d(a: JointEnd_3d, b: JointEnd_3d, settings: JointSettings_3d, dt: f32) -> vec3f {
-    // Measure how far each part is past its limit.
-    let angles = joint_angles_3d(a.pose.orientation, b.pose.orientation, settings);
-    let bend_angle = length(angles.bend);
-    let bend_held = settings.bend_limit <= 0.0 || bend_angle > settings.bend_limit;
-    let twist_excess = angles.twist - clamp(angles.twist, settings.lowest_twist, settings.highest_twist);
-    let twist_held = settings.lowest_twist == settings.highest_twist || twist_excess != 0.0;
-    let can_turn = any(a.body.inverse_inertia + b.body.inverse_inertia > vec3f(0.0));
-    if !can_turn || !(bend_held || twist_held) {
+    // Without an axis or a resting orientation, there is no angle to hold.
+    let usable = any(settings.axis != vec3f(0.0)) && any(settings.rest != vec4f(0.0));
+    if !usable || all(a.body.inverse_inertia + b.body.inverse_inertia <= vec3f(0.0)) {
         return vec3f(0.0);
     }
-    var bend_excess = angles.bend;
-    if settings.bend_limit > 0.0 && bend_held {
-        bend_excess *= 1.0 - settings.bend_limit / bend_angle;
+    let angles = joint_angles_3d(a.pose.orientation, b.pose.orientation, settings);
+
+    // The first two columns are the directions that hold the bend: both directions across the
+    // axis, or only the way back to the limit. A free direction stays zero.
+    var directions = mat3x3f();
+    var excess = vec3f(0.0);
+    let bend_angle = length(angles.bend);
+    let bend_fixed = settings.bend_limit <= 0.0;
+    let bend_stopped = !bend_fixed && bend_angle > settings.bend_limit;
+    if bend_fixed {
+        let basis = orthonormal_basis(angles.axis);
+        directions[0] = basis[0];
+        directions[1] = basis[1];
+        excess = vec3f(dot(angles.bend, basis[0]), dot(angles.bend, basis[1]), 0.0);
+    } else if bend_stopped {
+        directions[0] = angles.bend / bend_angle;
+        excess.x = bend_angle - settings.bend_limit;
     }
 
-    // Work along the joint's axis and two directions across it. The matrix says how the
-    // bodies turn relative to each other for a twist about each of the three.
-    let basis = orthonormal_basis(angles.axis);
-    var response = turning_matrix(a, basis) + turning_matrix(b, basis);
-    var excess = vec3f(dot(bend_excess, basis[0]), dot(bend_excess, basis[1]), twist_excess);
+    // The third column is the direction that changes the twist most. In a bent joint, it lies
+    // between the axes of both bodies. Close to a bend of half a turn it does not exist.
+    let b_axis = quat_rotate(b.pose.orientation, quat_rotate(quat_conjugate(settings.rest), settings.axis));
+    let closeness = 1.0 + dot(angles.axis, b_axis);
+    let has_twist = closeness > 1e-3;
+    if has_twist {
+        directions[2] = (angles.axis + b_axis) / closeness;
+    }
+
+    // The matrix says how far a twist along each direction turns the joint in every direction.
+    // A one on the diagonal keeps a free direction solvable.
+    var response = turning_matrix(a, directions) + turning_matrix(b, directions);
     let softness = vec2f(settings.bend_compliance, settings.twist_compliance) / (dt * dt);
-    response[0].x += softness.x;
-    response[1].y += softness.x;
-    response[2].z += softness.y;
+    response[0].x += select(1.0, softness.x, bend_fixed || bend_stopped);
+    response[1].y += select(1.0, softness.x, bend_fixed);
+    response[2].z += select(1.0, softness.y, has_twist);
 
-    // Take out the directions that are free, so that they get no twist.
-    if !bend_held {
-        response = mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, response[2].z));
-        excess = vec3f(0.0, 0.0, excess.z);
-    } else if !twist_held {
-        response = mat3x3f(vec3f(response[0].xy, 0.0), vec3f(response[1].xy, 0.0), vec3f(0.0, 0.0, 1.0));
-        excess.z = 0.0;
+    // Correct the bend alone and see where that leaves the twist.
+    let coupling = vec3f(response[0].z, response[1].z, 0.0);
+    let bend_response = mat3x3f(vec3f(response[0].xy, 0.0), vec3f(response[1].xy, 0.0), vec3f(0.0, 0.0, 1.0));
+    let bend_only = positive_definite_solve_3x3(bend_response, excess);
+    let twist_change = dot(coupling, bend_only);
+    let twist_excess = twist_past_limits(angles.twist - twist_change, settings);
+    if !has_twist || twist_excess == 0.0 {
+        return directions * bend_only;
     }
-    return basis * positive_definite_solve_3x3(response, excess);
+
+    // The twist must be held too. A stop never pulls, so leave the bend free if holding the
+    // twist already brings it back.
+    excess.z = twist_change + twist_excess;
+    let both = positive_definite_solve_3x3(response, excess);
+    if bend_stopped && both.x < 0.0 {
+        return directions[2] * (twist_past_limits(angles.twist, settings) / response[2].z);
+    }
+    return directions * both;
 }
 
 /// Returns the push that brings the joint's two points together. Apply it to `a` at its
@@ -228,10 +261,24 @@ public fn joint_push_3d(a: JointEnd_3d, b: JointEnd_3d, compliance: f32, dt: f32
     return positive_definite_solve_3x3(response, gap);
 }
 
-// Returns how the body turns for a twist about each column of `basis`, measured along those
-// same columns.
-fn turning_matrix(end: JointEnd_3d, basis: mat3x3f) -> mat3x3f {
-    let own = transpose(quat_to_mat3(end.pose.orientation)) * basis;
+// Returns how far a twist is outside the limits, or zero within them. Positive means that it
+// must decrease. Angles go round, so this measures the shorter way back.
+fn twist_past_limits(twist: f32, settings: JointSettings_3d) -> f32 {
+    let inside = twist >= settings.lowest_twist && twist <= settings.highest_twist;
+    if inside || settings.highest_twist - settings.lowest_twist >= tau {
+        return 0.0;
+    }
+    let over = twist - min(settings.highest_twist, pi);
+    let under = max(settings.lowest_twist, -pi) - twist;
+    let over_once = over - tau * floor(over / tau);
+    let under_once = under - tau * floor(under / tau);
+    return select(-under_once, over_once, over_once < under_once);
+}
+
+// Returns how the body turns for a twist along each column of `directions`, measured along
+// those same columns.
+fn turning_matrix(end: JointEnd_3d, directions: mat3x3f) -> mat3x3f {
+    let own = transpose(quat_to_mat3(end.pose.orientation)) * directions;
     let turning = mat3x3f(
         end.body.inverse_inertia * own[0],
         end.body.inverse_inertia * own[1],

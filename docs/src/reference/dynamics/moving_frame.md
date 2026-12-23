@@ -118,7 +118,9 @@ Returns a body's state after `dt` seconds, with its pose, velocity and spin all 
 to the frame.
 
 This is `gale_physics::dynamics::rigid_body::rigid_step_3d` for a moving frame. Give
-`load` along the frame's axes and leave out weight, which `frame.gravity` provides.
+`load` along the frame's axes and leave out weight, which `frame.gravity` provides. To turn
+a load from the scene into the frame, use the carrier's orientation in the `after` state that
+you gave to `moving_frame_3d`.
 
 - With zero inverse mass, the body ignores forces and the frame's acceleration. It keeps
   its velocity relative to the frame.

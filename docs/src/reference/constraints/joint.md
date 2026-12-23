@@ -77,8 +77,8 @@ joint is the push divided by `dt * dt`, and the torque is the twist divided by `
 ### Accuracy
 
 One correction closes the joint, but others that follow on the same bodies open it again.
-What remains shrinks with the square of the step. Solve the joints after the ropes, and
-the joint whose gap shows most last.
+Shorter steps leave smaller gaps. Solve the joints after the ropes, and the joint whose gap
+shows most last.
 
 ## Structs
 
@@ -192,7 +192,14 @@ Returns the twist that brings the bodies back within the joint's limits. Apply i
 and its negative to `b`, with `rigid_turn_3d` or `rigid_shift_3d`.
 
 The result is along the scene's axes in mass times length squared. It is zero within the
-limits, and if neither body can turn. `dt` is the length of the step in seconds and must
+limits, if neither body can turn, and if `settings.axis` or `settings.rest` is zero. All
+joints need these two, even a fixed joint, for which any axis will do.
+
+- A joint stops the bodies at a limit but doesn't pull them there.
+- A twist outside the limits goes back the shorter way round.
+- Within about 0.045 radians of a bend of half a turn, the twist is left alone.
+
+`dt` is the length of the step in seconds and must
 be positive. Solve once per step. The limits in `gale_physics::solvers::xpbd` apply.
 
 ### `joint_push_3d`

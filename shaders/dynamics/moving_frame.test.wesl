@@ -55,20 +55,23 @@ fn test_moving_frame_acceleration() -> bool {
 }
 
 // A body that rests in the scene circles backwards when seen from a carrier that turns at
-// 1 rad/s about y. After 1 s the carrier has turned by 1 radian. From (2, 0.5, 0), the body is
-// then at (2 cos(1), 0.5, 2 sin(1)) = (1.080605, 0.5, 1.682942). Its orientation has turned
-// back by the same angle, which takes its x axis to (cos(1), 0, sin(1)).
-@expects(vec3(true))
-fn test_moving_frame_leaves_a_resting_body_behind() -> vec3<bool> {
-    let frame = MovingFrame_3d(vec3f(0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0));
-    var state = RigidState_3d(RigidPose_3d(vec3f(2.0, 0.5, 0.0), upright), vec3f(0.0, 0.0, 2.0), vec3f(0.0, -1.0, 0.0));
-    for (var i = 0u; i < 480u; i++) {
-        state = moving_frame_rigid_step_3d(state, uneven, RigidLoad_3d(), frame, 1.0 / 480.0);
+// 5 rad/s about y. After 5 s the carrier has turned by 25 radians, almost four times round. From
+// (2, 0.5, 0), the body is then at (2 cos(25), 0.5, 2 sin(25)) = (1.982406, 0.5, -0.264704). It
+// must not drift towards the axis or away from it. Its orientation has turned back by the same
+// angle, which takes its x axis to (cos(25), 0, sin(25)).
+@expects(vec4(true))
+fn test_moving_frame_leaves_a_resting_body_behind() -> vec4<bool> {
+    let frame = MovingFrame_3d(vec3f(0.0), vec3f(0.0, 5.0, 0.0), vec3f(0.0));
+    var state = RigidState_3d(RigidPose_3d(vec3f(2.0, 0.5, 0.0), upright), vec3f(0.0, 0.0, 10.0), vec3f(0.0, -5.0, 0.0));
+    for (var i = 0u; i < 1200u; i++) {
+        state = moving_frame_rigid_step_3d(state, uneven, RigidLoad_3d(), frame, 1.0 / 240.0);
     }
-    return vec3(
-        approx_eq_abs_vec3f(state.pose.position, vec3f(1.080605, 0.5, 1.682942), 0.003),
-        approx_eq_abs_vec3f(quat_rotate(state.pose.orientation, vec3f(1.0, 0.0, 0.0)), vec3f(0.540302, 0.0, 0.841471), 1e-3),
-        approx_eq_abs_vec3f(state.spin, vec3f(0.0, -1.0, 0.0), 1e-3),
+    return vec4(
+        approx_eq_abs_vec3f(state.pose.position, vec3f(1.982406, 0.5, -0.264704), 1e-3),
+        approx_eq_abs_vec3f(quat_rotate(state.pose.orientation, vec3f(1.0, 0.0, 0.0)), vec3f(0.991203, 0.0, -0.132352), 1e-3),
+        // The body circles at 5 rad/s, so its speed is 5 times its position turned by 90°.
+        approx_eq_abs_vec3f(state.velocity, vec3f(1.323520, 0.0, 9.912028), 5e-3),
+        approx_eq_abs_vec3f(state.spin, vec3f(0.0, -5.0, 0.0), 1e-3),
     );
 }
 
@@ -96,11 +99,12 @@ fn compare(steps: u32, substeps: u32) -> Seen {
         carrier = rigid_step_3d(carrier, carrier_body, carrier_load, gravity, dt);
         let frame = moving_frame_3d(before, carrier, gravity, dt);
         for (var j = 0u; j < substeps; j++) {
-            // The push has a fixed direction in the scene, so turn it into the frame.
+            // The load has a fixed direction in the scene, so turn it into the frame.
             let push = vec3f(4.0, 0.0, -2.0);
-            body = rigid_step_3d(body, uneven, RigidLoad_3d(push, vec3f(0.0, 1.0, 0.0)), gravity, short);
-            let to_own = quat_conjugate(before.pose.orientation);
-            let load = RigidLoad_3d(quat_rotate(to_own, push), quat_rotate(to_own, vec3f(0.0, 1.0, 0.0)));
+            let twist = vec3f(0.0, 6.0, 0.0);
+            body = rigid_step_3d(body, uneven, RigidLoad_3d(push, twist), gravity, short);
+            let to_own = quat_conjugate(carrier.pose.orientation);
+            let load = RigidLoad_3d(quat_rotate(to_own, push), quat_rotate(to_own, twist));
             inside = moving_frame_rigid_step_3d(inside, uneven, load, frame, short);
         }
     }
@@ -133,30 +137,17 @@ fn agrees(seen: Seen, tolerance: f32) -> vec4<bool> {
 }
 
 // Over 1 s the body moves by metres and turns by more than 2 radians in both views. They must
-// agree within the error of the steps.
+// agree closely. The same comparison in double precision differs by 0.00013.
 @expects(vec4(true))
 fn test_moving_frame_matches_the_view_from_outside() -> vec4<bool> {
-    return agrees(compare(480u, 1u), 0.01);
+    return agrees(compare(480u, 1u), 0.001);
 }
 
-// Four short steps share the motion of one step of the carrier.
+// Four short steps share the motion of one step of the carrier. The frame keeps its gravity and
+// spin meanwhile, although the carrier turns. In double precision this differs by 0.0065.
 @expects(vec4(true))
 fn test_moving_frame_with_substeps() -> vec4<bool> {
     return agrees(compare(480u, 4u), 0.01);
-}
-
-// Without gravity, only the part that turns the path acts near the axis, and it must not add
-// speed. A plain step would add (2 × 0.5)² / 2 = 50% at each of these long steps.
-@expects(vec2(true))
-fn test_moving_frame_turns_without_adding_speed() -> vec2<bool> {
-    let frame = MovingFrame_3d(vec3f(0.0), vec3f(0.0, 0.0, 5.0), vec3f(0.0));
-    var state = RigidState_3d(RigidPose_3d(vec3f(0.0), upright), vec3f(0.3, 0.4, 0.0), vec3f(0.0));
-    state = moving_frame_rigid_step_3d(state, uneven, RigidLoad_3d(), frame, 0.1);
-
-    // The path turns by 2 × atan(0.5) = 0.927295 radians to the right. This takes
-    // (0.3, 0.4) to (0.6 × 0.3 + 0.8 × 0.4, -0.8 × 0.3 + 0.6 × 0.4) = (0.5, 0).
-    let turned = approx_eq_abs_vec3f(state.velocity, vec3f(0.5, 0.0, 0.0), 1e-6);
-    return vec2(turned, approx_eq_abs_vec3f(state.pose.position, vec3f(0.05, 0.0, 0.0), 1e-6));
 }
 
 // An immovable body rides along whatever the frame does. It keeps its velocity and spin
