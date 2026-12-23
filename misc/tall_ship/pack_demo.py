@@ -33,6 +33,7 @@ CLOTH_POINTS = 512
 
 PINE_DENSITY = 600.0
 PINE_STIFFNESS = 1e10
+PINE_BREAKING_STRETCH = 0.005
 # Newtons per square metre. Tarred standing ropes are set up hard and stretch less than the
 # ropes that run through blocks.
 ROPE_STIFFNESS = 6e8
@@ -50,18 +51,6 @@ assert len(BODIES) == RUDDER
 
 # How the crew takes in each kind of sheet, matching `ship_state.wesl`.
 KINDS = ["flag", "square", "triangular", "gaff"]
-
-# The wind in m/s that each sail stands before the crew takes it in, and how much of it then
-# still catches the wind.
-TAKEN_IN = {
-    "Fore_Royal": (11.0, 0.08), "Main_Royal": (11.5, 0.08), "Mizzen_Royal": (11.0, 0.08),
-    "Flying_Jib": (12.0, 0.1), "Main_Topgallant_Staysail": (12.0, 0.1), "Mizzen_Topgallant_Staysail": (12.0, 0.1),
-    "Fore_Topgallant": (13.5, 0.08), "Main_Topgallant": (14.0, 0.08), "Mizzen_Topgallant": (13.0, 0.08),
-    "Mizzen_Topmast_Staysail": (15.0, 0.1), "Mizzen_Staysail": (18.0, 0.1), "Main_Topmast_Staysail": (18.5, 0.1),
-    "Jib": (16.0, 0.1), "Fore_Topmast_Staysail": (22.0, 0.75), "Spanker": (16.5, 0.12),
-    "Main_Course": (16.0, 0.08), "Fore_Course": (18.0, 0.08),
-    "Fore_Topsail": (17.0, 0.5), "Main_Topsail": (17.5, 0.5), "Mizzen_Topsail": (19.0, 0.08),
-}
 
 # Height in the ship's axes where the deck holds each lower mast.
 PARTNERS = {"Fore": 8.0, "Main": 7.0, "Mizzen": 9.0}
@@ -197,7 +186,7 @@ def add_backstays(ropes):
             foot = np.array(named[f"Rope_Backstay_{mast}_{side}_{last}"]["points"][0])
             for number, part in enumerate(part_names, 1):
                 stay = named[f"Rope_{mast}_{part}_Stay"]
-                top = np.array(stay["points"][0]) + [0.08 * sign, 0.3, -0.1]
+                top = np.array(stay["points"][0]) + [0.08 * sign, 0.3, -0.3]
                 line = [(foot + [0, 0, -0.7 * number]).tolist(), top.tolist()]
                 ropes.append({
                     "object": f"Rope_Backstay_{mast}_{side}_{last + number}",
@@ -220,6 +209,8 @@ class Ship:
         self.sheet_points = [self.reorder(sheet, sheet["points"]) for sheet in self.sheets]
         add_backstays(data["ropes"])
         self.ropes = {rope["object"]: rope for rope in data["ropes"]}
+        # The place of each rope that sails collide with, filled in by `pack_tethers`.
+        self.first_solid_rope, self.solid_ropes = 0, {}
         self.deadeye_bodies = {}
         for rope in data["ropes"]:
             if rope["start"]["object"].startswith("Deadeyes"):
@@ -305,25 +296,40 @@ def point_words(point, last):
 def pack_bodies(pack, ship):
     out = bytearray()
     for name, spar in zip(BODIES, ship.spars):
-        # Say how the crew turns this spar: 1 for square yards, 2 for the gaff and boom.
+        # Say how this spar moves: 1 for the yards of the fore mast, 2 for other yards, 3 for the
+        # gaff and boom and 5 for a part of a mast that can break off.
         kind, modelled = 0, 0.0
         if name in YARDS:
-            kind = 1
+            kind = 1 if "Fore" in name else 2
             modelled = np.arctan2(-spar.axes[2, 0], spar.axes[0, 0])
         elif name in ("Gaff_Spanker", "Boom_Spanker"):
-            kind = 2
+            kind = 3
             aft = -spar.axes[:, 2]
             modelled = np.arctan2(-aft[0], -aft[2])
+        elif name.endswith(("Topmast", "Topgallant")):
+            # The upper parts of a mast break where the wood stretches too far. Give the bend
+            # there as an angle at the joint, as in `pack_joints`.
+            kind = 5
+            modelled = PINE_BREAKING_STRETCH * spar.length / (3 * spar.radius)
         out += 2 * (point_words(spar.centre, 0) + struct.pack("<4f", *spar.rest) + bytes(32))
         out += struct.pack("<4f", *(1 / spar.inertia), 1 / spar.mass)
         out += struct.pack("<If2f", kind, modelled, 0.0, 0.0)
+
+        # Sails collide with a rod of the spar's length and average thickness.
+        reach = (spar.points - spar.centre) @ spar.axes
+        axis = np.ptp(reach, axis=0).argmax()
+        for along, last in ((reach[:, axis].min(), spar.radius), (reach[:, axis].max(), 0.0)):
+            end = np.zeros(3)
+            end[axis] = along
+            out += struct.pack("<4f", *end, last)
+        out += bytes(32)
 
     # The rudder and the wheel turn without mass.
     for name, axis in (("Rudder", [0.0, 0.9961, -0.0878]), ("Wheel", [0.0, 0.0, 1.0])):
         place = ship.model.matrix(name)[1] - ship.origin
         out += 2 * (point_words(place, 0) + struct.pack("<4f", 0, 0, 0, 1) + bytes(32)) + bytes(16)
-        out += struct.pack("<I3f", 3, *axis)
-    pack.add("bodies", out, 160)
+        out += struct.pack("<I3f", 4, *axis) + bytes(64)
+    pack.add("bodies", out, 224)
 
 
 def pack_joints(pack, ship):
@@ -393,7 +399,7 @@ def pack_tethers(pack, ship):
     Neighbouring shrouds between the same two parts act as one rope of the same strength, because
     the solver handles ropes on the same mast one after another.
     """
-    ropes, shrouds = [], {}
+    ropes, shrouds, solid = [], {}, []
     for rope in ship.data["ropes"]:
         ends = [rope["start"]] + rope["via"] + [rope["end"]]
         points = [np.array(end["position"]) - ship.origin for end in ends]
@@ -405,6 +411,11 @@ def pack_tethers(pack, ship):
             shrouds.setdefault(key, []).append((points, rope["radius"]))
         else:
             ropes.append((mounts, points, rope["radius"]))
+
+        # Sails collide with the real ropes. They never reach those that run through a pulley
+        # or hold the bowsprit.
+        if len(mounts) == 2 and not any(word in rope["object"] for word in ("Bobstay", "Bowsprit", "Martingale", "Futtock")):
+            solid.append((rope["object"], mounts, points, rope["radius"]))
     for (first, second, _), group in shrouds.items():
         half = (len(group) + 1) // 2
         for part in filter(None, (group[:half], group[half:])):
@@ -413,15 +424,26 @@ def pack_tethers(pack, ship):
             ropes.append((mounts, middle, np.sqrt(sum(radius**2 for _, radius in part))))
 
     out, passes = bytearray(), []
+
+    def add(mounts, points, radius):
+        nonlocal out
+        for point, body in mounts + [(np.zeros(3), HULL)] * (5 - len(mounts)):
+            out += point_words(point, body)
+        length = sum(np.linalg.norm(b - a) for a, b in zip(points, points[1:]))
+        out += struct.pack("<I2fI", len(mounts), 0.999 * length, length / (STAY_STIFFNESS * np.pi * radius**2), 0)
+
     first = 0
     for members in order_passes([[body for _, body in mounts] for mounts, _, _ in ropes]):
         passes.append((first, len(members), 0, 0))
         first += len(members)
-        for mounts, points, radius in (ropes[i] for i in members):
-            for point, body in mounts + [(np.zeros(3), HULL)] * (5 - len(mounts)):
-                out += point_words(point, body)
-            length = sum(np.linalg.norm(b - a) for a, b in zip(points, points[1:]))
-            out += struct.pack("<I2fI", len(mounts), 0.999 * length, length / (STAY_STIFFNESS * np.pi * radius**2), 0)
+        for member in members:
+            add(*ropes[member])
+
+    # The ropes for collisions follow. They are in no pass, so they hold up nothing.
+    ship.first_solid_rope = first
+    ship.solid_ropes = {name: first + number for number, (name, *_) in enumerate(solid)}
+    for _, mounts, points, radius in solid:
+        add(mounts, points, radius)
     pack.add("tethers", out, 96)
     return passes
 
@@ -452,16 +474,19 @@ def pack_sheets(pack, ship):
             pins += pack_pin(ship, sheet, point, points[point]) + struct.pack("<4I", pin_of[gathered], index, 0, 0)
         for number in range(CLOTH_POINTS):
             place = points[number] - origin if number < len(points) else np.zeros(3)
-            starts += point_words(place, pin_of.get(number, HULL)) + bytes(16)
+            starts += point_words(place, pin_of.get(number, HULL)) + struct.pack("<3fI3fI", 0, 0, 0, HULL, 0, 0, 0, 0)
 
         # Flags are light. Sails are heavy canvas.
         weight, bend = (0.25, 3e-1) if sheet["kind"] == "flag" else (0.8, 3e-2)
         sheets += struct.pack("<8f", *np.concatenate(corners)) + struct.pack("<8f", 0, 0, *bulge, 0, 0, 0, 0)
         sheets += struct.pack("<3fI", *origin, columns)
         sheets += struct.pack("<3I2f2I", rows, first, len(held), weight, bend, cloth_layer(ship, sheet), KINDS.index(sheet["kind"]))
-        sheets += struct.pack("<5f", *TAKEN_IN.get(sheet["object"].removeprefix("Sail_"), (100.0, 1.0)), 0, 0, 0)
+        grid = points.reshape(rows, columns, 3)
+        spacing = np.mean([np.linalg.norm(np.diff(grid, axis=axis), axis=2).mean() for axis in (0, 1)])
+        stay = ship.solid_ropes[sheet["edges"]["luff"]["object"]] if sheet["kind"] == "triangular" else HULL
+        sheets += struct.pack("<f2I", spacing, stay, ship.first_solid_rope) + bytes(8)
     pack.add("sheets", sheets, 128)
-    pack.add("cloth", starts, 32)
+    pack.add("cloth", starts, 48)
     pack.add("pins", pins, 64)
 
 
@@ -518,11 +543,11 @@ def pack_pin(ship, sheet, point, place):
         ends = [ship.on_body(BODY[body], place)] * 2
         give = 3e-5
     elif name == "Flag_Ensign":
-        peak, boom = BODY["Gaff_Spanker"], BODY["Boom_Spanker"]
+        # The edge of the flag lies along the rope from the gaff to the boom.
         rope = ship.ropes["Rope_Halyard_Ensign"]
-        high, low = (rope[end]["position"][1] - ship.origin[1] for end in ("start", "end"))
-        share = (high - place[1]) / (high - low)
-        ends = [ship.on_body(peak, place), ship.on_body(boom, place)]
+        high, low = (np.array(rope[end]["position"]) - ship.origin for end in ("start", "end"))
+        share = np.linalg.norm(place - high) / np.linalg.norm(low - high)
+        ends = [ship.on_body(BODY["Gaff_Spanker"], high), ship.on_body(BODY["Boom_Spanker"], low)]
         give = 1e-3
     else:
         ends = [ship.on_body(BODY[corners["hoist_top"]["object"]], place)] * 2
@@ -626,23 +651,25 @@ def pack_hull(pack, ship):
     zs, ys, widths = hull_widths(ship)
     pack.add("hull_widths", widths.astype("<f4").tobytes(), 4)
 
-    # Split the hull into slices along its length, each with two layers on both sides. The
-    # upper layer reaches above the water, so the ship floats up when she sinks deeper.
+    # Split the hull into slices along its length, each with three layers on both sides. The
+    # upper layers reach above the water, so the ship floats up when she sinks deeper and
+    # comes back up after the wind has laid her on her side.
     water = -ship.origin[1]
     edges = np.linspace(zs[0], zs[-1], 13)
-    layers = [(ys[0], water - 1.8), (water - 1.8, water + 2.6)]
+    layers = [(ys[0], water - 1.8), (water - 1.8, water + 2.6), (water + 2.6, water + 5.0)]
     boxes = []
     for low_z, high_z in zip(edges, edges[1:]):
         inside = (zs >= low_z) & (zs < high_z)
         for low, high in layers:
-            under = (ys >= low) & (ys <= min(high, water))
-            width = widths[np.ix_(under, inside)].mean()
+            # Only the part under water shapes a layer that the waterline crosses.
+            level = (ys >= low) & (ys <= (min(high, water) if low < water else high))
+            width = widths[np.ix_(level, inside)].mean()
             if width > 0.05:
                 boxes.append([width, low, high, low_z, high_z])
     boxes = np.array(boxes)
 
     # Widen the boxes until they carry the ship at her waterline.
-    under = np.minimum(boxes[:, 2], water) - boxes[:, 1]
+    under = np.maximum(np.minimum(boxes[:, 2], water) - boxes[:, 1], 0.0)
     lengths = boxes[:, 4] - boxes[:, 3]
     boxes[:, 0] *= ship.data["hull"]["displaced_volume"] / (2 * boxes[:, 0] * under * lengths).sum()
 
@@ -657,7 +684,7 @@ def pack_hull(pack, ship):
     volumes = 2 * boxes[:, 0] * under * lengths
     heights = (volumes * (boxes[:, 1] + 0.5 * under)).sum() / volumes.sum()
     along = (volumes * 0.5 * (boxes[:, 3] + boxes[:, 4])).sum() / volumes.sum()
-    surface = boxes[:, 2] > water
+    surface = (boxes[:, 1] < water) & (boxes[:, 2] > water)
     second = (2 * boxes[surface, 0] ** 3 * lengths[surface] / 3).sum()
     print(f"boxes: centre of lift {along:+.2f} m along, metacentric height {second / volumes.sum() + heights:.2f} m")
     return {"first": [float(zs[0]), float(ys[0])], "last": [float(zs[-1]), float(ys[-1])], "size": [len(zs), len(ys)]}
@@ -672,7 +699,7 @@ SMALL = [
 HULL_LAYER = 255
 CLOTHS = [
     "sail_course", "sail_topsail", "sail_topgallant", "sail_stay", "sail_spanker",
-    "flag_ensign", "flag_blue", "flag_pennant", "flag_checks",
+    "flag_ensign", "flag_wesl", "flag_pennant", "flag_checks",
 ]
 
 

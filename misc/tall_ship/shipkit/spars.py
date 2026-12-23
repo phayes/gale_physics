@@ -10,7 +10,8 @@ from . import design as d
 from .kit import Frame, Mesh, lerp, spline, unit, vec
 
 GAFF = dict(z=15.5, length=9.4, rise=37.0, swing=17.0, radius=.115)
-BOOM = dict(z=10.75, length=12.6, rise=4.0, swing=14.0, radius=.15)
+# The boom swings over the stern rail and its lanterns, so it must pass above them.
+BOOM = dict(z=11.65, length=12.6, rise=13.0, swing=14.0, radius=.15)
 
 
 # -- where things are ------------------------------------------------------------

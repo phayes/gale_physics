@@ -308,9 +308,9 @@ def yard_ropes(b, fit):
     # a rail.
     lead = {
         "Fore_Course": (lambda s: m("Main", 20.7, 0, 0, 1) + (m("Fore", 7.2, 0, 0, -1) - m("Main", 20.7, 0, 0, 1)) * .33 + vec(0, s * .16, -.15), "Rope_Main_Stay", "Fore"),
-        "Fore_Topsail": (lambda s: on("Main_Topmast_Stay", .13) + vec(0, s * .14, -.12), "Rope_Main_Topmast_Stay", None),
-        "Fore_Topgallant": (lambda s: on("Main_Topgallant_Stay", .10) + vec(0, s * .10, -.1), "Rope_Main_Topgallant_Stay", None),
-        "Fore_Royal": (lambda s: lerp(m("Main", 48.5, 2, 0, 1), m("Fore", 38.0, 2, 0, -1), .17) + vec(0, s * .06, -.06), "Rope_Main_Royal_Stay", None),
+        "Fore_Topsail": (lambda s: on("Main_Topmast_Stay", .34) + vec(0, s * .14, -.12), "Rope_Main_Topmast_Stay", None),
+        "Fore_Topgallant": (lambda s: on("Main_Topgallant_Stay", .30) + vec(0, s * .10, -.1), "Rope_Main_Topgallant_Stay", None),
+        "Fore_Royal": (lambda s: lerp(m("Main", 48.5, 2, 0, 1), m("Fore", 38.0, 2, 0, -1), .30) + vec(0, s * .06, -.06), "Rope_Main_Royal_Stay", None),
         "Main_Course": (lambda s: rail(-19.4, d.TOP_POOP, s) + [0, 0, .16], "Hull_Trim", None),
         "Main_Topsail": (lambda s: rail(-14.2, d.TOP_POOP, s) + [0, 0, .16], "Hull_Trim", None),
         "Main_Topgallant": (lambda s: rail(-13.9, d.TOP_POOP, s) + [0, 0, .16], "Hull_Trim", None),
@@ -488,8 +488,8 @@ def spanker_ropes(b, fit, s):
 
     # Run the rope that raises the stern flag between the tips of the gaff and boom.
     flag = next(f for f in b.flags if f["object"] == "Flag_Ensign")["points"]
-    end = swung_spar(BOOM, .985) + [0, 0, .09]
-    rope(b, "Halyard_Ensign", chain([peak - [0, 0, .05], flag[0, -1], flag[0, 0]], sag(flag[0, 0], end, .05, 6)), .010, "running", "Gaff_Spanker", "Boom_Spanker",
+    top, end = sails.ensign_line()
+    rope(b, "Halyard_Ensign", chain([top, flag[0, -1], flag[0, 0]], sag(flag[0, 0], end, .0, 6)), .010, "running", "Gaff_Spanker", "Boom_Spanker",
          via=[(1, "Flag_Ensign"), (2, "Flag_Ensign")])
 
 

@@ -1,4 +1,4 @@
-//! Float the ship on the waves, steer her and tell her crew how to set the sails.
+//! Float the ship on the waves, steer her and move her sails to the visitor's settings.
 
 import gale_physics::collision::surface::rigid_point_velocity_3d;
 import gale_physics::dynamics::rigid_body::{
@@ -11,16 +11,15 @@ import gale_physics::dynamics::rigid_body::{
     rigid_step_3d
 };
 import gale_physics::effects::floating::{FloatingPart, FloatingWater, floating_part_load};
-import nibe_gpu::math::consts::{pi, tau};
+import nibe_gpu::math::consts::tau;
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_from_rotation_vector, quat_rotate};
 import package::ocean_sample::water_between;
 import package::ship_state::{
     bodies,
     earth_gravity,
     rudder_body,
+    sail_count,
     scene,
-    sheet_count,
-    sheets,
     ship,
     spar_count,
     wheel_body
@@ -54,21 +53,24 @@ const hull_mass = RigidBody_3d(1.0 / vec3f(2.4e8, 2.4e8, 3.7e7), 1.0 / mass);
 const rudder_place = vec3f(0.0, -1.6, -23.5);
 const rudder_area = 10.0;
 
+// The furthest that the rudder turns, and how fast, in radians and radians per second.
+const widest_rudder = 0.61;
+const rudder_speed = 0.15;
+
 // The helmsman never steers closer to the wind than this angle.
 const closest_to_wind = 1.2;
 
-const widest_brace = 0.663;
-const yard_speed = 0.1;
+// The furthest that the yards turn, and how fast, in radians and radians per second.
+const widest_trim = 0.663;
+const trim_speed = 0.2;
 
-// Yards further ahead than this belong to the fore mast.
-const fore_mast = 8.0;
+// Share of a sail that the crew sets or takes in per second.
+const furling_speed = 0.25;
 
-// Share of a sail that the crew takes in per second.
-const furling_speed = 0.15;
-
-// Dispatch one workgroup.
+// Dispatch enough workgroups for one invocation per box.
 @compute @workgroup_size(64)
-fn sample_water(@builtin(local_invocation_index) i: u32) {
+fn sample_water(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
     if i >= arrayLength(&parts) {
         return;
     }
@@ -105,56 +107,46 @@ fn direction_to_steer(heading: f32) -> f32 {
     return goal;
 }
 
-// Turn the rudder. It works the other way round when the ship moves backwards.
-fn steer(turn: f32, turning: f32, ahead: f32) {
-    let wanted = clamp(1.6 * turn - 25.0 * turning, -0.6, 0.6);
-    ship.rudder = approach(ship.rudder, select(wanted, -wanted, ahead < -0.2), 0.15 * scene.dt);
+// Turn the rudder to the visitor's setting, or let the helmsman hold the course.
+fn steer(heading: f32, turning: f32, ahead: f32) {
+    var wanted = -scene.rudder;
+    if scene.hold_course == 1u {
+        // The rudder works the other way round when the ship moves backwards.
+        let turn = turn_between(heading, direction_to_steer(heading));
+        wanted = clamp(1.6 * turn - 25.0 * turning, -widest_rudder, widest_rudder);
+        wanted = select(wanted, -wanted, ahead < -0.2);
+    } else {
+        ship.course = heading;
+    }
+    ship.rudder = approach(ship.rudder, wanted, rudder_speed * scene.dt);
 }
 
-// Turn the yards, the gaff and the boom to suit the wind felt on board. `turn` is how far the
-// ship still has to turn.
-fn set_sails(turn: f32) {
-    let hull = ship.now;
-    // Measure the wind across the ship as if she lay upright.
-    let bow = normalize(quat_rotate(hull.pose.orientation, vec3f(0.0, 0.0, 1.0)).xz);
-    let still = scene.wind - hull.velocity.xz;
-    let felt = vec3f(still.x * bow.y - still.y * bow.x, 0.0, dot(still, bow));
-    let strength = max(length(felt.xz), 0.1);
-
-    // Move the staysails and the boom across once the wind has clearly changed sides.
+// Move the sails to the visitor's settings, whatever the wind does.
+fn set_sails() {
+    // The staysails and the boom go to the side that the yards of the main mast are turned for.
     ship.old_side = ship.side;
-    if abs(felt.x) > 0.12 * strength {
-        ship.side = approach(ship.side, -sign(felt.x), 0.25 * scene.dt);
-    } else if abs(ship.side) < 1.0 {
-        ship.side = approach(ship.side, select(-1.0, 1.0, ship.side >= 0.0), 0.25 * scene.dt);
+    var side = select(-1.0, 1.0, ship.side >= 0.0);
+    if abs(scene.main_trim) > 0.03 {
+        side = -sign(scene.main_trim);
     }
+    ship.side = approach(ship.side, side, 0.5 * scene.dt);
 
-    // A yard works best halfway between square to the wind and square to the ship.
-    let downwind = atan2(felt.x, felt.z);
-    let brace = clamp(0.5 * downwind, -widest_brace, widest_brace);
-    let off_bow = pi - abs(downwind);
-    var boom = ship.side * clamp(0.6 * (off_bow - 0.96), 0.14, 1.0);
-
-    // With the wind from ahead, let it push the bow round: set the yards of the fore mast
-    // against the others and take the push off the stern.
-    let is_caught = off_bow < 0.95 && abs(turn) > 0.1;
-    let backed = select(widest_brace, -widest_brace, turn > 0.0);
-    if is_caught {
-        boom = ship.side;
-    }
+    // Swing the boom out as the yards come square.
+    let boom = ship.side * mix(1.0, 0.14, abs(scene.main_trim) / widest_trim);
     for (var i = 0u; i < spar_count; i++) {
         let spar = bodies[i];
-        if spar.kind == 1u {
+        if spar.kind == 1u || spar.kind == 2u {
             // The higher yards turn a little further.
-            var wanted = brace;
-            if is_caught {
-                wanted = select(-backed, backed, spar.now.pose.position.z > fore_mast);
-            }
-            let goal = wanted * abs(spar.turned) / 0.5585 - spar.turned;
-            ship.angles[i] = approach(ship.angles[i], goal, yard_speed * scene.dt);
-        } else if spar.kind == 2u {
-            ship.angles[i] = approach(ship.angles[i], boom - spar.turned, 2.0 * yard_speed * scene.dt);
+            let trim = select(scene.main_trim, scene.fore_trim, spar.kind == 1u);
+            let goal = trim * abs(spar.turned) / 0.5585 - spar.turned;
+            ship.angles[i] = approach(ship.angles[i], goal, trim_speed * scene.dt);
+        } else if spar.kind == 3u {
+            ship.angles[i] = approach(ship.angles[i], boom - spar.turned, 2.0 * trim_speed * scene.dt);
         }
+    }
+
+    for (var i = 0u; i < sail_count; i++) {
+        ship.hoisted[i] = approach(ship.hoisted[i], scene.sails, furling_speed * scene.dt);
     }
 }
 
@@ -181,8 +173,7 @@ fn step_ship() {
     }
     let bow = quat_rotate(hull.pose.orientation, vec3f(0.0, 0.0, 1.0));
     let heading = atan2(bow.x, bow.z);
-    let turn = turn_between(heading, direction_to_steer(heading));
-    steer(turn, hull.spin.y, dot(hull.velocity, bow));
+    steer(heading, hull.spin.y, dot(hull.velocity, bow));
 
     // The load of the rig comes from the previous frame.
     let rig = RigidLoad_3d(
@@ -221,15 +212,7 @@ fn step_ship() {
         // Nothing on board should feel the first step.
         ship.before = hull;
     }
-    set_sails(turn);
-
-    // Take in the sails that this wind or the coming one is too strong for, and set the others.
-    let strength = max(length(scene.wind), scene.coming_wind);
-    for (var i = 0u; i < sheet_count; i++) {
-        let sheet = sheets[i];
-        let excess = smoothstep(sheet.strongest_wind, sheet.strongest_wind + 1.0, strength);
-        ship.hoisted[i] = approach(ship.hoisted[i], mix(1.0, sheet.least_set, excess), furling_speed * scene.dt);
-    }
+    set_sails();
 
     // Turn the rudder and the wheel that moves it. They have no weight of their own here.
     let axis = vec3f(bodies[rudder_body].turned, bodies[rudder_body].more);

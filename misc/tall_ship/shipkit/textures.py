@@ -20,6 +20,7 @@ CREAM = (.955, .885, .735)
 
 # Black artwork on white for the stern flag, from the first frame of `misc/gale_logo.webp`.
 LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.png")
+WESL_LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wesl_logo.png")
 
 
 # -- basic tools -------------------------------------------------------------
@@ -466,18 +467,16 @@ def flag_ensign(w=2048, h=1280):
     return bunting(mix(np.array([.56, .055, .06]), np.array([.94, .93, .90]), m), 71, 6.8, 4.25)
 
 
-def flag_blue(w=768, h=512):
-    """Border the blue command flag in cream and curl a gold spiral across it."""
-    c = np.tile(np.array([.05, .11, .27]), (h, w, 1))
-    v, u = np.mgrid[0:h, 0:w]
-    edge = np.minimum(np.minimum(u, w - u), np.minimum(v, h - v))
-    c = mix(c, CREAM, edge < h * .10)
-    m = np.zeros((h, w))
-    for k in range(3):
-        t = np.linspace(0, 1, 900)
-        a, r = k * 2.094 + t * 4.4, h * .32 * t ** .8 + 3
-        stroke(m, [(w * .5 + q * math.cos(b), h * .5 + q * math.sin(b)) for q, b in zip(r, a)], 3 + 15 * np.sin(np.pi * t) ** 1.2)
-    return bunting(mix(c, (.93, .70, .24), m), 73, 3.6, 2.4)
+def flag_wesl(w=768, h=512):
+    """Place the logo of the WESL shader language in its own colours on a cream flag."""
+    img = bpy.data.images.load(WESL_LOGO)
+    across, high = img.size
+    mark = np.array(img.pixels[:], np.float32).reshape(high, across, 4)
+    bpy.data.images.remove(img)
+    c = np.tile(np.array(CREAM, float), (h, w, 1))
+    y, x = (h - high) // 2, round(w * .515 - across / 2)
+    c[y:y + high, x:x + across] = mix(c[y:y + high, x:x + across], mark[..., :3], mark[..., 3])
+    return bunting(c, 73, 3.6, 2.4)
 
 
 def flag_checks(w=768, h=512):
@@ -523,7 +522,7 @@ SETS = {
     "sail_topgallant": lambda: sail(12.5, 7.0, 320, (), patches=1),
     "sail_stay": lambda: sail(12.0, 12.0, 330, (), patches=2, diagonal=True),
     "sail_spanker": lambda: sail(10.5, 11.0, 340, (.14, .27), patches=1),
-    "flag_ensign": flag_ensign, "flag_blue": flag_blue, "flag_checks": flag_checks, "flag_pennant": flag_pennant,
+    "flag_ensign": flag_ensign, "flag_wesl": flag_wesl, "flag_checks": flag_checks, "flag_pennant": flag_pennant,
 }
 
 

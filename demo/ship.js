@@ -16,6 +16,7 @@ const SHADOW_SIZE = 2048;
 
 // Match `ship_state.wesl`. The sails and spars exchange forces this often in each frame.
 const EXCHANGES = 2;
+const SPARS = 26;
 const SHIP_BYTES = 384;
 const FIRST_SET = 72;
 
@@ -115,10 +116,10 @@ async function main() {
   const sceneBuffer = buffer('scene', SCENE_BYTES, UNIFORM | COPY_DST);
   const viewBuffer = buffer('view', VIEW_BYTES, STORAGE);
   const names = [
-    'ocean_camera', 'ship_float', 'ship_sails', 'ship_rig', 'ship_ropes', 'ship_foam', 'ship_sea', 'ship_mesh', 'ship_cloth', 'ship_lines',
+    'ocean_camera', 'ship_float', 'ship_sails', 'ship_press', 'ship_rig', 'ship_ropes', 'ship_foam', 'ship_sea', 'ship_mesh', 'ship_cloth', 'ship_lines',
   ];
   const [constants, ship, ...modules] = await Promise.all([loadConstants(), loadShip(), ...names.map((name) => loadShader(device, name))]);
-  const [camera, float, sails, rig, ropes, foam, seaDraw, mesh, cloth, lines] = modules;
+  const [camera, float, sails, press, rig, ropes, foam, seaDraw, mesh, cloth, lines] = modules;
   const [sea, textures] = await Promise.all([createSea(device, constants, sceneBuffer), loadTextures(device, ship.layers)]);
 
   // Copy the ship's buffers to the GPU.
@@ -215,12 +216,13 @@ async function main() {
   }];
   const compute = computeMaker(device);
   const [
-    sampleWater, stepShip, moveSheets, moveRig, placeRopes, placeCamera, stepFoam,
+    sampleWater, stepShip, moveSheets, pressSpars, moveRig, placeRopes, placeCamera, stepFoam,
     sky, water, meshPipeline, clothPipeline, linePipeline, meshShadow, clothShadow, lineShadow,
   ] = await Promise.all([
     compute(float, 'sample_water'),
     compute(float, 'step_ship'),
     compute(sails, 'move_sheet', 'auto', constants.ship_sails),
+    compute(press, 'press_spar', 'auto', constants.ship_press),
     compute(rig, 'move_rig', 'auto', constants.ship_rig),
     compute(ropes, 'place_ropes'),
     compute(camera, 'place_camera', 'auto', { bow: 1, target_height: 19, turn_seconds: 5, heave_seconds: 2.5, clearance: 2.5 }),
@@ -244,10 +246,13 @@ async function main() {
     at(0, sceneBuffer), at(1, shipBuffer), at(20, stored.hull_parts), at(21, waters), at(22, displacements[1 - now]), at(23, displacements[now]),
   ]));
   const shipGroup = group(stepShip, [
-    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(4, stored.sheets), at(20, stored.hull_parts), at(21, waters),
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(20, stored.hull_parts), at(21, waters),
   ]);
   const sheetsGroup = group(moveSheets, [
-    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(5, stored.pins), at(6, pulls), at(12, missing),
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(5, stored.pins), at(6, pulls), at(8, stored.tethers), at(12, missing),
+  ]);
+  const pressGroup = group(pressSpars, [
+    at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(8, stored.tethers), at(12, missing),
   ]);
   const rigGroup = group(moveRig, [
     at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(5, stored.pins), at(6, pulls),
@@ -293,12 +298,19 @@ async function main() {
   const timer = timed ? new GpuTimer(device) : null;
   controls.addEventListener('submit', (event) => event.preventDefault());
   controls.addEventListener('change', () => timer?.reset());
-  const showWind = () => {
+  const showSettings = () => {
     controls.speed.value = `${controls.wind.value} m/s`;
     controls.bearing.value = `${controls.direction.value}°`;
+    controls.foreAngle.value = `${controls.fore.value}°`;
+    controls.mainAngle.value = `${controls.main.value}°`;
+    controls.share.value = `${controls.sails.value}%`;
+    controls.rudderAngle.value = `${controls.rudder.value}°`;
   };
-  controls.addEventListener('input', showWind);
-  showWind();
+  controls.addEventListener('input', showSettings);
+
+  // Whoever takes the wheel sends the helmsman away.
+  controls.rudder.addEventListener('input', () => { controls.hold.checked = false; });
+  showSettings();
   // Start further away in a narrow window, so that the whole ship fits.
   const look = { yaw: 2.35, pitch: 0.07, distance: limit((130 * canvas.clientHeight) / Math.max(canvas.clientWidth, 1), 98, 150) };
   orbit(canvas, look, { nearest: 16, furthest: 300, lowest: -0.17 });
@@ -319,7 +331,7 @@ async function main() {
     let turning = turn(Number(controls.direction.value)) - wind.direction;
     turning -= 2 * Math.PI * Math.round(turning / (2 * Math.PI));
     const isChanging = speed !== wind.speed || turning !== 0;
-    wind.speed += limit(speed - wind.speed, -2 * dt, 1.25 * dt);
+    wind.speed += limit(speed - wind.speed, -4 * dt, 4 * dt);
     wind.direction += limit(turning, -0.5 * dt, 0.5 * dt);
     if (Math.abs(turning) < 1e-9) wind.direction = turn(Number(controls.direction.value));
     return isChanging;
@@ -337,7 +349,9 @@ async function main() {
     floats.set([look.yaw, look.pitch, look.distance, canvas.width / canvas.height], 4);
     floats.set([1.15 + 0.25 * storm, storm], 8);
     integers.set([1, frame], 10);
-    floats.set([...cloudDrift, 0, 0, Number(controls.wind.value)], 12);
+    floats.set([...cloudDrift, 0, turn(Number(controls.rudder.value))], 12);
+    integers.set([Number(controls.hold.checked)], 16);
+    floats.set([turn(Number(controls.fore.value)), turn(Number(controls.main.value)), Number(controls.sails.value) / 100], 17);
     device.queue.writeBuffer(sceneBuffer, 0, scene);
   }
 
@@ -372,10 +386,11 @@ async function main() {
       physics.dispatchWorkgroups(...workgroups);
     };
     sea.makeWaves(run, now, windChanges);
-    run(sampleWater, waterGroups[now], 1);
+    run(sampleWater, waterGroups[now], Math.ceil(count('hull_parts') / 64));
     run(stepShip, shipGroup, 1);
     for (let i = 0; i < EXCHANGES; i++) {
       run(moveSheets, sheetsGroup, count('sheets'));
+      run(pressSpars, pressGroup, SPARS + 1);
       run(moveRig, rigGroup, 1);
     }
     run(placeRopes, ropesGroup, Math.ceil(count('rope_points') / 64));

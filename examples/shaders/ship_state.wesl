@@ -27,6 +27,7 @@ public const wheel_body = 27u;
 public const sheet_points = 512u;
 
 /// Sails, followed by the flags.
+public const sail_count = 20u;
 public const sheet_count = 24u;
 
 /// How the crew takes in a sheet: up to its yard, down to its lowest corner or in to the mast.
@@ -59,8 +60,8 @@ public struct Ship {
     course: f32,
     /// Angle of the rudder in radians. Positive values turn the bow to port.
     rudder: f32,
-    /// 1 when the wind blows from port and -1 when it blows from starboard, now and in the
-    /// previous frame. It changes gradually while the crew moves the sails across.
+    /// 1 while the crew has set the staysails for wind from port and -1 for wind from starboard,
+    /// now and in the previous frame. It changes gradually while the sails move across.
     side: f32,
     old_side: f32,
     /// Turn of each spar from the way it was modelled, in radians.
@@ -74,11 +75,21 @@ public struct Body {
     now: RigidState_3d,
     before: RigidState_3d,
     mass: RigidBody_3d,
-    /// 1 for a yard, 2 for the gaff or the boom, 3 for the rudder and 0 for the rest.
+    /// 1 for a yard of the fore mast, 2 for any other yard, 3 for the gaff or the boom, 4 for the
+    /// rudder or the wheel, 5 for the upper parts of a mast and 0 for the rest.
     kind: u32,
-    /// Angle in radians that the spar was modelled at. The rudder's axis is here instead.
+    /// Angle in radians that a yard, the gaff or the boom was modelled at. For the upper parts of
+    /// a mast, the bend at which they break. The rudder's axis is here instead.
     turned: f32,
     more: vec2f,
+    /// Ends of the rod that sails collide with, in the spar's own axes, and its radius.
+    start: vec3f,
+    radius: f32,
+    end: vec3f,
+    /// 1 once the spar has broken off and hangs from its ropes.
+    broken: u32,
+    /// Push of the sails that lie against the spar or its ropes, in the ship's axes.
+    press: RigidLoad_3d,
 }
 
 /// One sail or flag.
@@ -98,10 +109,13 @@ public struct Sheet {
     layer: u32,
     /// `square_sail`, `triangular_sail`, `gaff_sail` or 0 for a flag.
     kind: u32,
-    /// Wind in m/s that the full sail stands.
-    strongest_wind: f32,
-    /// Share of the sail that stays set in a stronger wind.
-    least_set: f32,
+    /// Average distance in metres between neighbouring points.
+    spacing: f32,
+    /// Index of the rope that the sail slides on, or `hull_body`. The sail does not collide with it.
+    stay: u32,
+    /// Index of the first rope that sails collide with. The ropes before it hold up the masts,
+    /// where one can stand for several side by side.
+    first_solid_rope: u32,
 }
 
 /// One point of a sail or flag.
@@ -110,6 +124,11 @@ public struct ClothPoint {
     /// Index of what holds this point, or `hull_body` if it moves freely.
     pin: u32,
     velocity: vec3f,
+    /// What this point lies against: a spar's index, `spar_count` plus a rope's index, or
+    /// `hull_body` for nothing.
+    touched: u32,
+    /// Push on it in newtons, along the ship's axes.
+    touch: vec3f,
 }
 
 /// Two attachments. The point lies `share` of the way from the first to the second.
@@ -155,7 +174,6 @@ public struct RopePoint {
 @group(0) @binding(10) var<storage, read> rope_points: array<RopePoint>;
 @group(0) @binding(11) var<storage, read_write> rope_places: array<vec4f>;
 @group(0) @binding(12) var<storage, read_write> missing: atomic<u32>;
-
 /// Returns how the hull's motion in this frame feels on board.
 @must_use
 public fn on_board() -> MovingFrame_3d {

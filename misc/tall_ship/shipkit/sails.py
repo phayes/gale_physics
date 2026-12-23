@@ -229,19 +229,24 @@ def spanker(b):
 
 # -- flags -----------------------------------------------------------------------------------
 
-def flag(b, name, material, hoist_top, size, grid, holder, taper=1.0, seed=0, direction=None, **sim):
-    """Fly a flag with its attached edge extending down from `hoist_top`. The taper
-    sets the free edge height as a fraction of the attached edge."""
+def ensign_line():
+    """Return the ends of the rope that holds the stern flag, on the gaff and on the boom."""
+    return swung_spar(GAFF, .97) - [0, 0, .05], swung_spar(BOOM, .985) + [0, 0, .09]
+
+
+def flag(b, name, material, hoist_top, size, grid, holder, taper=1.0, seed=0, direction=None, hoist=(0, 0, -1), **sim):
+    """Fly a flag with its attached edge running from `hoist_top` in the direction `hoist`.
+    The taper sets the free edge height as a fraction of the attached edge."""
     length, height = size
     n, m = grid
     U, V = np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, m), indexing="ij")
     way = unit(d.FLAG_WIND if direction is None else direction)
     y = (V - .5) * lerp(1.0, taper, U)
     rest = np.stack([U * length, y * height], -1)
-    middle = np.asarray(hoist_top, float) - [0, 0, height / 2]
+    middle = np.asarray(hoist_top, float) + height / 2 * np.asarray(hoist, float)
     side = np.cross((0, 0, 1), way)
     wave = .05 * length * np.sin(U * 7 + seed) * U ** .7
-    start = middle + rest[..., :1] * way * .97 + rest[..., 1:] * vec(0, 0, 1) + wave[..., None] * side
+    start = middle + rest[..., :1] * way * .97 - rest[..., 1:] * np.asarray(hoist, float) + wave[..., None] * side
     held = np.zeros((n, m), bool)
     held[0, :] = True
     uv = np.stack([U, V], -1)
@@ -258,11 +263,13 @@ def build(b):
         stay_sail(b, name)
     spanker(b)
 
-    # Fly the ship's ensign behind the rear mast and a separate flag or pennant from
-    # each masthead.
-    peak = swung_spar(GAFF, 1.0)
-    flag(b, "Flag_Ensign", "flag_ensign", peak + vec(-.95, -.35, -.35), (6.8, 4.25), (27, 18), "Rope_Halyard_Ensign", seed=1, direction=(-.76, -.65, 0))
-    for mast, name, mat, size, grid, taper in (("Fore", "Flag_Command", "flag_blue", (3.3, 2.2), (24, 16), 1.0), ("Main", "Pennant_Main", "flag_pennant", (14.0, .95), (72, 7), .25),
+    # Fly the ship's ensign behind the rear mast, close up to the tip of the gaff. Its edge lies
+    # along the rope that runs down to the boom. A separate flag or pennant flies from each
+    # masthead.
+    peak, foot = ensign_line()
+    down = unit(foot - peak)
+    flag(b, "Flag_Ensign", "flag_ensign", peak + .12 * down, (6.8, 4.25), (27, 18), "Rope_Halyard_Ensign", seed=1, direction=(-.76, -.65, 0), hoist=down)
+    for mast, name, mat, size, grid, taper in (("Fore", "Flag_Wesl", "flag_wesl", (3.3, 2.2), (24, 16), 1.0), ("Main", "Pennant_Main", "flag_pennant", (14.0, .95), (72, 7), .25),
                                                ("Mizzen", "Flag_Checks", "flag_checks", (2.7, 1.8), (24, 16), 1.0)):
         z = d.MASTS[mast]["sections"][2][1]
         flag(b, name, mat, mast_point(mast, z - .10, 2, 0, 0) + vec(.10, -.08, 0), size, grid, f"Mast_{mast}_Topgallant", taper=taper, seed=len(name))

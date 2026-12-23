@@ -16,15 +16,20 @@
   <h1>Gale ship</h1>
   <p id="message" role="alert"></p>
   <p id="notice"></p>
-  <label>Wind <input type="range" name="wind" min="0" max="25" step="1" value="10"><output name="speed">10 m/s</output></label>
+  <label>Wind <input type="range" name="wind" min="0" max="35" step="1" value="10"><output name="speed">10 m/s</output></label>
   <label>From <input type="range" name="direction" min="0" max="355" step="5" value="250"><output name="bearing">250°</output></label>
+  <label title="Turns the yards of the front mast">Fore yards <input type="range" name="fore" min="-38" max="38" step="1" value="-38"><output name="foreAngle">-38°</output></label>
+  <label title="Turns the yards of the other two masts, and moves the staysails and the boom across">Main yards <input type="range" name="main" min="-38" max="38" step="1" value="-38"><output name="mainAngle">-38°</output></label>
+  <label>Sails <input type="range" name="sails" min="10" max="100" step="5" value="100"><output name="share">100%</output></label>
+  <label title="Turns the ship right for positive angles while she moves ahead">Rudder <input type="range" name="rudder" min="-35" max="35" step="1" value="0"><output name="rudderAngle">0°</output></label>
+  <label title="The helmsman keeps the ship on the course she has now, or as close as the wind allows">Hold course <input type="checkbox" name="hold" checked></label>
   <button type="button" name="restart">Start again</button>
   <dl>
     <dt>Frames per second</dt><dd id="fps">–</dd>
     <dt>Physics on the GPU</dt><dd id="physics">–</dd>
     <dt>Drawing on the GPU</dt><dd id="drawing">–</dd>
   </dl>
-  <p>The crew trims the sails and steers around the wind. Drag to look around.<span class="wide"> Scroll to move closer or further away.</span></p>
+  <p>You set the sails, so a storm can knock her down. Drag to look around.<span class="wide"> Scroll to move closer or further away.</span></p>
 </form>
 <script type="module" src="ship.js"></script>
 </body>

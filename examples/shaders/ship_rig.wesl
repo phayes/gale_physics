@@ -1,9 +1,11 @@
 //! Move the ship's masts and yards under the pull of her sails.
 
 public import workgroup::context::WORKGROUP_SIZE;
+import gale_physics::constraints::joint::joint_angles_3d;
 import gale_physics::dynamics::moving_frame::moving_frame_rigid_load_3d;
 import gale_physics::dynamics::rigid_body::{RigidLoad_3d, rigid_force_at_3d, rigid_load_add_3d};
 import gale_physics::effects::rigging::{
+    Rigging,
     RiggingDamping,
     rigging_begin,
     rigging_end,
@@ -36,6 +38,26 @@ import workgroup::context::WorkgroupContext;
 import workgroup::scratch::{scratch_max_missing, scratch_report_exhaustion};
 
 const steps_per_second = 480.0;
+
+// How far a broken mast can hang over, in radians.
+const broken_bend = 2.2;
+
+// Break the upper parts of a mast that bend too far on the part below.
+fn break_mast(rigging: Rigging, spar: u32) {
+    if bodies[spar].kind != 5u {
+        return;
+    }
+    for (var i = 0u; i < arrayLength(&joints); i++) {
+        let joint = joints[i];
+        if joint.b == spar {
+            let below = rigging_load(rigging, joint.a).pose.orientation;
+            let bend = joint_angles_3d(below, rigging_load(rigging, spar).pose.orientation, joint.settings).bend;
+            if length(bend) > bodies[spar].turned {
+                bodies[spar].broken = 1u;
+            }
+        }
+    }
+}
 
 // Returns the load of one held point on a spar about its centre, or on the hull about hers. Use
 // `spar_count` for the hull.
@@ -90,6 +112,7 @@ fn move_rig(ctx: WorkgroupContext) {
         pull = sail_load(ctx.index);
     }
     if is_spar {
+        pull = rigid_load_add_3d(pull, bodies[ctx.index].press);
         rigging_store(rigging, ctx.index, bodies[ctx.index].now, bodies[ctx.index].mass);
     }
 
@@ -113,6 +136,9 @@ fn move_rig(ctx: WorkgroupContext) {
                 var joint = joints[now.first_joint + item];
                 joint.settings.lowest_twist = ship.angles[joint.b];
                 joint.settings.highest_twist = ship.angles[joint.b];
+                if bodies[joint.b].broken == 1u {
+                    joint.settings.bend_limit = broken_bend;
+                }
                 load = rigid_load_add_3d(load, rigging_relax_joint(rigging, joint, dt));
             }
             workgroupBarrier();
@@ -134,6 +160,7 @@ fn move_rig(ctx: WorkgroupContext) {
         if is_spar {
             bodies[ctx.index].before = bodies[ctx.index].now;
             bodies[ctx.index].now = rigging_load(rigging, ctx.index);
+            break_mast(rigging, ctx.index);
         }
         if ctx.index == 0u {
             let part = 1.0 / f32(exchanges);

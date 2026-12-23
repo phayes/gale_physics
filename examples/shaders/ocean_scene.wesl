@@ -31,9 +31,15 @@ public struct OceanScene {
     throttle: f32,
     /// Steering angle in radians. Positive values turn the boat right under forward power.
     rudder: f32,
-    /// Wind speed in m/s that the wind is changing towards. The ship's crew prepares for it.
-    /// Only the tall ship uses it.
-    coming_wind: f32,
+    /// 1 to let the tall ship's helmsman hold her course, or 0 to use `rudder`.
+    hold_course: u32,
+    /// Angles in radians that the tall ship's yards turn to, on the fore mast and on the others.
+    /// Use up to `widest_trim` from `ship_float.wesl` either way. Zero sets them square across
+    /// the ship.
+    fore_trim: f32,
+    main_trim: f32,
+    /// Share of each of the tall ship's sails that is set, above 0 and up to 1.
+    sails: f32,
 }
 
 /// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.
