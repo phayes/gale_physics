@@ -174,11 +174,12 @@ fn test_cloth_relax_follows_the_cut(ctx: WorkgroupContext) -> vec2<bool> {
 }
 
 // Slant every row and column, so that the two diagonals of a cell differ in length although
-// all cells are the same. The reference program gives these positions at 10 per area.
+// all cells are the same. Binary fractions make opposite edges exactly equal in `f32`. The
+// reference program gives these positions at 10 per area.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_relax_slanted_sheet(ctx: WorkgroupContext) -> vec2<bool> {
-    let cut = cloth_cut(vec2f(0.0), vec2f(1.0, 0.1), vec2f(0.3, 0.6), vec2f(1.3, 0.7));
+    let cut = cloth_cut(vec2f(0.0), vec2f(1.0, 0.125), vec2f(0.25, 0.5), vec2f(1.25, 0.625));
     let cloth = cloth_begin(5u, 4u, cut, ctx);
     for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(vec3f(0.0), vec3f(0.0)), p == 0u || p == 4u);
@@ -188,11 +189,11 @@ fn test_cloth_relax_slanted_sheet(ctx: WorkgroupContext) -> vec2<bool> {
         cloth_predict(cloth, p, crumpled(p));
     }
     cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0), 0.5, ctx);
-    let matches = approx_eq_abs_vec3f(cloth_solved(cloth, 1u), vec3f(0.31478505, 0.02824042, 0.06931185), 3e-6)
-        && approx_eq_abs_vec3f(cloth_solved(cloth, 7u), vec3f(0.61936035, 0.05968092, 0.31814648), 3e-6)
-        && approx_eq_abs_vec3f(cloth_solved(cloth, 13u), vec3f(0.91389012, 0.13142217, 0.51212651), 3e-6)
-        && approx_eq_abs_vec3f(cloth_solved(cloth, 15u), vec3f(0.12171193, -0.07541169, 0.70574818), 3e-6)
-        && approx_eq_abs_vec3f(cloth_solved(cloth, 19u), vec3f(1.18990036, 0.20560785, 0.78176328), 3e-6);
+    let matches = approx_eq_abs_vec3f(cloth_solved(cloth, 1u), vec3f(0.31921622, 0.02449683, 0.10684157), 3e-6)
+        && approx_eq_abs_vec3f(cloth_solved(cloth, 7u), vec3f(0.61669505, 0.05901936, 0.33855896), 3e-6)
+        && approx_eq_abs_vec3f(cloth_solved(cloth, 13u), vec3f(0.91381271, 0.13408114, 0.49085117), 3e-6)
+        && approx_eq_abs_vec3f(cloth_solved(cloth, 15u), vec3f(0.12636042, -0.07013570, 0.66999179), 3e-6)
+        && approx_eq_abs_vec3f(cloth_solved(cloth, 19u), vec3f(1.17907783, 0.20707001, 0.74581293), 3e-6);
     let created = cloth_ok(cloth);
     cloth_end(cloth, ctx);
     return vec2(created, matches);
