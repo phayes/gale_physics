@@ -24,7 +24,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent.parent / "demo" / "ship"
 
-# Match `ship_scene.wesl`. Larger numbers than these two stand for a point of a sail.
+# Match `ship_state.wesl`. Larger numbers than these two stand for a point of a sail.
 HULL = 0xFFFFFFFF
 HULL_MIRRORED = 0xFFFFFFFE
 CLOTH = 0x10000
