@@ -147,6 +147,14 @@ fn effects_use_the_documented_workgroup_memory() {
         workgroup_bytes("cloth", 256, 6 * 677 + 22),
         (6 * 677 + 22) * 4 + 32
     );
+
+    // Rigging needs 17 words per body. Adding up its loads borrows 4 more per invocation. The
+    // full ship has 27 bodies.
+    let words = 17 * 27 + 4 * 64;
+    assert_eq!(
+        workgroup_bytes("rigging", 64, words),
+        (words * 4).next_multiple_of(16) + 32
+    );
 }
 
 #[test]

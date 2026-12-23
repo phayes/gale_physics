@@ -379,6 +379,57 @@ Large corrections turn the body less to keep it from spinning around. A request 
 0.5 radians gives about 0.49 radians and 1 radian gives about 0.93 radians. No single
 correction exceeds half a turn. Repeat the correction to turn further.
 
+### `rigid_inverse_mass_along_3d`
+
+```wesl
+@must_use
+public fn rigid_inverse_mass_along_3d(
+    pose: RigidPose_3d,
+    body: RigidBody_3d,
+    load: RigidLoad_3d,
+) -> f32
+```
+
+Returns the effective inverse mass for a combined push and twist. It measures how
+readily the body moves in the direction of `load`.
+
+Use it when one constraint acts on several points of the same body, such as a rope that
+runs over two of its pulleys. Add up `rigid_force_at_3d(offset, gradient)` over the
+points and pass the total. Use the result as `weight_sum` in
+`gale_physics::solvers::xpbd`, adding the results of all bodies. For a single point,
+`rigid_inverse_mass_at_3d` gives the same value.
+
+Give `load` along the scene's axes. The result scales with the square of its size.
+
+### `rigid_shift_3d`
+
+```wesl
+@must_use
+public fn rigid_shift_3d(
+    state: RigidState_3d,
+    body: RigidBody_3d,
+    correction: RigidLoad_3d,
+    dt: f32,
+) -> RigidState_3d
+```
+
+Returns the state after a push and a twist correct the body's pose during a step. The
+velocity and spin change to match.
+
+Use this in place of `rigid_push_3d`, `rigid_turn_3d` and `rigid_correct_3d` when
+many constraints correct a body one after another. You then don't need to keep the
+predicted pose.
+
+- Give `correction` along the scene's axes. Its `force` is a push in mass times length
+  and its `torque` a twist in mass times length squared. For a push at a point, use
+  `rigid_force_at_3d`.
+- `dt` is the length of the step in seconds and must be positive.
+
+The velocity changes by `inverse_mass * force / dt`, and the spin by the inverse inertia
+applied to `torque`, divided by `dt`. Opposite corrections at the same point of two
+bodies therefore keep their total momentum. The pose turns as in `rigid_turn_3d`, which
+reduces large turns, but the spin changes by the full amount.
+
 ### `rigid_correct_3d`
 
 ```wesl

@@ -18,7 +18,7 @@ Drag in the scene to move the capsule, or
 
 Most functions take plain values and return plain values. A step takes a state
 and a time step, and returns the new state. You decide how to store it. Ropes,
-cloth and rigged trees also use memory shared by a workgroup, as
+cloth, rigged trees and rigging also use memory shared by a workgroup, as
 [Ropes, cloth and plants](connected_objects.md) explains.
 
 ## Make a ball bounce
@@ -56,6 +56,10 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Particles, dust, falling leaves | [`dynamics::particle`](reference/dynamics/particle.md) |
 | Fast objects slowed by the air | [`dynamics::drag`](reference/dynamics/drag.md) |
 | Stiff objects that move, turn and hang from each other | [`dynamics::rigid_body`](reference/dynamics/rigid_body.md) |
+| Doors, chains of planks and other joined objects | [`constraints::joint`](reference/constraints/joint.md) |
+| Taut ropes and pulleys between stiff objects | [`constraints::tether`](reference/constraints/tether.md) |
+| Things carried by a moving vehicle or ship | [`dynamics::moving_frame`](reference/dynamics/moving_frame.md) |
+| Masts, cranes and other structures of poles and ropes | [`effects::rigging`](reference/effects/rigging.md) |
 | Wind with gusts | [`fields::wind`](reference/fields/wind.md) |
 | Explosions, magnets, whirlwinds | [`fields::force`](reference/fields/force.md) |
 | Hot air above a fire | [`fields::plume`](reference/fields/plume.md) |

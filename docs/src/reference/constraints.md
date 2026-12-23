@@ -4,4 +4,6 @@
 
 - [`bend`](constraints/bend.md)
 - [`distance`](constraints/distance.md)
+- [`joint`](constraints/joint.md)
 - [`shape`](constraints/shape.md)
+- [`tether`](constraints/tether.md)

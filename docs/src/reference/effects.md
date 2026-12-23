@@ -10,6 +10,7 @@
 - [`ocean`](effects/ocean.md)
 - [`plant`](effects/plant.md)
 - [`rigged_tree`](effects/rigged_tree.md)
+- [`rigging`](effects/rigging.md)
 - [`ripples`](effects/ripples.md)
 - [`rope`](effects/rope.md)
 - [`smoke`](effects/smoke.md)

@@ -11,6 +11,10 @@ name = "gale_physics"
 nibe_gpu = { cargo = "nibe_gpu" }
 workgroup = { cargo = "workgroup" }
 
+# Buffers for tests. `cargo run --example build_rigging` writes this one.
+[fixtures]
+fore_mast = "tests/fixtures/fore_mast.json"
+
 # Shaders with their own entry points and bindings. They are compiled, not run.
 [compile]
 dirs = ["examples/shaders", "tests/shaders"]

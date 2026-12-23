@@ -20,6 +20,11 @@ wesl = { version = "=0.6.0", features = ["package"] }
 nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "0d1e6ceb31417ad9ad2a31e7269936f64a0383d7" }
 workgroup = "0.1"
 
+[[example]]
+name = "build_rigging"
+# Run the example's own tests with `cargo test`.
+test = true
+
 [dev-dependencies]
 wesl = "=0.6.0"
 # The wgpu fork that niffer and Pecania also pin. It adds the pointer support that
