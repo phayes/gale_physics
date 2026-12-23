@@ -66,8 +66,8 @@ function sceneData(hasMeadow) {
   floats.set([0, 0, 0, 1.25], 36);
   floats.set([64, 64, 64], 40);
 
-  // Use the same counts as `main.js`. Both must be multiples of `wind_cells` in
-  // `breeze.wesl`.
+  // Match the gust and eddy counts in `main.js`. On each axis, both counts
+  // must be multiples of `wind_cells` in `breeze.wesl` so whole tiles fit.
   integers.set([8, 8, 8], 44);
   integers.set([40, 40, 40], 48);
 

@@ -22,8 +22,8 @@ const SHIP_BYTES = 880;
 const FIRST_SET = 72;
 const LAST_SET = 120;
 
-// Distance in metres after which the wind pattern repeats. Match `gust_period` in
-// `ocean_scene.wesl`.
+// Wrap the drift after one repeat of the wind pattern, measured in metres.
+// Keep this equal to `gust_period` in `ocean_scene.wesl` to avoid a sudden shift.
 const GUST_PERIOD = 512;
 
 // Vertex count for drawing the largest sail grid.

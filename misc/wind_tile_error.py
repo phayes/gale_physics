@@ -1,8 +1,11 @@
-"""Measure how much detail the wind loses when read from a texture.
+"""Measure how blending nearby texture samples affects gusts and eddies.
 
-Prints the numbers behind the accuracy table in `shaders/fields/wind.wesl`. It builds
-repeating noise from random gradients, stores it at several resolutions and blends between
-texels as a GPU sampler does. It needs NumPy and takes about 15 seconds:
+Print the figures behind the accuracy table in `shaders/fields/wind.wesl`. For each
+resolution, compare a repeating pattern built from random gradients with samples
+blended from a 3D texture. This isolates blending error from the rounding that occurs
+when a GPU stores and samples the texture.
+
+With NumPy installed, run the following command. It takes about 15 seconds.
 
     python3 misc/wind_tile_error.py
 """
@@ -14,7 +17,7 @@ POINTS = 40_000
 SEEDS = (1, 2)
 CORNERS = [np.array(corner) for corner in np.ndindex(2, 2, 2)]
 
-# The 12 unit vectors that point from the centre of a cube to its edges.
+# The 12 unit vectors point from the cube's centre towards its edge midpoints.
 SIGNS = [(a, b) for a in (1, -1) for b in (1, -1)]
 DIRECTIONS = np.array(
     [(a, b, 0) for a, b in SIGNS] + [(a, 0, b) for a, b in SIGNS] + [(0, a, b) for a, b in SIGNS]
@@ -22,7 +25,7 @@ DIRECTIONS = np.array(
 
 
 def exact(points, gradients):
-    """Return the eddy velocity and gust noise at each point, as four columns."""
+    """Return three eddy velocity components and one gust value per point."""
     first = np.floor(points).astype(int)
     part = points - first
     fade = part**3 * (part * (6 * part - 15) + 10)
@@ -35,13 +38,15 @@ def exact(points, gradients):
         gradient = gradients[x, y, z]
         offset = part - corner
 
-        # Blend weight of this corner and its slope along each axis.
+        # Find this corner's weight and how it changes along each axis.
         weights = np.where(corner, fade, 1 - fade)
         slopes = np.where(corner, fade_slope, -fade_slope)
         weight = weights.prod(axis=1)
         slope = slopes * np.roll(weights, -1, axis=1) * np.roll(weights, 1, axis=1)
 
-        # Three noises form a vector potential, whose curl is the eddy velocity.
+        # The first three noise values form a vector. Its curl measures local
+        # rotation and gives the eddy velocity. Both the vector and its weight
+        # vary with position.
         a, b, c = gradient[:, 0], gradient[:, 1], gradient[:, 2]
         curl = np.stack([c[:, 1] - b[:, 2], a[:, 2] - c[:, 0], b[:, 0] - a[:, 1]], axis=1)
         potential = np.einsum("nij,nj->ni", gradient[:, :3], offset)
@@ -51,7 +56,7 @@ def exact(points, gradients):
 
 
 def bake(texels, gradients):
-    """Return the tile with `texels` per cell, sampled at texel centres."""
+    """Sample texel centres with `texels` samples per cell on each axis."""
     side = texels * CELLS
     centres = (np.arange(side) + 0.5) / texels
     points = np.stack(np.meshgrid(centres, centres, centres, indexing="ij"), axis=-1).reshape(-1, 3)
@@ -60,7 +65,7 @@ def bake(texels, gradients):
 
 
 def read(tile, points, texels):
-    """Blend the eight texels around each point."""
+    """Blend eight texels around each point, wrapping at the tile edges."""
     place = points * texels - 0.5
     first = np.floor(place).astype(int)
     part = place - first
@@ -73,7 +78,7 @@ def read(tile, points, texels):
 
 
 def rms(vectors):
-    """Return the root mean square length."""
+    """Return the square root of the mean of the squared vector lengths."""
     return np.sqrt((vectors**2).sum(axis=-1).mean())
 
 
@@ -88,7 +93,8 @@ def main():
             truth = exact(points, gradients)
             blended = read(bake(texels, gradients), points, texels)
 
-            # Gusts add twice the noise times `gust_strength`.
+            # At full gust strength the wind adds twice the noise times `gust_strength`.
+            # Double the noise error to express it as a fraction of that strength.
             speed = rms(truth[:, :3])
             results.append((
                 rms(blended[:, :3] - truth[:, :3]) / speed,

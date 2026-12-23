@@ -1,5 +1,5 @@
-// Advance the wind by 16 ms and sample the resulting velocity at each point. `main`
-// calculates the pattern. `bake` stores a tile of it and `read` samples that tile.
+// Sample air velocity at each point after 16 ms of wind motion. Run `main`
+// for a direct calculation or run `bake` once before using `read`.
 
 import gale_physics::fields::wind::{
     Wind,
@@ -19,6 +19,7 @@ import gale_physics::fields::wind::{
 
 const tile_cells = 8;
 
+// Calculate the gusts and eddies at each point.
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= min(arrayLength(&points), arrayLength(&flows)) {
@@ -27,11 +28,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     flows[id.x] = vec4f(wind_velocity(points[id.x].xyz, wind_advance(wind, 0.016)), 0.0);
 }
 
+// Store one repeating cube of the pattern, one texel per invocation.
 @compute @workgroup_size(4, 4, 4)
 fn bake(@builtin(global_invocation_id) texel: vec3u) {
     textureStore(tile_out, texel, wind_tile_texel(texel, textureDimensions(tile_out).x, tile_cells, wind.seed));
 }
 
+// Sample the cube separately for gusts and eddies. Use linear filtering and
+// repeat on all three axes so samples blend across the edges.
 @compute @workgroup_size(64)
 fn read(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= min(arrayLength(&points), arrayLength(&flows)) {

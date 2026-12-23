@@ -1,4 +1,5 @@
-//! Fill the wind texture for the garden or the ship before the first frame, one texel per invocation.
+//! Run once before the first frame of the garden or ship demo. Each shader invocation
+//! writes one texel of the wind pattern that `breeze.wesl` reads throughout the scene.
 
 import gale_physics::fields::wind::wind_tile_texel;
 import package::breeze::{wind_cells, wind_seed, wind_side};

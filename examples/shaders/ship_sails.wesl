@@ -98,7 +98,7 @@ fn flow_on_board(place: vec3f) -> Flow {
     let offset = quat_rotate(hull.pose.orientation, place);
     let position = hull.pose.position + offset;
 
-    // Gusts 64 m wide and swirls 8 m wide drift with the wind.
+    // The mean wind carries gusts 64 m wide and swirls 8 m wide past the sails.
     let mean = vec3f(scene.wind.x, 0.0, scene.wind.y);
     let speed = length(mean);
     let drift = vec3f(scene.gust_drift.x, 0.0, scene.gust_drift.y);

@@ -232,7 +232,7 @@ async function main() {
   const steps = {};
   await Promise.all(supported.map(async (name) => { steps[name] = await stepPipeline(name); }));
 
-  // Every effect's simulation reads the wind from this texture.
+  // Prepare the wind once so every effect samples the same gusts.
   const windEntries = await bakeWind(device, await loadShader(device, 'bake_wind'));
 
   // Share one zeroed buffer. `step_campfire` writes it at binding 1 and the other
@@ -431,8 +431,9 @@ async function main() {
     floats.set([...drift, 0.25 * speed], 36);
     floats.set([period, period, period], 40);
 
-    // Leave the seed at 0. The pattern comes from the texture, which uses `wind_seed` in
-    // `breeze.wesl`. Both counts must be multiples of `wind_cells` there.
+    // Leave the seed at 0. The texture already holds the pattern chosen by
+    // `wind_seed` in `breeze.wesl`. On each axis, the gust and eddy counts must
+    // be multiples of `wind_cells` there so the wind stays smooth as drift wraps.
     integers.set([8, 8, 8], 44);
     integers.set([40, 40, 40], 48);
 

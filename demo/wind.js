@@ -1,10 +1,10 @@
-// Fill the wind texture shared by the garden, the ship and the benchmark.
+// Prepare a reusable wind pattern for the garden, ship or benchmark.
 
-// Match `wind_side` in `breeze.wesl`.
+// Texels per edge. Keep this equal to `wind_side` in `breeze.wesl`.
 const WIND_SIDE = 64;
 
-// Record and submit the pass that fills the texture. `module` is the `bake_wind` shader.
-// Return the bind group entries for `breeze.wesl`.
+// Pass the `bake_wind` shader as `module`. This queues the work to fill the 3D
+// texture and returns the texture and sampler entries for the `breeze.wesl` bind group.
 export async function bakeWind(device, module) {
   const texture = device.createTexture({
     label: 'wind',
@@ -26,7 +26,7 @@ export async function bakeWind(device, module) {
   pass.end();
   device.queue.submit([encoder.finish()]);
 
-  // The pattern repeats, so blend across opposite faces of the texture.
+  // Blend samples from opposite faces so the wind stays smooth where tiles meet.
   const sampler = device.createSampler({
     addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat', magFilter: 'linear', minFilter: 'linear',
   });

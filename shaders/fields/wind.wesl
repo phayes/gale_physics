@@ -1,9 +1,10 @@
 //! Sample the same moving wind across a scene so grass, leaves and dust respond to each
 //! passing gust together.
 //!
-//! Large gusts strengthen or weaken the wind along its mean direction. Smaller swirls
-//! of turbulence move air in all directions. `wind_velocity` gives swirls that never
-//! concentrate particles into clumps. The mean wind carries both patterns along.
+//! The average wind carries both large gusts and small swirls called eddies.
+//! Gusts speed up or slow down the air along the wind's direction. Eddies move
+//! air in all directions. In `wind_velocity`, the eddies neither compress nor
+//! expand the air, so dust they carry stays roughly evenly spread.
 //!
 //! Advance the wind once per frame on the CPU or in a shader. Share the resulting
 //! `Wind` across all objects.
@@ -43,14 +44,18 @@
 //!
 //! ### Read the wind from a texture
 //!
-//! For thousands of blades of grass or leaves, read the pattern from a 3D texture
-//! instead of calculating it at every point. This is usually faster, but less exact.
-//! Fill the texture once at startup. You can change the wind's velocity and both
-//! strengths at any time. Fill the texture again only to change `seed`.
+//! When thousands of grass blades or leaves need the wind, it's usually faster to
+//! calculate the pattern once and read it from a 3D texture. The result is an
+//! approximation because the sampler blends nearby values.
 //!
-//! The texture holds a cube of the pattern, called a tile, that repeats in every
-//! direction. This tile is 8 gusts or eddies wide, with 64 texels (texture cells) on
-//! each side. It takes 2 MB and suits the `breeze` above.
+//! The texture stores a cube of the pattern, called a tile, that repeats along
+//! all three axes. Each cell spans one gust or one eddy, depending on which
+//! pattern you read. For the `breeze` above, this example uses 8 cells and 64
+//! texels (texture samples) per edge. The tile takes 2 MB.
+//!
+//! Fill the texture once at startup. You can change the mean velocity and both
+//! strengths at any time. Refill it only if you change the seed, the number of
+//! cells per edge or the texture dimensions.
 //!
 //! ```wesl
 //! import gale_physics::fields::wind::{Wind, wind_tile_texel, wind_tile_uv, wind_velocity_from_tile};
@@ -58,7 +63,7 @@
 //! const tile_side = 64u;
 //! const tile_cells = 8;
 //!
-//! // Pass 1, once at startup: fill a 64 x 64 x 64 texture. Pass the same seed as in `Wind`.
+//! // Fill a 64 × 64 × 64 texture at startup. Use seed 7 here and in `Wind`.
 //! @group(0) @binding(0) var tile_out: texture_storage_3d<rgba16float, write>;
 //!
 //! @compute @workgroup_size(4, 4, 4)
@@ -66,11 +71,12 @@
 //!     textureStore(tile_out, texel, wind_tile_texel(texel, tile_side, tile_cells, 7u));
 //! }
 //!
-//! // Every later pass: use a sampler with linear filtering that repeats on all three axes.
+//! // In later passes, read the same texture with linear filtering.
+//! // Set the sampler to repeat on all three axes.
 //! @group(0) @binding(1) var tile: texture_3d<f32>;
 //! @group(0) @binding(2) var tile_sampler: sampler;
 //!
-//! // Use this in place of `wind_velocity`.
+//! // Call `fast_wind` wherever you would call `wind_velocity`.
 //! fn fast_wind(position: vec3f, wind: Wind) -> vec3f {
 //!     let uv = wind_tile_uv(position, wind, tile_cells);
 //!     let gusts = textureSampleLevel(tile, tile_sampler, uv.gusts, 0.0);
@@ -79,26 +85,30 @@
 //! }
 //! ```
 //!
-//! - Make every component of `gust_cells` and `turbulence_cells` a multiple of the tile's
-//!   cells. Otherwise the wind jumps each time `drift` wraps. To reach a multiple without
-//!   resizing the gusts, increase the period and the counts together.
-//! - The same gusts and eddies return after one tile, here every 8 gusts or 8 eddies,
-//!   however long the period is. If you notice the repeats, use a wider tile and more
-//!   texels.
-//! - Read the wind the same way for everything in a scene. The texture and
-//!   `wind_velocity` give different patterns unless both counts equal the tile's cells.
-//! - Expect particles to bunch up slightly. Blended swirls only roughly keep the air
-//!   evenly spread.
-//! - Don't estimate slopes, such as the spin of the air, by comparing nearby readings.
-//!   Slopes change in steps from texel to texel, and samplers also round the blend by an
-//!   amount that depends on the device. If you need slopes, use `wind_velocity` for the
-//!   whole scene.
+//! - On every axis, make both `gust_cells` and `turbulence_cells` multiples of
+//!   `tile_cells`. Otherwise the wind jumps when `drift` wraps back to the start of
+//!   the period. To keep gusts the same width, increase the period and the counts
+//!   by the same factor.
+//! - Whatever the period, the pattern repeats after one tile. Here that means
+//!   every 8 gusts or every 8 eddies. If you notice repeats, use more
+//!   cells per edge and increase the number of texels too.
+//! - Use one sampling method throughout the scene so objects feel the same wind.
+//!   The tile and `wind_velocity` give different patterns unless both counts equal
+//!   `tile_cells` on every axis.
+//! - Particles may bunch up slightly. Blending nearby samples can make the air in
+//!   a swirl compress or expand a little.
+//! - If you need to measure how quickly velocity changes over distance, for example
+//!   to find how fast the air spins, use `wind_velocity` throughout the scene.
+//!   Don't estimate these slopes from nearby texture samples. Slopes change abruptly
+//!   between texels, and devices differ in how they round the blend weights.
 //!
-//! Blending between texels smooths the swirls. This table shows the error from blending
-//! alone, compared with the exact pattern of the same tile. Errors are root mean square
-//! values, as a share of the root mean square eddy speed and of `gust_strength`.
+//! Blending smooths out small swirls. More texels per cell preserve more detail
+//! at the cost of memory. The table compares blending alone with the exact pattern
+//! for the same tile. It uses root mean square (RMS) values, which give more weight
+//! to larger differences. Eddy errors and speed loss are percentages of the exact
+//! RMS eddy speed. Gust errors are percentages of `gust_strength`.
 //!
-//! | Texels per cell | Error in eddies | Loss of eddy speed | Error in gusts | Size with 8 cells |
+//! | Texels per cell | Eddy error | Eddy speed lost | Gust error | Size at 8 cells per edge |
 //! |---|---|---|---|---|
 //! | 4 | 18% | 13% | 5% | 0.3 MB |
 //! | 8 | 5% | 4% | 1.3% | 2 MB |
@@ -187,27 +197,28 @@ public fn wind_velocity(position: vec3f, wind: Wind) -> vec3f {
     return combine(wind, gust, eddies);
 }
 
-/// Where to read a wind tile for one point. Pass each to `textureSampleLevel` with a
-/// sampler that filters linearly and repeats on all three axes. Every component is at
-/// least 0 and less than 1.
+/// Two locations in the same wind tile for one point in the scene. Each coordinate
+/// component is at least 0 and less than 1. Read both locations with
+/// `textureSampleLevel` at level 0, using linear filtering and repeat on all three axes.
 public struct WindTileUv {
-    /// Texture coordinate of the gusts.
+    /// Sample here for the gust value in the fourth component.
     gusts: vec3f,
-    /// Texture coordinate of the smaller eddies.
+    /// Sample here for the eddy velocity in the first three components.
     eddies: vec3f,
 }
 
-/// Returns the value to store at `texel` when filling a wind tile. The first three
-/// components hold the eddies and the last holds the gusts, before either strength is
-/// applied.
+/// Returns the value to store at `texel` in a wind tile. The first three components
+/// hold the eddy velocity and the fourth holds the gust value. Neither includes the
+/// strength setting, so you can adjust both strengths without refilling the tile.
 ///
-/// Use a cube of `rgba16float` texels. Values can be negative and eddies can exceed 1, so
-/// formats that only hold 0 to 1 or -1 to 1 cut them off.
+/// Use a cube of `rgba16float` texels. Values can be negative and eddy components
+/// can exceed 1. Formats limited to 0 to 1 or −1 to 1 would clip the pattern.
 ///
-/// `side` is the number of texels along each edge. Every component of `texel` must be
-/// less than `side`. `cells` is the number of gusts or eddies along each edge, from 1 to
-/// 4096. Use at least 8 texels per cell for smooth wind. `seed` selects the pattern, as
-/// in `Wind`.
+/// - Set `side` to the number of texels along each edge. Each component of `texel`
+///   must be less than `side`.
+/// - Set `cells` to the number of gusts or eddies along each edge, from 1 to 4096.
+///   Aim for at least 8 texels per cell for smooth wind.
+/// - Choose the pattern with `seed`, as you would for `Wind`.
 @must_use
 public fn wind_tile_texel(texel: vec3u, side: u32, cells: i32, seed: u32) -> vec4f {
     let place = texel_centre_uv_3d(texel, vec3u(side)) * f32(cells);
@@ -216,12 +227,12 @@ public fn wind_tile_texel(texel: vec3u, side: u32, cells: i32, seed: u32) -> vec
     return vec4f(eddies, gust);
 }
 
-/// Returns where to read a wind tile for the air at `position`. Pass the same `cells` as
-/// in `wind_tile_texel`.
+/// Returns the gust and eddy texture coordinates for world position `position`.
+/// Use the same `cells` count you passed to `wind_tile_texel`.
 ///
-/// Every component of `wind.gust_cells` and `wind.turbulence_cells` must be a multiple of
-/// `cells` for the wind to stay smooth when `drift` wraps. Keep `position` within the
-/// distances listed under Accuracy in the module documentation.
+/// On each axis, both `wind.gust_cells` and `wind.turbulence_cells` must be multiples
+/// of `cells` to avoid a jump when `drift` wraps. Keep `position` within the distances
+/// given under Accuracy in the module guide.
 @must_use
 public fn wind_tile_uv(position: vec3f, wind: Wind, cells: i32) -> WindTileUv {
     let travelling = position - wind.drift;
@@ -231,37 +242,40 @@ public fn wind_tile_uv(position: vec3f, wind: Wind, cells: i32) -> WindTileUv {
     );
 }
 
-/// Returns air velocity in length units per second from two reads of a wind tile. Pass
-/// the texture's values at `WindTileUv.gusts` and `WindTileUv.eddies`, in that order. Use
-/// the same `wind` as in `wind_tile_uv`.
+/// Returns air velocity in length units per second. Use the same `wind` you passed
+/// to `wind_tile_uv`. Pass the two texture samples in order, first the one at
+/// `WindTileUv.gusts`, then the one at `WindTileUv.eddies`.
 ///
-/// The result follows the same rules as `wind_velocity`. `wind.seed` has no effect here.
+/// Gusts and eddies affect the wind as in `wind_velocity`. The seed used to fill
+/// the tile determines the pattern, so changing `wind.seed` here has no effect.
 @must_use
 public fn wind_velocity_from_tile(wind: Wind, gusts: vec4f, eddies: vec4f) -> vec3f {
     return combine(wind, gusts.w, eddies.xyz);
 }
 
-// Returns the width of one gust on each axis, in length units.
+// Divide each repeat distance by the gust count to get the width in length units.
 fn gust_size(wind: Wind) -> vec3f {
     return wind.period / vec3f(wind.gust_cells);
 }
 
-// Returns the width of one eddy on each axis, in length units.
+// Divide each repeat distance by the eddy count to get the width in length units.
 fn eddy_size(wind: Wind) -> vec3f {
     return wind.period / vec3f(wind.turbulence_cells);
 }
 
-// Adds unscaled gust noise and curl noise to the mean wind at the requested strengths.
+// Scale the gust and eddy samples by their strengths and add them to the mean wind.
 fn combine(wind: Wind, gust: f32, eddies: vec3f) -> vec3f {
-    // Fade gusts as the mean wind slows below the gust strength so they change smoothly
-    // when the wind stops or turns. The raw noise has a root mean square of about 0.19
-    // and rarely exceeds 0.5 in magnitude. Double it to set the gust scale.
+    // The raw gust signal has a root mean square of about 0.19. Its magnitude
+    // rarely exceeds 0.5, so doubling it puts strong gusts near `gust_strength`.
+    // Below that mean speed, fade gusts with the wind so they change smoothly
+    // as it stops or turns.
     let speed = max(length(wind.velocity), wind.gust_strength);
     let gust_velocity = wind.velocity * (2.0 * gust * wind.gust_strength / max(speed, 1e-30));
 
-    // Scale each curl component by its cell width so that stretching the eddies adds no
-    // divergence. Normalize by the root mean square width and the typical curl speed of
-    // 1.2 to preserve the requested strength.
+    // When an eddy stretches along an axis, scale its velocity along that axis
+    // by the same factor. This avoids adding compression or expansion. Divide by
+    // the root mean square width and the typical curl speed of 1.2 to keep the
+    // overall strength close to the requested value.
     let size = eddy_size(wind);
     let shape = size / max(size.x, max(size.y, size.z));
     let stretch = shape / sqrt(dot(shape, shape) / 3.0);

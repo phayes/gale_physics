@@ -1,5 +1,6 @@
-// The reference tests use f64 noise from `periodic.py` and `curl.py` in Nibe's
-// `misc/tools/references/noise`. The remaining tests check how the field behaves.
+// The reference values come from double-precision (f64) calculations in Nibe's
+// `misc/tools/references/noise/periodic.py` and `curl.py`. The other tests check
+// how the wind varies across the scene and over time.
 
 import gale_physics::fields::wind::{
     Wind,
@@ -207,13 +208,15 @@ fn test_wind_advance_keeps_other_fields() -> bool {
         && all(wind.turbulence_cells == vec3i(16, 16, 16));
 }
 
-// With 64 texels across 8 cells, texel (5, 62, 17) is centred at (5.5, 62.5, 17.5) / 8 =
-// (0.6875, 7.8125, 2.1875) cells. Its y neighbours cross the tile's edge. The expected
-// eddy velocity comes from `curl3` in `curl.py` and the gust noise from `n3p` in
-// `periodic.py`, both with seed 9 and a period of 8 on each axis.
+// Evaluate the reference functions at each texel centre. Use `curl3` from `curl.py`
+// for the eddy velocity and `n3p` from `periodic.py` for the gust value.
 //
-// The second tile has 96 texels across 6 cells and seed 7. Its texel (5, 94, 17) is centred
-// at (5.5, 94.5, 17.5) / 16 = (0.34375, 5.90625, 1.09375) cells.
+// With seed 9 and 64 texels across 8 cells, the pattern repeats every 8 cells on
+// each axis. Texel (5, 62, 17) lies at (5.5, 62.5, 17.5) / 8 = (0.6875, 7.8125,
+// 2.1875) cells. The upper corners of its cell wrap to y = 0.
+//
+// With seed 7 and 96 texels across 6 cells, texel (5, 94, 17) lies at
+// (5.5, 94.5, 17.5) / 16 = (0.34375, 5.90625, 1.09375) cells.
 @expects(vec2(true))
 fn test_wind_tile_texel_reference() -> vec2<bool> {
     let first = vec4f(0.273054812, -1.09901005, 1.17536051, 0.0675797491);
@@ -224,10 +227,10 @@ fn test_wind_tile_texel_reference() -> vec2<bool> {
     );
 }
 
-// The drift is (1, 2, 0.5), so the point is at (4.25, -5.5, 2.25) in the pattern. Gusts
-// measure (16, 16, 8) and eddies (4, 2, 1). A tile of 2 cells is twice as wide. Divide by
-// its width and drop whole tiles. A point one period further on each axis must read the
-// same texels.
+// Subtract the drift (1, 2, 0.5) to locate the point at (4.25, -5.5, 2.25) in
+// the moving pattern. One gust spans (16, 16, 8) and one eddy spans (4, 2, 1).
+// Each tile spans 2 cells, so divide by twice those widths and keep the fractional
+// parts. Moving one period along each axis should give the same coordinates.
 @expects(vec2(true))
 fn test_wind_tile_uv_values() -> vec2<bool> {
     var wind = sample_wind(2.0, 1.5);
@@ -242,8 +245,8 @@ fn test_wind_tile_uv_values() -> vec2<bool> {
     );
 }
 
-// Use the noise values and the result of `test_wind_velocity_reference`. The other four
-// components must have no effect, so give them values that would change the result.
+// Reuse the inputs and expected velocity from `test_wind_velocity_reference`.
+// Put distinct values in the four unused channels so reading one changes the result.
 @expects(true)
 fn test_wind_velocity_from_tile_reference() -> bool {
     let gusts = vec4f(7.0, 8.0, 9.0, 0.213383477);
@@ -252,7 +255,8 @@ fn test_wind_velocity_from_tile_reference() -> bool {
     return approx_eq_abs_vec3f(value, vec3f(3.30855751, -0.578091198, 4.6614283), 1e-5);
 }
 
-// Blends the eight texels around `uv` as a linear, repeating sampler does.
+// Model a sampler with linear filtering. Blend the eight texels around `uv`,
+// taking neighbours across a tile boundary from the opposite face.
 fn read_tile(uv: vec3f) -> vec4f {
     let place = uv * 64.0 - 0.5;
     let first = vec3i(floor(place));
@@ -267,10 +271,12 @@ fn read_tile(uv: vec3f) -> vec4f {
     return sum;
 }
 
-// When the wind has as many gusts and eddies as the tile has cells, both ways of getting
-// the wind follow the same pattern. `misc/wind_tile_error.py` puts the error at 4.75% of
-// the eddy speed and 1.3% of the gust strength. That is about 0.071 and 0.025 here, or
-// 0.076 together. The wind itself varies by about 1.7, so a wrong pattern fails.
+// Matching the gust and eddy counts to the tile's 8 cells gives both methods
+// the same pattern. At this resolution, `misc/wind_tile_error.py` estimates a
+// root mean square error of 4.75% of eddy speed and 1.3% of gust strength.
+// Here that gives about 0.071 and 0.025, or 0.076 combined. The 0.09 limit
+// allows for blending while the wind itself varies by about 1.7. Checking that
+// variation also catches a constant wind.
 @expects(vec2(true))
 fn test_wind_tile_matches_exact_wind() -> vec2<bool> {
     var wind = sample_wind(2.0, 1.5);

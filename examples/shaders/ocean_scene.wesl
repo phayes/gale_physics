@@ -47,13 +47,13 @@ public struct OceanScene {
     fetch: f32,
     /// Multiplies the height of the largest waves. Use 1 for a natural sea.
     wave_scale: f32,
-    /// How far the wind has carried the gusts along x and z in the ship demo, in metres.
-    /// Wrapped at `gust_period`.
+    /// Distance the ship demo's gusts have travelled along x and z, in metres.
+    /// Each component wraps back to zero after `gust_period` metres.
     gust_drift: vec2f,
 }
 
-/// Distance in metres after which the ship's wind pattern repeats. Match `GUST_PERIOD` in
-/// `demo/ship.js`.
+/// The ship's wind pattern repeats every `gust_period` metres. Keep this equal to
+/// `GUST_PERIOD` in `demo/ship.js` so wrapping the drift doesn't shift the gusts.
 public const gust_period = 512.0;
 
 /// The camera and the area that holds lingering foam. Written by `ocean_camera.wesl`.
