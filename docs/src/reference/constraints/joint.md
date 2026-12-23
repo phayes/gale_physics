@@ -4,19 +4,20 @@
 
 [Source](https://github.com/phayes/gale_physics/blob/master/shaders/constraints/joint.wesl)
 
-Hold two rigid bodies together at a point, with a ball joint, a hinge or a stiff spring.
+Join two rigid bodies at a point and choose how freely they can turn.
 
-A joint keeps a point of body `a` on a point of body `b`. It can also limit how far `b`
-tilts and turns relative to `a`. One set of `JointSettings_3d` covers every kind.
+A joint keeps an attachment point on body `a` together with one on body `b`. Use
+`JointSettings_3d` to limit how far `b` can tilt the joint axis (bend) or turn around it
+(twist). The angles below are in radians.
 
 | Joint | `bend_limit` | `lowest_twist`, `highest_twist` |
 |---|---|---|
-| Ball joint, turns freely | 4 | -4, 4 |
-| Hinge | 0 | the range of the angle, or -4 and 4 for all the way round |
-| Fixed, or springy with compliance | 0 | 0, 0 |
+| Free ball joint | 4 | -4, 4 |
+| Hinge | 0 | Allowed angles, or -4 and 4 for a full turn |
+| Fixed joint or stiff spring | 0 | 0, 0 |
 
-Each step, turn the bodies first, then push them together at the point. This hangs a door
-on a post that can also move:
+Each step, correct the angles first. Then bring the attachment points together. Here a door
+hangs from a post that can move too.
 
 ```wesl
 import gale_physics::constraints::joint::{JointEnd_3d, JointSettings_3d, joint_push_3d, joint_twist_3d};
@@ -60,25 +61,26 @@ fn hold(start: Pair, post: RigidBody_3d, door: RigidBody_3d, dt: f32) -> Pair {
 }
 ```
 
-For many joints and ropes on the same bodies, use `gale_physics::effects::rigging`, which
-does all this for you.
+Use `gale_physics::effects::rigging` for several joints and ropes on the same bodies.
 
 ### Make a joint springy
 
-Compliance is how far something gives per unit of load. A tall mast made of stiff sections
-bends a little if its fixed joints have some `bend_compliance`. It is then the angle in
-radians per unit of torque. For a mast section of length `L`, modulus `E` and radius `r`,
-a tip pushed sideways turns by about `L / (3 * E * I)` per unit of torque at its foot, with
-`I = pi / 4 * r^4`.
+Compliance measures how much a joint gives under load. A mast built from rigid sections can
+flex if you give its fixed joints some `bend_compliance`. This sets how many radians the joint
+bends per unit of torque.
 
-See `gale_physics::solvers::xpbd` for how compliance works with the step. The force in a
-joint is the push divided by `dt * dt`, and the torque is the twist divided by `dt * dt`.
+For a section of length `L`, radius `r` and elastic modulus `E` (a measure of material
+stiffness), use `I = pi / 4 * r^4`. A sideways push at the tip turns it by about
+`L / (3 * E * I)` per unit of torque at the foot.
+
+Divide the push by `dt * dt` to get the joint force. Divide the twist by `dt * dt` to get the
+torque. See `gale_physics::solvers::xpbd` for how step length affects compliance.
 
 ### Accuracy
 
-One correction closes the joint, but others that follow on the same bodies open it again.
-Shorter steps leave smaller gaps. Solve the joints after the ropes, and the joint whose gap
-shows most last.
+One correction closes the joint, but later corrections on either body can reopen it. Take
+shorter steps to reduce gaps. Solve ropes before joints and leave the joint with the most
+visible gap until last.
 
 ## Structs
 
@@ -92,13 +94,13 @@ public struct JointEnd_3d {
 }
 ```
 
-One side of a joint.
+The body and attachment point at one end of a joint.
 
-- `pose` The body's current pose.
+- `pose` Current position and orientation of the body.
 
-- `body` The body's inverse mass and inertia. Set both to zero for a side that can't move.
+- `body` Inverse mass and inverse inertia. Set both to zero to hold this end still.
 
-- `point` Where the joint is, measured from the body's centre of mass along its own axes.
+- `point` Offset from the body's centre of mass to the attachment point, in the body's axes.
 
 ### `JointSettings_3d`
 
@@ -115,29 +117,28 @@ public struct JointSettings_3d {
 }
 ```
 
-What a joint holds and how firmly. Takes 64 bytes in a buffer.
+The joint's resting orientation, limits and flexibility. Uses 64 bytes in a buffer.
 
-The joint measures how `b` has turned relative to `a` since the resting orientation. It
-splits this into a twist about `axis` and a bend, which tilts the axis.
+The joint measures rotation from rest with body `a` as the reference. Twist turns `b` around
+the joint axis. Bend tilts that axis.
 
-- `axis` The axis that `b` twists about, as a unit vector along the own axes of `a`.
+- `axis` Unit vector along the twist axis, expressed in body `a`'s coordinates.
 
-- `compliance` How far the points move apart per unit of force. Zero keeps them together.
+- `compliance` Distance the points separate per unit of force. Use zero to keep them together.
 
-- `rest` Orientation of `b` relative to `a` at rest, where bend and twist are zero. This is
-  `quat_mul(quat_conjugate(a), b)` with the orientations of both bodies at rest.
+- `rest` Orientation of `b` relative to `a` at zero bend and twist. For resting orientations `a`
+  and `b`, use `quat_mul(quat_conjugate(a), b)`.
 
-- `bend_limit` How far the axis may tilt freely, in radians. Zero holds it, and 4 leaves it free.
+- `bend_limit` Free tilt in radians. Use zero to prevent bending or 4 to allow any bend.
 
-- `lowest_twist` Lower limit of the twist in radians, from -π to π. Use -4 for no limit.
+- `lowest_twist` Minimum twist in radians, from -π to π. Set to -4 to remove the lower limit.
 
-- `highest_twist` Upper limit of the twist in radians, not below `lowest_twist`. Use 4 for no limit. If
-  both limits are equal, the joint holds that angle.
+- `highest_twist` Maximum twist in radians. It must be at least `lowest_twist`. Set it to 4 to remove the
+  upper limit or to `lowest_twist` to hold a single angle.
 
-- `bend_compliance` Angle in radians that the axis tilts past `bend_limit` per unit of torque. Zero stops
-  it at the limit.
+- `bend_compliance` Radians of bend beyond `bend_limit` per unit of torque. Zero stops the bend at the limit.
 
-- `twist_compliance` Angle in radians that the twist passes a limit per unit of torque. Zero stops it at the
+- `twist_compliance` Radians of twist beyond either limit per unit of torque. Zero stops the twist at the
   limit.
 
 ### `JointAngles_3d`
@@ -150,14 +151,14 @@ public struct JointAngles_3d {
 }
 ```
 
-How far `b` has turned relative to `a` since rest.
+Bend and twist of `b` measured from its resting orientation relative to `a`.
 
-- `axis` The joint's axis on `a`, as a unit vector along the scene's axes.
+- `axis` Unit vector along the joint axis on `a`, in scene coordinates.
 
-- `bend` The tilt of the axis on `b`, along the scene's axes. The vector is the axis of the
-  tilt, perpendicular to `axis`, and its length is the angle in radians.
+- `bend` Rotation that tilts the joint axis on `b`. In scene coordinates, the vector points along
+  the axis of rotation, perpendicular to `axis`. Its length is the angle in radians.
 
-- `twist` The turn about `axis` in radians, from -π to π. Turning is right-handed.
+- `twist` Right-handed rotation around `axis`, in radians from -π to π.
 
 ## Functions
 
@@ -172,10 +173,10 @@ public fn joint_angles_3d(
 ) -> JointAngles_3d
 ```
 
-Returns how far `b` has bent and twisted relative to `a`, given both orientations. Only
-`axis` and `rest` in `settings` matter. Neither may be zero.
+Returns the bend and twist for body orientations `a` and `b`. Only `settings.axis` and
+`settings.rest` are used. Both must be nonzero.
 
-Near a bend of half a turn the twist has no clear meaning and can jump.
+When the bend approaches half a turn, the twist becomes ambiguous and can jump.
 
 ### `joint_twist_3d`
 
@@ -189,20 +190,21 @@ public fn joint_twist_3d(
 ) -> vec3f
 ```
 
-Returns the twist that brings the bodies back within the joint's limits. Apply it to `a`
-and its negative to `b`, with `rigid_turn_3d` or `rigid_shift_3d`.
+Returns a correction for bend and twist beyond the joint's limits. Apply it to `a` and its
+negative to `b` with `rigid_turn_3d` or `rigid_shift_3d`. The vector uses scene axes and has
+units of mass times length squared.
 
-The result is along the scene's axes in mass times length squared. It is zero within the
-limits, if neither body can turn, and if `settings.axis` or `settings.rest` is zero. All
-joints need these two, even a fixed joint, for which any axis will do.
+The correction is zero within the limits or when neither body can turn. It is also zero if
+`settings.axis` or `settings.rest` is zero. Supply both even for a fixed joint, where any unit
+axis works.
 
-- A joint stops the bodies at a limit but doesn't pull them there.
-- A twist outside the limits goes back the shorter way round. With only one limit, the
-  twist may go from there to half a turn on the open side.
-- Within about 0.045 radians of a bend of half a turn, the twist is left alone.
+- A limit stops motion past it without pulling the joint towards it.
+- Twist takes the shorter route back into range. With only one limit, the range extends to
+  half a turn on the open side.
+- Within about 0.045 radians of a half-turn bend, the joint leaves twist alone.
 
-`dt` is the length of the step in seconds and must
-be positive. Solve once per step. The limits in `gale_physics::solvers::xpbd` apply.
+Solve once per step. Pass a positive step length `dt` in seconds. The limits in
+`gale_physics::solvers::xpbd` apply.
 
 ### `joint_push_3d`
 
@@ -216,14 +218,14 @@ public fn joint_push_3d(
 ) -> vec3f
 ```
 
-Returns the push that brings the joint's two points together. Apply it to `a` at its
-point, and its negative to `b` at its point, with `rigid_push_3d` or `rigid_shift_3d`.
+Returns a push to close the gap between the attachment points. Apply it at the point on `a`
+and apply its negative at the point on `b` with `rigid_push_3d` or `rigid_shift_3d`.
 
-The result is along the scene's axes in mass times length. It is zero if both bodies have
-zero inverse mass.
+The push uses scene axes and has units of mass times length. It is zero when both inverse
+masses are zero.
 
-- `compliance` is how far the points move apart per unit of force. Zero closes the gap.
-- `dt` is the length of the step in seconds and must be positive.
+- `compliance` sets the separation per unit of force. Zero closes the gap.
+- `dt` must be positive and gives the step length in seconds.
 
-Solve once per step. The limits in `gale_physics::solvers::xpbd` and
-`gale_physics::dynamics::rigid_body::rigid_inverse_mass_matrix_3d` apply.
+Solve once per step. Observe the limits in `gale_physics::solvers::xpbd` and
+`gale_physics::dynamics::rigid_body::rigid_inverse_mass_matrix_3d`.

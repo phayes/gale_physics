@@ -1,6 +1,5 @@
-// Slide crates around the hold of a ship that rolls and pitches. Loose dust floats among
-// them. The ship already includes the crates' mass, so it feels only what they do beyond
-// riding along.
+// Simulate sliding crates and drifting dust in the hold as a ship rolls and pitches. The ship's
+// mass includes the crates, so subtract the load they would exert if fixed to the ship.
 
 import gale_physics::dynamics::moving_frame::{
     moving_frame_3d,

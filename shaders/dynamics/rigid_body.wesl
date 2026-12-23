@@ -359,42 +359,36 @@ public fn rigid_turn_3d(pose: RigidPose_3d, body: RigidBody_3d, twist: vec3f) ->
     return RigidPose_3d(pose.position, turned_orientation(pose.orientation, turn));
 }
 
-/// Returns the effective inverse mass for a combined push and twist. It measures how
-/// readily the body moves in the direction of `load`.
+/// Returns the effective inverse mass for a combined push and twist. This measures how readily
+/// the body moves under `load`. Express the load in scene axes. Doubling it quadruples the result
+/// because the result scales with the square of the load.
 ///
-/// Use it when one constraint acts on several points of the same body, such as a rope that
-/// runs over two of its pulleys. Add up `rigid_force_at_3d(offset, gradient)` over the
-/// points and pass the total. Use the result as `weight_sum` in
-/// `gale_physics::solvers::xpbd`, adding the results of all bodies. For a single point,
-/// `rigid_inverse_mass_at_3d` gives the same value.
-///
-/// Give `load` along the scene's axes. The result scales with the square of its size.
+/// Use this when one constraint acts at several points on a body, such as a rope passing over two
+/// pulleys on the same body. Sum `rigid_force_at_3d(offset, gradient)` over those points and pass
+/// the combined load. Add the results for all bodies to get `weight_sum` for
+/// `gale_physics::solvers::xpbd`. For one point, `rigid_inverse_mass_at_3d` gives the same
+/// result.
 @must_use
 public fn rigid_inverse_mass_along_3d(pose: RigidPose_3d, body: RigidBody_3d, load: RigidLoad_3d) -> f32 {
     return body.inverse_mass * dot(load.force, load.force) + rigid_inverse_inertia_3d(pose, body, load.torque);
 }
 
-/// Returns the state after a push and a twist correct the body's pose during a step. The
-/// velocity and spin change to match.
+/// Returns the body's corrected pose, velocity and spin after a push and a twist. Use this when
+/// several constraints act in sequence. It replaces `rigid_push_3d`, `rigid_turn_3d` and
+/// `rigid_correct_3d` without requiring you to keep the predicted pose.
 ///
-/// Use this in place of `rigid_push_3d`, `rigid_turn_3d` and `rigid_correct_3d` when
-/// many constraints correct a body one after another. You then don't need to keep the
-/// predicted pose.
+/// - Express `correction` in scene axes. Its `force` is a push in mass times length. Its `torque`
+///   is a twist in mass times length squared. Use `rigid_force_at_3d` for a push at a point.
+/// - Give the step length `dt` in seconds. It must be positive.
 ///
-/// - Give `correction` along the scene's axes. Its `force` is a push in mass times length
-///   and its `torque` a twist in mass times length squared. For a push at a point, use
-///   `rigid_force_at_3d`.
-/// - `dt` is the length of the step in seconds and must be positive.
+/// Velocity changes by `inverse_mass * force / dt`. Spin changes by the inverse inertia applied
+/// to `torque`, divided by `dt`. As in `rigid_turn_3d`, large turns are reduced for the pose. The
+/// spin still gets the full change.
 ///
-/// The velocity changes by `inverse_mass * force / dt`, and the spin by the inverse inertia
-/// applied to `torque`, divided by `dt`. Opposite corrections at the same point of two
-/// bodies therefore keep their total momentum. Their angular momentum can change, because
-/// the spin doesn't follow the body's axes as the correction turns them. The error grows with
-/// the size of the correction, with the spin and with the difference between the body's
+/// Equal and opposite corrections at the same point preserve the two bodies' total linear
+/// momentum. Angular momentum can change because the spin doesn't follow the body's axes as they
+/// turn. The error grows with larger corrections, faster spin and greater differences between
 /// moments of inertia. Shorter steps reduce it.
-///
-/// The pose turns as in `rigid_turn_3d`, which reduces large turns, but the spin changes by
-/// the full amount.
 @must_use
 public fn rigid_shift_3d(
     state: RigidState_3d,
@@ -402,8 +396,8 @@ public fn rigid_shift_3d(
     correction: RigidLoad_3d,
     dt: f32,
 ) -> RigidState_3d {
-    // Derive the motion from the correction itself. The change in the stored position
-    // carries that position's rounding, which dividing by `dt` would magnify.
+    // Use the correction directly. Subtracting stored positions would include rounding errors
+    // that division by `dt` would amplify.
     let movement = body.inverse_mass * correction.force;
     let turn = turning_response(state.pose.orientation, body, correction.torque);
     return RigidState_3d(
@@ -445,14 +439,14 @@ fn spin_after_turn(turn: vec4f, body: RigidBody_3d, momentum: vec3f) -> vec3f {
     return body.inverse_inertia * quat_rotate(quat_conjugate(turn), momentum);
 }
 
-// Returns the orientation after a requested `turn` in radians about the scene's axes.
+// Returns the orientation after applying a turn specified in radians along the scene's axes.
 fn turned_orientation(orientation: vec4f, turn: vec3f) -> vec4f {
-    // Skip a zero turn so rounding can't change an immovable body's orientation.
+    // Preserve an immovable body's orientation by avoiding rounding when the turn is zero.
     if all(turn == vec3f(0.0)) {
         return orientation;
     }
 
-    // Normalising gives an angle of `2 * atan(angle / 2)` for a requested `angle`.
+    // Normalisation converts a requested `angle` to `2 * atan(angle / 2)`.
     return quat_normalize(quat_mul(vec4f(0.5 * turn, 1.0), orientation));
 }
 

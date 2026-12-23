@@ -1,27 +1,28 @@
-//! Prepare a structure for `gale_physics::effects::rigging`: work out the order in which its
-//! ropes and joints can be solved, and lay out the buffers that the shader reads.
+//! Prepare buffers for `gale_physics::effects::rigging` by grouping ropes and joints into passes
+//! the shader can solve in order.
 //!
-//! Copy `order_passes` into your own application. The rest of this file is an example: the fore
-//! mast of a full-rigged ship with its four yards and 61 ropes, in metres and kilograms. Run
-//! `cargo run --example build_rigging` to write its buffers to
-//! `tests/fixtures/fore_mast.json`, which the shader tests read.
+//! Reuse `order_passes` in your application. The example builds the fore mast of a full-rigged
+//! ship, including four yards and 61 ropes. It uses metres and kilograms.
+//! Run `cargo run --example build_rigging` to write the shader test buffers to
+//! `tests/fixtures/fore_mast.json`.
 
 use std::{collections::HashSet, error::Error, f32::consts::PI, fmt::Write, fs, path::Path};
 
-/// Stands for the frame in place of a body's number, like `rigging_frame` in the shader.
+/// Use this in place of a body index for the ship's frame. It matches `rigging_frame`.
 const FRAME: u32 = u32::MAX;
 
-/// Sorts constraints into passes in which no body appears twice. `bodies` lists the bodies
-/// that each constraint holds, with `FRAME` for the frame. Returns the constraints' positions
-/// in `bodies`, pass by pass.
+/// Returns indices into `bodies` grouped into passes. Each input list names the bodies held by
+/// one rope or joint. Use `FRAME` for the frame. Within a pass, only the frame may be shared
+/// between constraints.
 fn order_passes(bodies: &[Vec<u32>]) -> Vec<Vec<usize>> {
-    // Leave out the frame and count each body once per constraint.
+    // A rope can touch a body several times. Count it once and ignore the shared frame.
     let held: Vec<HashSet<u32>> = bodies
         .iter()
         .map(|list| list.iter().copied().filter(|&body| body != FRAME).collect())
         .collect();
 
-    // Start with constraints on the busiest bodies, because those are hardest to place.
+    // Place constraints on the most frequently used bodies first because they have the fewest
+    // options.
     let busyness = |set: &HashSet<u32>| {
         let uses = |body| held.iter().filter(|other| other.contains(body)).count();
         set.iter().map(uses).max().unwrap_or(0)
@@ -29,7 +30,7 @@ fn order_passes(bodies: &[Vec<u32>]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..held.len()).collect();
     order.sort_by_key(|&constraint| std::cmp::Reverse(busyness(&held[constraint])));
 
-    // Put each constraint in the first pass that has none of its bodies yet.
+    // Choose the earliest pass with all the required bodies free, creating one if needed.
     let mut passes: Vec<(HashSet<u32>, Vec<usize>)> = Vec::new();
     for constraint in order {
         let free = passes
@@ -47,33 +48,36 @@ fn order_passes(bodies: &[Vec<u32>]) -> Vec<Vec<usize>> {
 
 type Vector = [f32; 3];
 
-/// A mast section or yard. Its own axes are the ship's axes turned by `yaw` about y.
+/// A spar is a mast section or a yard that carries a sail. Rotate the ship's axes by `yaw` about
+/// y to get the spar's axes.
 struct Spar {
     mass: f32,
-    /// Moments of inertia about its own axes.
+    /// Moments of inertia about the spar's local axes.
     inertia: Vector,
     centre: Vector,
-    /// Angle in degrees.
+    /// Rotation about the vertical axis in degrees.
     yaw: f32,
-    /// Area of the sail that pushes on it, in square metres.
+    /// Sail area in square metres used to calculate wind force on this spar.
     sail: f32,
 }
 
-/// A joint about the vertical axis. Points are along each body's own axes.
+/// A joint with a vertical twist axis. Express each attachment in its body's coordinates.
 struct Joint {
     a: (u32, Vector),
     b: (u32, Vector),
-    /// Range of the twist in degrees from the starting pose. Equal limits hold the angle.
+    /// Allowed twist in degrees relative to the starting pose. Set equal limits to hold one
+    /// angle.
     twist: [f32; 2],
-    /// Angle in radians that the joint gives per newton metre.
+    /// Angular deflection in radians per newton metre of torque.
     give: f32,
 }
 
-/// A rope. Points are along each body's own axes, or the ship's for `FRAME`.
+/// A rope path with points in their respective bodies' coordinates. Use ship coordinates for
+/// `FRAME`.
 struct Rope {
     points: Vec<(u32, Vector)>,
     radius: f32,
-    /// How much shorter than its path the rope is, as a fraction.
+    /// Fraction of the initial path length to subtract for a tighter rope.
     tightness: f32,
 }
 
@@ -91,9 +95,10 @@ const TOPSAIL_YARD: u32 = 4;
 const TOPGALLANT_YARD: u32 = 5;
 const ROYAL_YARD: u32 = 6;
 
-/// Returns the fore mast. The frame is the ship, with y up, z towards the bow and x to port.
+/// Builds the fore mast in ship coordinates. Positive y points up, z towards the bow and x to
+/// port.
 fn fore_mast() -> Structure {
-    // Masses assume solid pine of 600 kg per cubic metre with the taper of a real spar.
+    // Model each spar as tapered solid pine with a density of 600 kg per cubic metre.
     let spar = |mass, inertia, centre, yaw, sail| Spar {
         mass,
         inertia,
@@ -112,7 +117,7 @@ fn fore_mast() -> Structure {
         spar(49.03, [0.09407, 163.0, 163.0], [0.0, 41.9, 17.907], -32.0, 35.69),
     ];
 
-    // The mast sections are fixed to each other but bend a little. The yards swing.
+    // Fixed joints let the mast sections flex slightly. The yards can swing around the mast.
     let joint = |a, b, twist, give| Joint { a, b, twist, give };
     #[rustfmt::skip]
     let joints = vec![
@@ -125,7 +130,7 @@ fn fore_mast() -> Structure {
         joint((TOPGALLANT, [0.0, 5.747, 0.267]), (ROYAL_YARD, [0.0; 3]), [-6.0, 70.0], 1e-8),
     ];
 
-    // Stays and shrouds hold up the mast and are set up tight.
+    // Start the stays and shrouds under tension to support the mast.
     let mut ropes = Vec::new();
     let mut rope = |radius, tightness, points: &[(u32, Vector)]| {
         ropes.push(Rope {
@@ -177,8 +182,8 @@ fn fore_mast() -> Structure {
         rope(radius, 0.001, &[to_starboard(start), to_starboard(end)]);
     }
 
-    // Lifts hold up the ends of the yards and braces turn them. The brace of the lowest yard
-    // runs over a pulley on the ship.
+    // Lifts support the yard ends. Braces turn the yards, with the lowest yard's brace passing
+    // over a pulley on the ship.
     #[rustfmt::skip]
     let yard_ropes = [
         (0.0177, [(COURSE_YARD, [10.64, 0.113, 0.0]), (LOWER, [0.273, 14.064, 0.0])]),
@@ -201,8 +206,8 @@ fn fore_mast() -> Structure {
     rope(0.0196, 0.0, &brace);
     rope(0.0196, 0.0, &brace.map(to_starboard));
 
-    // Halyards run from their yard over both sides of the mast, past the platform on the lower
-    // mast and down to the deck.
+    // Halyards lift the yards. Each runs from a yard over both sides of the mast, past the lower
+    // mast's platform and down to the deck.
     #[rustfmt::skip]
     let halyards = [
         (0.0180, (TOPSAIL_YARD, 0.165), (TOPMAST, 0.052, 6.699, 0.174, -0.182), -0.32, 0.831),
@@ -230,7 +235,7 @@ fn fore_mast() -> Structure {
     }
 }
 
-/// Collects the 32-bit words of a buffer.
+/// Builds a shader buffer one 32-bit word at a time.
 #[derive(Default)]
 struct Words(Vec<u32>);
 
@@ -239,32 +244,32 @@ impl Words {
         self.0.push(value.to_bits());
     }
 
-    /// Adds a `vec3f` and the number that shares its 16 bytes.
+    /// Packs a `vec3f` and one number into a single 16-byte block.
     fn point(&mut self, point: Vector, last: u32) {
         self.0.extend(point.map(f32::to_bits));
         self.0.push(last);
     }
 
-    /// Adds a turn about y as a quaternion.
+    /// Encodes a rotation about y as a quaternion.
     fn yaw(&mut self, degrees: f32) {
         let half = 0.5 * degrees.to_radians();
         self.point([0.0, half.sin(), 0.0], half.cos().to_bits());
     }
 }
 
-/// The contents of the shader's buffers.
+/// Packed buffers ready for the rigging shader.
 struct Buffers {
-    /// For each body: a `RigidState_3d`, a `RigidBody_3d` and a `RigidLoad_3d`. 28 words each.
+    /// Each body uses 28 words for `RigidState_3d`, `RigidBody_3d` and `RigidLoad_3d` together.
     bodies: Words,
-    /// `RiggingJoint` values in the order of the passes. 24 words each.
+    /// Joints in pass order, with 24 words per `RiggingJoint`.
     joints: Words,
-    /// `RiggingTether` values in the order of the passes. 24 words each.
+    /// Ropes in pass order, with 24 words per `RiggingTether`.
     tethers: Words,
-    /// `RiggingPass` values. 4 words each.
+    /// Passes in execution order, with 4 words per `RiggingPass`.
     passes: Words,
 }
 
-/// Returns where a point of a spar, or of the ship, is at the start.
+/// Returns the initial position of a point on a spar or the ship in ship coordinates.
 fn place(structure: &Structure, (body, [x, y, z]): (u32, Vector)) -> Vector {
     let Some(spar) = structure.spars.get(body as usize) else {
         return [x, y, z];
@@ -274,10 +279,10 @@ fn place(structure: &Structure, (body, [x, y, z]): (u32, Vector)) -> Vector {
     [cx + cos * x + sin * z, cy + y, cz + cos * z - sin * x]
 }
 
-/// Lays out a structure as `gale_physics::effects::rigging` reads it. The wind pushes on each
-/// sail with `pressure` newtons per square metre.
+/// Packs the structure for `gale_physics::effects::rigging`. Give the wind `pressure` on each
+/// sail in newtons per square metre.
 fn lay_out(structure: &Structure, pressure: f32) -> Buffers {
-    // Every body starts at rest. A sail pushes at right angles to its yard.
+    // Start all bodies at rest and apply each sail's force perpendicular to its yard.
     let mut bodies = Words::default();
     for spar in &structure.spars {
         bodies.point(spar.centre, 0);
@@ -290,7 +295,7 @@ fn lay_out(structure: &Structure, pressure: f32) -> Buffers {
         bodies.0.extend([0; 4]);
     }
 
-    // Solve the ropes first and the joints last, so that the joints fit best.
+    // Solve joints after ropes to minimise visible gaps between connected parts.
     let rope_passes = order_passes(
         &structure
             .ropes
@@ -317,7 +322,8 @@ fn lay_out(structure: &Structure, pressure: f32) -> Buffers {
         first += pass.len() as u32;
     }
 
-    // A rope of modulus E and cross-section A stretches by length / (E * A) per newton.
+    // Stretch per newton is `length / (E * A)` for elastic modulus `E` and cross-sectional area
+    // `A`.
     let mut tethers = Words::default();
     for rope in rope_passes.iter().flatten().map(|&i| &structure.ropes[i]) {
         for i in 0..5 {
@@ -361,7 +367,7 @@ fn lay_out(structure: &Structure, pressure: f32) -> Buffers {
     }
 }
 
-/// Returns the buffers as JSON arrays of 32-bit words.
+/// Encodes each buffer as a JSON array of 32-bit words.
 fn to_json(buffers: &Buffers) -> String {
     let fields = [
         ("bodies", &buffers.bodies),
@@ -399,8 +405,8 @@ mod tests {
 
     #[test]
     fn a_body_appears_once_per_pass() {
-        // Body 1 has four constraints, so at least four passes are needed. The third
-        // constraint holds it twice, which must not count as a conflict with itself.
+        // Body 1 appears in four constraints, so they need at least four passes. Its two
+        // appearances in the third constraint must count as one use.
         let bodies = [
             vec![FRAME, 1],
             vec![1, 2],
@@ -429,9 +435,9 @@ mod tests {
 
     #[test]
     fn the_mast_needs_as_many_passes_as_its_busiest_body() {
-        // Count by hand: the lower mast holds 14 shrouds, 10 shrouds of the topmast, 3
-        // stays, 2 lifts, the course yard's sling and 3 halyards. That makes 33 ropes. The
-        // joints form a tree, in which each mast section has at most 4.
+        // The lower mast carries 14 shrouds of its own, 10 topmast shrouds, 3 stays, 2 lifts, the
+        // course yard's sling and 3 halyards. That gives 33 ropes. The joints form a tree with at
+        // most 3 joints per mast section.
         let buffers = lay_out(&fore_mast(), 100.0);
         assert_eq!(buffers.passes.0.len(), 4 * (33 + 3));
         assert_eq!(buffers.tethers.0.len(), 24 * 61);
@@ -450,9 +456,10 @@ mod tests {
         let built = words(&to_json(&lay_out(&fore_mast(), 100.0)));
         assert_eq!(committed.len(), built.len());
 
-        // Sines and square roots can round differently between computers, so allow numbers of
-        // ordinary size a few units in the last place. Counts, body numbers and names must be
-        // the same. As bits, all of these are far below the smallest such number.
+        // Allow a few units in the last place for ordinary floating-point values because sines
+        // and square roots can round differently across machines. Names, counts and body indices
+        // must match exactly. The small integer fields fall well below the bit patterns for
+        // ordinary floats.
         let ordinary = 1e-20_f32.to_bits();
         for (committed, built) in committed.iter().zip(&built) {
             let same = match (committed.parse::<u32>(), built.parse::<u32>()) {

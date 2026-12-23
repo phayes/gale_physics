@@ -1,5 +1,5 @@
-// Lift crates with ropes. Each rope runs from a winch over a fixed pulley, through two rings
-// on the crate and back to the ceiling.
+// Lift each crate with a rope running from a winch over a fixed pulley, through two rings on the
+// crate and up to the ceiling.
 
 import gale_physics::constraints::tether::{TetherPath_3d, tether_max_points, tether_pull_3d, tether_tension_xpbd};
 import gale_physics::dynamics::rigid_body::{
@@ -42,7 +42,7 @@ fn step_cranes(@builtin(global_invocation_id) id: vec3u) {
         path.points[2u + i] = state.pose.position + quat_rotate(state.pose.orientation, rings[i]);
     }
 
-    // Add up the pull on both rings before weighing the crate.
+    // Combine both ring pulls before calculating the crate's effective inverse mass.
     let pull = tether_pull_3d(path, winch.rope_length);
     var load = RigidLoad_3d();
     for (var i = 0u; i < 2u; i++) {

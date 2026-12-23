@@ -11,7 +11,7 @@ name = "gale_physics"
 nibe_gpu = { cargo = "nibe_gpu" }
 workgroup = { cargo = "workgroup" }
 
-# Buffers for tests. `cargo run --example build_rigging` writes this one.
+# Run `cargo run --example build_rigging` to write the `fore_mast` test buffers.
 [fixtures]
 fore_mast = "tests/fixtures/fore_mast.json"
 

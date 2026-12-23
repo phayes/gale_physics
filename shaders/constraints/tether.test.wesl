@@ -1,4 +1,4 @@
-// Paths use 3-4-5 triangles so lengths and directions are known by hand.
+// Use 3-4-5 triangles to calculate rope lengths and pull directions by hand.
 
 import gale_physics::constraints::tether::{TetherPath_3d, tether_pull_3d, tether_tension_xpbd};
 import gale_physics::dynamics::rigid_body::{
@@ -26,9 +26,9 @@ fn bent_path(count: u32) -> TetherPath_3d {
     );
 }
 
-// The first two parts are 5 and 2 long. Against a rest length of 6.5 the rope is stretched by
-// 0.5. The first end is pulled along (0.6, 0.8, 0), the pulley back along that direction and
-// on along +z, and the last end along -z. The other points are not used.
+// Sections of length 5 and 2 stretch a rope of rest length 6.5 by 0.5. The first end pulls along
+// (0.6, 0.8, 0). The pulley feels the opposite pull plus a pull along +z. The last end pulls
+// along -z. The remaining points are unused.
 @expects(vec4(true))
 fn test_tether_pull_over_a_pulley() -> vec4<bool> {
     let pull = tether_pull_3d(bent_path(3u), 6.5);
@@ -42,8 +42,8 @@ fn test_tether_pull_over_a_pulley() -> vec4<bool> {
     );
 }
 
-// All five points give a length of 5 + 2 + 5 + 1 = 13. A larger count means the same. The
-// fourth point is pulled back along (0, 0.8, -0.6) and on along +z.
+// Using all five points gives 5 + 2 + 5 + 1 = 13, even if the count is larger. At the fourth
+// point the pulls towards its neighbours are (0, 0.8, -0.6) and +z.
 @expects(vec3(true))
 fn test_tether_pull_longest_path() -> vec3<bool> {
     let all_points = tether_pull_3d(bent_path(5u), 10.0);
@@ -56,8 +56,8 @@ fn test_tether_pull_longest_path() -> vec3<bool> {
     );
 }
 
-// One point or none can't pull. Two points in the same place have no direction, but the path
-// can still go on from there: from (3, 4, 0) through itself to the origin.
+// With one point or none there is no pull. Coincident points give no direction, but the next
+// section still contributes on a path from (3, 4, 0) through itself to the origin.
 @expects(vec3(true))
 fn test_tether_pull_without_direction() -> vec3<bool> {
     let single = tether_pull_3d(bent_path(1u), -1.0);
@@ -74,8 +74,8 @@ fn test_tether_pull_without_direction() -> vec3<bool> {
     );
 }
 
-// Compliance 0.25 and dt 0.5 add 0.25 / 0.25 = 1 to a weight of 3, so a stretch of 2 gives
-// 2 / 4 = 0.5. Slack ropes and immovable ends give zero.
+// With compliance 0.25 and `dt` of 0.5, add 0.25 / 0.25 = 1 to the weight of 3. Stretch of 2 then
+// gives 2 / 4 = 0.5. Slack ropes and immovable ends both give zero.
 @expects(vec3(true))
 fn test_tether_tension() -> vec3<bool> {
     return vec3(
@@ -85,11 +85,12 @@ fn test_tether_tension() -> vec3<bool> {
     );
 }
 
-// Two weights of 3 and 1 kg hang from a rope over a fixed pulley. The heavy one pulls the
-// other up with an acceleration of g (3 - 1) / (3 + 1) = 4.905 m/s². After 0.5 s it has fallen
-// by 4.905 × 0.5² / 2 = 0.613 m. The tension is 2 × 3 × 1 × g / (3 + 1) = 14.715 N.
+// Hang 3 and 1 kg weights on opposite sides of a fixed pulley. The heavier weight falls and lifts
+// the lighter one with acceleration g (3 - 1) / (3 + 1) = 4.905 m/s². In 0.5 s it falls 4.905 ×
+// 0.5² / 2 = 0.613 m. Tension is 2 × 3 × 1 × g / (3 + 1) = 14.715 N.
 //
-// The pulley is 2 m above both, and 0.01 m to the side of each to keep the path from folding.
+// Place the pulley 2 m above both weights and 0.01 m to the side of each so the path doesn't fold
+// back on itself.
 @expects(vec3(true))
 fn test_tether_two_weights_over_a_pulley() -> vec3<bool> {
     let bodies = array(RigidBody_3d(vec3f(1.0), 1.0 / 3.0), RigidBody_3d(vec3f(1.0), 1.0));

@@ -1,5 +1,5 @@
-// Advance one ship's rigging per workgroup by one frame of 8 steps. Report the load on each
-// hull and the tension of each rope.
+// Give each workgroup one ship. Advance its rigging by 8 steps per frame and report the hull load
+// and each rope's tension.
 
 import gale_physics::dynamics::moving_frame::moving_frame_3d;
 import gale_physics::dynamics::rigid_body::{RigidBody_3d, RigidLoad_3d, RigidState_3d, rigid_load_add_3d};
@@ -26,28 +26,27 @@ const step_count = 8u;
 
 struct Rig {
     gravity: vec3f,
-    // Length of one of the 8 steps. The hull takes one step in the same time as all 8.
+    // Duration of one of the 8 rigging steps. All 8 together span one hull step.
     dt: f32,
     body_count: u32,
     pass_count: u32,
     tether_count: u32,
 }
 
-// A mast or yard. All of them can move. The wind on a part that is fixed to the hull belongs in
-// the hull's own loads.
+// Each mast or yard can move. Include wind on parts fixed to the hull in the hull's own loads.
 struct Spar {
     state: RigidState_3d,
     mass: RigidBody_3d,
     wind: RigidLoad_3d,
 }
 
-// A hull before and after its last step. The hull's own pass writes both.
+// The hull simulation supplies the states at the start and end of its last step.
 struct HullStep {
     before: RigidState_3d,
     after: RigidState_3d,
 }
 
-// All ships share the same joints, ropes and order.
+// Use one set of joints, ropes and passes for every ship.
 @group(0) @binding(0) var<uniform> rig: Rig;
 @group(0) @binding(1) var<storage, read_write> spars: array<Spar>;
 @group(0) @binding(2) var<storage, read> joints: array<RiggingJoint>;
@@ -55,7 +54,7 @@ struct HullStep {
 @group(0) @binding(4) var<storage, read> passes: array<RiggingPass>;
 @group(0) @binding(5) var<storage, read_write> hull_loads: array<RigidLoad_3d>;
 
-// For drawing or sound only. Ignore the tensions if `rig_missing` is not zero.
+// Use tensions only for drawing or sound. Discard them when `rig_missing` is nonzero.
 @group(0) @binding(6) var<storage, read_write> rope_tensions: array<f32>;
 @group(0) @binding(7) var<storage, read_write> rig_missing: atomic<u32>;
 @group(0) @binding(8) var<storage, read> hulls: array<HullStep>;
@@ -95,11 +94,11 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         }
     }
 
-    // Every step ends with a barrier, so all invocations can now read the result.
+    // The barrier at the end of each step makes the final state visible to every invocation.
     let steps = f32(step_count);
     let total = rigging_total_load(RigidLoad_3d(load.force / steps, load.torque / steps), ctx);
 
-    // Keep the old state if the memory was too small for the bodies or for the sum.
+    // Update the saved state only if scratch space held both the bodies and the load sum.
     let missing = scratch_max_missing(ctx);
     if rigging_ok(rigging) && missing == 0u {
         for (var body = ctx.index; body < rigging_count(rigging); body += WORKGROUP_SIZE) {

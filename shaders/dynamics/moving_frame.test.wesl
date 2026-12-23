@@ -1,5 +1,5 @@
-// Tests compare motion in the frame with values worked out by hand or with the same motion
-// as seen from outside.
+// Check motion relative to the carrier against hand calculations or a separate simulation in
+// scene coordinates.
 
 import gale_physics::dynamics::moving_frame::{
     MovingFrame_3d,
@@ -20,19 +20,20 @@ import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_from_rotation_vec
 
 const upright = vec4f(0.0, 0.0, 0.0, 1.0);
 
-// A quarter turn about z maps the carrier's x axis to the scene's y axis and its y axis to −x.
+// After a quarter turn about z, the carrier's x axis points along scene y and its y axis along
+// −x.
 const quarter = vec4f(0.0, 0.0, 0.70710678, 0.70710678);
 
-// This 2 kg body has moments of inertia of 1, 4 and 2 kg m² about its x, y and z axes.
+// The 2 kg body's moments of inertia about x, y and z are 1, 4 and 2 kg m² respectively.
 const uneven = RigidBody_3d(vec3f(1.0, 0.25, 0.5), 0.5);
 
-// The velocity changes by (1, 0, 0) in 0.5 s, which is an acceleration of (2, 0, 0). Gravity
-// minus that is (-2, -10, 0) in the scene. At the end, the carrier is turned by half a turn
-// about z, which reverses x and y, so on board this is (2, 10, 0).
+// A velocity change of (1, 0, 0) over 0.5 s gives acceleration (2, 0, 0). Subtracting it from
+// gravity gives (-2, -10, 0) in scene coordinates. The final half turn about z reverses x and y,
+// giving (2, 10, 0) on board.
 //
-// At the start, the carrier's x axis points along the scene's y axis, so the spin (0, 3, 0) is
-// (3, 0, 0) on board. The spin (0, 4, 2) at the end is (0, -4, 2) on board. It has changed by
-// (-3, -4, 2) in 0.5 s.
+// Initially the carrier's x axis points along scene y, so spin (0, 3, 0) becomes (3, 0, 0) on
+// board. The final spin (0, 4, 2) becomes (0, -4, 2). The change on board is (-3, -4, 2) over 0.5
+// s.
 @expects(vec3(true))
 fn test_moving_frame_from_states() -> vec3<bool> {
     let half = vec4f(0.0, 0.0, 1.0, 0.0);
@@ -46,11 +47,11 @@ fn test_moving_frame_from_states() -> vec3<bool> {
     );
 }
 
-// At (1, 0, 0) with velocity (0, 0, 2):
-// - gravity gives (0, -10, 0);
-// - a change of spin of (0, 0, 3) gives -(0, 0, 3) × (1, 0, 0) = (0, -3, 0);
-// - the spin (0, 2, 0) throws the point outwards by 2² × 1 = 4 along x;
-// - moving gives -2 (0, 2, 0) × (0, 0, 2) = (-8, 0, 0).
+// At position (1, 0, 0) and velocity (0, 0, 2), add four contributions to acceleration.
+// - Gravity contributes (0, -10, 0).
+// - A spin rate of (0, 0, 3) contributes -(0, 0, 3) × (1, 0, 0) = (0, -3, 0).
+// - Spin (0, 2, 0) gives an outward acceleration of 2² × 1 = 4 along x.
+// - Motion in the rotating frame adds -2 (0, 2, 0) × (0, 0, 2) = (-8, 0, 0).
 @expects(true)
 fn test_moving_frame_acceleration() -> bool {
     let frame = MovingFrame_3d(vec3f(0.0, -10.0, 0.0), vec3f(0.0, 2.0, 0.0), vec3f(0.0, 0.0, 3.0));
@@ -58,11 +59,10 @@ fn test_moving_frame_acceleration() -> bool {
     return approx_eq_abs_vec3f(acceleration, vec3f(-4.0, -13.0, 0.0), 1e-5);
 }
 
-// A body that rests in the scene circles backwards when seen from a carrier that turns at
-// 5 rad/s about y. After 5 s the carrier has turned by 25 radians, almost four times round. From
-// (2, 0.5, 0), the body is then at (2 cos(25), 0.5, 2 sin(25)) = (1.982406, 0.5, -0.264704). It
-// must not drift towards the axis or away from it. Its orientation has turned back by the same
-// angle, which takes its x axis to (cos(25), 0, sin(25)).
+// The carrier turns about y at 5 rad/s. In 5 s it turns 25 radians, almost four revolutions. A
+// body stationary in the scene appears to circle backwards at constant radius. Starting at (2,
+// 0.5, 0), it reaches (2 cos(25), 0.5, 2 sin(25)) = (1.982406, 0.5, -0.264704). Its orientation
+// turns back through the same angle, taking its x axis to (cos(25), 0, sin(25)).
 @expects(vec4(true))
 fn test_moving_frame_leaves_a_resting_body_behind() -> vec4<bool> {
     let frame = MovingFrame_3d(vec3f(0.0), vec3f(0.0, 5.0, 0.0), vec3f(0.0));
@@ -73,21 +73,21 @@ fn test_moving_frame_leaves_a_resting_body_behind() -> vec4<bool> {
     return vec4(
         approx_eq_abs_vec3f(state.pose.position, vec3f(1.982406, 0.5, -0.264704), 1e-3),
         approx_eq_abs_vec3f(quat_rotate(state.pose.orientation, vec3f(1.0, 0.0, 0.0)), vec3f(0.991203, 0.0, -0.132352), 1e-3),
-        // The body circles at 5 rad/s, so its speed is 5 times its position turned by 90°.
+        // At 5 rad/s, rotate the radius in the xz plane by 90° and multiply by 5 to get velocity.
         approx_eq_abs_vec3f(state.velocity, vec3f(1.323520, 0.0, 9.912028), 5e-3),
         approx_eq_abs_vec3f(state.spin, vec3f(0.0, -5.0, 0.0), 1e-3),
     );
 }
 
 struct Seen {
-    // The body in the frame.
+    // State simulated directly in the moving frame.
     inside: RigidState_3d,
-    // The same body in the scene, seen from the carrier.
+    // State simulated in scene coordinates and then viewed from the carrier.
     outside: RigidState_3d,
 }
 
-// Moves a carrier with changing velocity and spin, and a tumbling body that is pushed. Both
-// move in the scene. A second copy of the body moves in the frame only.
+// In the scene, change the carrier's velocity and spin while pushing a tumbling body. Simulate
+// another copy of the body entirely in the carrier's frame.
 fn compare(steps: u32, substeps: u32) -> Seen {
     let carrier_body = RigidBody_3d(1.0 / vec3f(40.0, 50.0, 60.0), 0.01);
     let carrier_load = RigidLoad_3d(vec3f(150.0, -80.0, 60.0), vec3f(20.0, -15.0, 25.0));
@@ -103,7 +103,7 @@ fn compare(steps: u32, substeps: u32) -> Seen {
         carrier = rigid_step_3d(carrier, carrier_body, carrier_load, gravity, dt);
         let frame = moving_frame_3d(before, carrier, gravity, dt);
         for (var j = 0u; j < substeps; j++) {
-            // The load has a fixed direction in the scene, so turn it into the frame.
+            // Rotate the load into the frame each time to keep its direction fixed in the scene.
             let push = vec3f(4.0, 0.0, -2.0);
             let twist = vec3f(0.0, 6.0, 0.0);
             body = rigid_step_3d(body, uneven, RigidLoad_3d(push, twist), gravity, short);
@@ -115,7 +115,7 @@ fn compare(steps: u32, substeps: u32) -> Seen {
     return Seen(inside, seen_from(carrier, body));
 }
 
-// Returns a body's state relative to a carrier and along its axes.
+// Converts the body's state to motion relative to the carrier, in the carrier's axes.
 fn seen_from(carrier: RigidState_3d, body: RigidState_3d) -> RigidState_3d {
     let to_own = quat_conjugate(carrier.pose.orientation);
     let offset = body.pose.position - carrier.pose.position;
@@ -140,22 +140,22 @@ fn agrees(seen: Seen, tolerance: f32) -> vec4<bool> {
     );
 }
 
-// Over 1 s the body moves by metres and turns by more than 2 radians in both views. They must
-// agree closely. The same comparison in double precision differs by 0.00013.
+// In 1 s the body travels metres and turns more than 2 radians. The two views should agree
+// closely. In double precision they differ by 0.00013.
 @expects(vec4(true))
 fn test_moving_frame_matches_the_view_from_outside() -> vec4<bool> {
     return agrees(compare(480u, 1u), 0.001);
 }
 
-// Four short steps share the motion of one step of the carrier. The frame keeps its gravity and
-// spin meanwhile, although the carrier turns. In double precision this differs by 0.0065.
+// Reuse one carrier step for four shorter body steps. The frame keeps the same gravity and spin
+// as the carrier turns. In double precision the two views then differ by 0.0065.
 @expects(vec4(true))
 fn test_moving_frame_with_substeps() -> vec4<bool> {
     return agrees(compare(480u, 4u), 0.01);
 }
 
-// An immovable body rides along whatever the frame does. It keeps its velocity and spin
-// relative to the frame.
+// An immovable body follows the carrier while keeping its velocity and spin relative to the
+// frame.
 @expects(vec3(true))
 fn test_moving_frame_carries_immovable_bodies() -> vec3<bool> {
     let frame = MovingFrame_3d(vec3f(3.0, -9.0, 2.0), vec3f(0.5, 1.0, -0.7), vec3f(0.4, 0.2, 0.1));
@@ -165,15 +165,15 @@ fn test_moving_frame_carries_immovable_bodies() -> vec3<bool> {
     return vec3(
         approx_eq_abs_vec3f(next.pose.position, vec3f(1.5, 2.0, 3.0), 1e-6),
         all(next.velocity == start.velocity) && all(next.spin == start.spin),
-        // From a quarter turn, another 0.25 radians takes the x axis to (-sin(0.25), cos(0.25)).
+        // After a quarter turn plus 0.25 radians the x axis is at (-sin(0.25), cos(0.25)).
         approx_eq_abs_vec3f(quat_rotate(next.pose.orientation, vec3f(1.0, 0.0, 0.0)), vec3f(-0.247404, 0.968912, 0.0), 1e-6),
     );
 }
 
-// The 2 kg body sits at (3, 0, 0). The spin (0, 2, 0) throws it outwards by 2² × 3 = 12 along x.
-// A change of spin of (0, 0, 5) leaves it behind by 5 × 3 = 15 along −y, and gravity adds 10. It
-// pushes with 2 (12, -25, 0) = (24, -50, 0) N. About the origin this gives 3 × -50 = -150 N m
-// about z. Turning the body faster adds -2 kg m² × 5 = -10 N m.
+// At (3, 0, 0), spin (0, 2, 0) gives the 2 kg body an outward acceleration of 2² × 3 = 12 along
+// x. Changing spin by (0, 0, 5) per second adds 5 × 3 = 15 along −y and gravity adds another 10.
+// The force is 2 (12, -25, 0) = (24, -50, 0) N. About the origin this gives 3 × -50 = -150 N m
+// around z. Increasing the spin adds -2 kg m² × 5 = -10 N m.
 @expects(vec2(true))
 fn test_moving_frame_rigid_load() -> vec2<bool> {
     let frame = MovingFrame_3d(vec3f(0.0, -10.0, 0.0), vec3f(0.0, 2.0, 0.0), vec3f(0.0, 0.0, 5.0));
@@ -187,10 +187,10 @@ fn test_moving_frame_rigid_load() -> vec2<bool> {
     );
 }
 
-// A body that is not aligned with the spin pulls on the frame even at the origin. With the spin
-// w = (1, 2, 0) and momentum h = (1 × 1, 4 × 2, 0) = (1, 8, 0) along its own axes, that is
-// -(w × h) = -(1 × 8 - 2 × 1) = -6 N m about z. A quarter turn about z leaves this direction
-// alone, so give the frame's spin turned by the same: (1, 2, 0) becomes (-2, 1, 0).
+// Even at the origin the body exerts torque when its spin and angular momentum point in different
+// directions. In body axes, w = (1, 2, 0) and h = (1 × 1, 4 × 2, 0) = (1, 8, 0). The reaction
+// about z is -(w × h) = -(1 × 8 - 2 × 1) = -6 N m. A quarter turn about z preserves that
+// direction and takes the spin from (1, 2, 0) to (-2, 1, 0) in frame axes.
 @expects(true)
 fn test_moving_frame_rigid_load_of_a_tilted_body() -> bool {
     let frame = MovingFrame_3d(vec3f(0.0), vec3f(-2.0, 1.0, 0.0), vec3f(0.0));

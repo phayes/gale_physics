@@ -1,4 +1,4 @@
-// Swing doors on posts that can also move. Report how far each door is open.
+// Simulate swinging doors on movable posts and report each door's opening angle.
 
 import gale_physics::constraints::joint::{
     JointEnd_3d,
@@ -42,7 +42,7 @@ fn step_doors(@builtin(global_invocation_id) id: vec3u) {
     var post = rigid_step_3d(doorways[id.x].post, post_body, RigidLoad_3d(), vec3f(0.0), dt);
     var door = rigid_step_3d(doorways[id.x].door, door_body, draught, vec3f(0.0), dt);
 
-    // Turn the door and the post until the hinge is straight and within its limits.
+    // Turn both the door and post to align the hinge and enforce its limits.
     let twist = joint_twist_3d(
         JointEnd_3d(post.pose, post_body, post_point),
         JointEnd_3d(door.pose, door_body, door_point),
@@ -52,7 +52,7 @@ fn step_doors(@builtin(global_invocation_id) id: vec3u) {
     post = rigid_shift_3d(post, post_body, RigidLoad_3d(vec3f(0.0), twist), dt);
     door = rigid_shift_3d(door, door_body, RigidLoad_3d(vec3f(0.0), -twist), dt);
 
-    // Close the gap between them.
+    // Bring the two hinge attachment points together.
     let push = joint_push_3d(
         JointEnd_3d(post.pose, post_body, post_point),
         JointEnd_3d(door.pose, door_body, door_point),

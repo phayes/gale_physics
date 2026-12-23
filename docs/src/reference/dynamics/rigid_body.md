@@ -390,16 +390,15 @@ public fn rigid_inverse_mass_along_3d(
 ) -> f32
 ```
 
-Returns the effective inverse mass for a combined push and twist. It measures how
-readily the body moves in the direction of `load`.
+Returns the effective inverse mass for a combined push and twist. This measures how readily
+the body moves under `load`. Express the load in scene axes. Doubling it quadruples the result
+because the result scales with the square of the load.
 
-Use it when one constraint acts on several points of the same body, such as a rope that
-runs over two of its pulleys. Add up `rigid_force_at_3d(offset, gradient)` over the
-points and pass the total. Use the result as `weight_sum` in
-`gale_physics::solvers::xpbd`, adding the results of all bodies. For a single point,
-`rigid_inverse_mass_at_3d` gives the same value.
-
-Give `load` along the scene's axes. The result scales with the square of its size.
+Use this when one constraint acts at several points on a body, such as a rope passing over two
+pulleys on the same body. Sum `rigid_force_at_3d(offset, gradient)` over those points and pass
+the combined load. Add the results for all bodies to get `weight_sum` for
+`gale_physics::solvers::xpbd`. For one point, `rigid_inverse_mass_at_3d` gives the same
+result.
 
 ### `rigid_shift_3d`
 
@@ -413,27 +412,22 @@ public fn rigid_shift_3d(
 ) -> RigidState_3d
 ```
 
-Returns the state after a push and a twist correct the body's pose during a step. The
-velocity and spin change to match.
+Returns the body's corrected pose, velocity and spin after a push and a twist. Use this when
+several constraints act in sequence. It replaces `rigid_push_3d`, `rigid_turn_3d` and
+`rigid_correct_3d` without requiring you to keep the predicted pose.
 
-Use this in place of `rigid_push_3d`, `rigid_turn_3d` and `rigid_correct_3d` when
-many constraints correct a body one after another. You then don't need to keep the
-predicted pose.
+- Express `correction` in scene axes. Its `force` is a push in mass times length. Its `torque`
+  is a twist in mass times length squared. Use `rigid_force_at_3d` for a push at a point.
+- Give the step length `dt` in seconds. It must be positive.
 
-- Give `correction` along the scene's axes. Its `force` is a push in mass times length
-  and its `torque` a twist in mass times length squared. For a push at a point, use
-  `rigid_force_at_3d`.
-- `dt` is the length of the step in seconds and must be positive.
+Velocity changes by `inverse_mass * force / dt`. Spin changes by the inverse inertia applied
+to `torque`, divided by `dt`. As in `rigid_turn_3d`, large turns are reduced for the pose. The
+spin still gets the full change.
 
-The velocity changes by `inverse_mass * force / dt`, and the spin by the inverse inertia
-applied to `torque`, divided by `dt`. Opposite corrections at the same point of two
-bodies therefore keep their total momentum. Their angular momentum can change, because
-the spin doesn't follow the body's axes as the correction turns them. The error grows with
-the size of the correction, with the spin and with the difference between the body's
+Equal and opposite corrections at the same point preserve the two bodies' total linear
+momentum. Angular momentum can change because the spin doesn't follow the body's axes as they
+turn. The error grows with larger corrections, faster spin and greater differences between
 moments of inertia. Shorter steps reduce it.
-
-The pose turns as in `rigid_turn_3d`, which reduces large turns, but the spin changes by
-the full amount.
 
 ### `rigid_correct_3d`
 

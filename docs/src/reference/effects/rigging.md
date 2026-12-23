@@ -4,13 +4,12 @@
 
 [Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/rigging.wesl)
 
-Simulate a structure of stiff parts held together by joints and taut ropes, with one
-workgroup per structure. Examples are a ship's masts and yards, a crane or a suspension
-bridge.
+Simulate rigid bodies connected by joints and taut ropes. Use one workgroup per structure,
+such as a ship's masts and yards, a crane or a suspension bridge.
 
-The parts are rigid bodies. The workgroup keeps them in scratch memory, while joints and
-ropes stay in your own buffers. The structure stands on a frame, such as a hull or the
-ground. It can stand still or move, and you get back the load that the structure puts on it.
+The structure attaches to a frame, such as the ground or a moving hull. You can use the force
+and torque the structure exerts on the frame to update the hull's motion. The workgroup
+borrows `workgroup::scratch` for the bodies. Keep joints and ropes in your own buffers.
 
 ```wesl
 import gale_physics::dynamics::moving_frame::MovingFrame_3d;
@@ -54,52 +53,48 @@ fn step_rigging(rigging: Rigging, frame: MovingFrame_3d, dt: f32, ctx: Workgroup
 
 ### Simulate a structure
 
-1. Call `rigging_begin`. Pass every body to `rigging_store`, then call
-   `workgroupBarrier()`.
-2. Take several steps as in the example. Add up the loads that they return.
-3. Divide the sum by the number of steps and pass it to `rigging_total_load`. This gives
-   the average load on the frame, the same in every invocation.
-4. Read each body with `rigging_load`, write your buffers and call `rigging_end`.
+Start with the joints closed and within their limits. Avoid large initial stretches in the
+ropes. Correcting a large error in one step can send bodies flying.
 
-Start with the joints closed and within their limits, and with no rope stretched far. Whatever
-is out of place is pulled back in one step, which throws the bodies about.
+1. Call `rigging_begin`, store each body with `rigging_store` and call `workgroupBarrier()`.
+2. Take several steps as above. In each invocation, add up the loads it receives.
+3. Divide each invocation's sum by the number of steps and call `rigging_total_load`. Every
+   invocation receives the same average load on the frame.
+4. Read each body with `rigging_load`, write the results to your buffers and call
+   `rigging_end`.
 
-Only one invocation may store or move a given body between two barriers. The example
-shares the work out evenly. After any `workgroupBarrier()`, every invocation can read any
-body until the next change.
+Between barriers, only one invocation may store or move a given body. The example divides the
+bodies evenly among invocations. After `workgroupBarrier()`, all invocations can read any body
+until the next change.
 
 ### Work out the order
 
-Two joints or ropes that hold the same body can't correct it at the same time. Before the
-simulation starts, sort them into passes in which each body appears only once:
+A pass is a group of ropes and joints you can solve together. If two share a body, one
+correction can overwrite the other and make the structure shake or drift. No function checks
+for this conflict. Arrange the passes before the simulation starts.
 
-1. Take the ropes and joints one at a time. Start with those on the busiest bodies.
-2. Put each in the first pass that has none of its bodies yet. If there is none, add a
-   pass. The frame doesn't count: any number of ropes in a pass can end on it.
-3. Write the ropes and joints to their buffers pass by pass. For each pass, write a
-   `RiggingPass` that says which part of each buffer it uses.
+1. Start with the ropes attached to the busiest bodies, those with the most connections.
+2. Put each rope in the first pass that uses none of its bodies. Add a pass if necessary. The
+   frame is exempt, so any number of ropes in a pass may end there.
+3. Repeat for joints in separate passes after the ropes. Write each buffer in pass order. Use
+   a `RiggingPass` to identify each pass's range in both buffers.
 
-Put the joints in passes after the ropes. What is corrected last fits best, and a gap in a
-joint shows more than a stretched rope. The number of passes is at least the number of
-joints and ropes on the busiest body. The order affects the result slightly, but the size of
-the workgroup only affects rounding.
-
-If two members of a pass share a body, one correction can overwrite the other, and the
-structure shakes or drifts. No function checks this. The example `examples/build_rigging.rs`
-in Gale's repository sorts a ship's mast and lays out its buffers.
+Later corrections fit best. Solving joints last helps hide gaps, which are easier to see than
+rope stretch. You need at least as many passes as there are joints and ropes on the busiest
+body. Pass order changes the result slightly. Workgroup size affects only rounding. See
+`examples/build_rigging.rs` for the ordering and buffer layout of a ship's mast.
 
 ### Choose the step
 
-Start with 480 steps per second. Each step solves every joint and rope once, so a load
-travels only partway through the structure. This leaves small gaps in the joints. They grow
-with the load and with how suddenly it comes. Halving the step reduces them to between a half
-and a quarter.
+Start at 480 steps per second. Each step corrects every joint and rope once, so a load travels
+only partway through the structure. Heavier or more sudden loads leave wider gaps at joints.
+Halving the step reduces gaps to between a quarter and a half of their previous size.
 
-This table shows a ship's fore mast: three sections and four yards from 49 kg to 6 tonnes,
-with 61 ropes and a springy foot. A wind of 100 N/m² pushes its four sails with 51 kN in
-total. The damping is that of the example above. The gaps are the widest in 20 seconds.
+The table gives the widest joint gap over 20 seconds on a ship's fore mast. Its three sections
+and four yards range from 49 kg to 6 tonnes. It has 61 ropes and a springy foot. Wind pressure
+of 100 N/m² on four sails gives a total force of 51 kN. Damping matches the example above.
 
-| Steps per second | The wind builds up over 5 s | The wind hits at full strength |
+| Steps per second | Wind builds over 5 s | Wind hits at full strength |
 |---|---|---|
 | 240 | 5.5 mm | 17.7 mm |
 | 480 | 2.7 mm | 8.5 mm |
@@ -107,58 +102,61 @@ total. The damping is that of the example above. The gaps are the widest in 20 s
 
 ### Stand on something that moves
 
-Measure all poses from a point on the frame and along its axes. For a hull, use its centre
-of mass. Work out the frame's motion with
-`gale_physics::dynamics::moving_frame::moving_frame_3d` from the hull's last step. The load
-you get back is also along these axes and about this point. Turn it into the scene with the
-hull's orientation and add it to the hull's other loads in its next step.
+Measure poses from one point on the frame, along its axes. For a hull, use its centre of mass.
+Pass the hull's last step to `gale_physics::dynamics::moving_frame::moving_frame_3d`. The
+returned loads use the same axes, with torque about the chosen point. Rotate the loads into
+scene coordinates using the hull's orientation and add them to its other loads for the next
+hull step.
 
-Use the average load over several steps. The load of a single step also contains rounding
-noise, which grows with the mass of the bodies, their distance from the origin and the number
-of steps per second. For the mast above, it can reach 2 kN of a load of 96 kN.
+Average loads over several steps. Rounding noise in a single step grows with body mass,
+distance from the origin and steps per second. For this mast it can reach 2 kN out of 96 kN.
 
-The load contains the structure's weight and its resistance to being moved. The hull thus
-feels it one step late. This is stable while the structure is light. If its mass comes near
-the hull's, or its moment of inertia about the hull's centre comes near the hull's own, the
-two throw each other about with growing force. To avoid this, or if the hull's mass already
-includes the structure:
+The hull feels the structure's weight and resistance to motion one step late. This is stable
+for a light structure. If its mass approaches the hull's mass, or its moment of inertia about
+the hull's centre approaches the hull's own, each can drive the other into increasingly
+violent motion.
 
-1. Give the hull the mass and moments of inertia of the whole, structure included. Measure
-   all poses from the centre of mass of the whole.
-2. For each body, subtract
-   `gale_physics::dynamics::moving_frame::moving_frame_rigid_load_3d` from the load. Only
-   what the structure does beyond riding along then acts on the hull.
+To avoid this instability, or if the hull's mass already includes the structure, follow these
+steps.
+
+1. Give the hull the combined mass and moments of inertia. Measure every pose from the
+   combined centre of mass.
+2. For each body, subtract `gale_physics::dynamics::moving_frame::moving_frame_rigid_load_3d`
+   from the load. Apply only the difference to the hull.
 
 ### Calm the structure
 
-`RiggingDamping` slows all motion relative to the frame, as air would. A rate of 0.5 per
-second takes away most of a swing within 5 seconds. Use some `spin` damping even if swinging
-is welcome: a long spar held on its own axis can spin about its length, and no joint or rope
-stops it. The frame doesn't feel this damping.
+Use `RiggingDamping` to slow motion relative to the frame, much like air resistance. A rate of
+0.5 per second removes most of a swing within 5 seconds. Even if you want the swing, use some
+`spin` damping. A long spar held along its axis can spin around it without any joint or rope
+slowing it down. The frame feels no load from damping.
 
 ### Rules for calling
 
-`rigging_begin`, `rigging_total_load` and `rigging_end` are collective. Every invocation in
-the workgroup must call them in the same order, with the same arguments apart from its own
-`ctx` and its own part of the load. The same goes for the barriers between passes. Chrome
-refuses a shader unless it can see that all invocations take the same number of steps and
-passes. Use constants, or have every invocation read the same place in a uniform buffer or a
-read-only storage buffer. A `read_write` storage buffer doesn't work.
+Every invocation in the workgroup must call `rigging_begin`, `rigging_total_load` and
+`rigging_end` in the same order. Arguments must match except for each invocation's `ctx` and
+share of the load. All invocations must also reach the barriers between passes in the same
+order.
 
-The other functions are ordinary calls. They do nothing if the memory could not be reserved.
+Chrome must be able to verify that every invocation takes the same number of steps and passes.
+Use constants or read the counts from the same location in a uniform or read-only storage
+buffer. A `read_write` storage buffer won't work.
+
+Individual invocations can call the other functions independently. They have no effect if the
+reservation fails.
 
 ### Memory
 
-A structure needs 17 words of `workgroup::scratch` per body. `rigging_total_load` borrows 4
-more per invocation while it runs. A ship with 27 bodies takes 459 words, and 256 more in a
-workgroup of 64. That is 2.9 KB of the 16 KB that WebGPU guarantees. Set the scratch size when
-you create the pipeline, because the default of 4 words per invocation is often too small.
+`rigging_begin` takes 17 words of `workgroup::scratch` per body. While `rigging_total_load`
+runs it needs 4 extra words per invocation. For a ship with 27 bodies and a workgroup of 64, allow 459 words
+plus 256 for the sum. That's 2.9 KB of the 16 KB WebGPU guarantees. Set the size when creating
+the pipeline. The default of 4 words per invocation is often too small.
 
-If the bodies don't fit, `rigging_ok` is false. The sum can also run out of memory when the
-bodies fit. Check that `workgroup::scratch::scratch_max_missing` is zero before you use the
-results or write them to your buffers. It covers both.
+Check `rigging_ok` to see whether the bodies fit. Even if they fit, the sum can run out of
+memory. Before using results or writing them to buffers, also check that
+`workgroup::scratch::scratch_max_missing` is zero. It reports shortages from either operation.
 
-These functions need the WGSL language feature `unrestricted_pointer_parameters`.
+These functions require the WGSL language feature `unrestricted_pointer_parameters`.
 
 ## Constants
 
@@ -168,8 +166,8 @@ These functions need the WGSL language feature `unrestricted_pointer_parameters`
 public const rigging_frame: u32 = 4294967295u;
 ```
 
-Use this in place of a body's number for a joint or rope that ends on the frame. Give its
-point in the frame's coordinates.
+Use this body index to attach a joint or rope directly to the frame. Express the attachment
+point in frame coordinates.
 
 ## Structs
 
@@ -181,10 +179,9 @@ public struct Rigging {
 }
 ```
 
-A structure held in scratch memory. Create it with `rigging_begin`.
+A structure whose bodies share scratch memory. Call `rigging_begin` to create it.
 
-- `allocation` The scratch memory that holds the bodies. Its length is zero if the structure could
-  not be created.
+- `allocation` Scratch space for the bodies. A length of zero means the reservation failed.
 
 ### `RiggingJoint`
 
@@ -198,17 +195,17 @@ public struct RiggingJoint {
 }
 ```
 
-A joint between two bodies, or between a body and the frame. Takes 96 bytes in a buffer.
+Connects two bodies or one body and the frame. Each joint uses 96 bytes in a buffer.
 
-- `a_point` Where the joint is on body `a`, from its centre of mass along its own axes.
+- `a_point` Offset from the centre of mass of `a` to the joint, in `a`'s axes.
 
-- `a` Number of body `a`, or `rigging_frame`.
+- `a` Body index for the first end, or `rigging_frame`.
 
-- `b_point` Where the joint is on body `b`, from its centre of mass along its own axes.
+- `b_point` Offset from the centre of mass of `b` to the joint, in `b`'s axes.
 
-- `b` Number of body `b`, or `rigging_frame`. Must differ from `a`.
+- `b` Body index for the second end, or `rigging_frame`. Must differ from `a`.
 
-- `settings` What the joint holds.
+- `settings` Resting orientation, limits and flexibility of the joint.
 
 ### `RiggingPoint`
 
@@ -219,11 +216,11 @@ public struct RiggingPoint {
 }
 ```
 
-One point on a rope's path. Takes 16 bytes in a buffer.
+A rope end or pulley. Each point uses 16 bytes in a buffer.
 
-- `point` Where the rope touches the body, from its centre of mass along its own axes.
+- `point` Offset from the body's centre of mass to the rope contact, in the body's axes.
 
-- `body` Number of the body, or `rigging_frame`.
+- `body` Index of the supporting body, or `rigging_frame`.
 
 ### `RiggingTether`
 
@@ -236,17 +233,16 @@ public struct RiggingTether {
 }
 ```
 
-A rope that pulls when taut. Takes 96 bytes in a buffer.
+A rope that pulls only when taut. Each rope uses 96 bytes in a buffer.
 
-- `points` The first end, up to three pulleys and the last end, in order. A body may appear more
-  than once. See `gale_physics::constraints::tether` for longer paths.
+- `points` List the first end, up to three pulleys and the last end in order. The rope can visit a
+  body more than once. For longer paths see `gale_physics::constraints::tether`.
 
-- `count` How many of the points are used, from 2 to 5. With zero, the rope does nothing. Use
-  that to cut a rope.
+- `count` Number of points in use, from 2 to 5. Set it to zero to cut the rope and stop it pulling.
 
-- `rest_length` The longest path that leaves the rope slack, in length units.
+- `rest_length` Maximum path length in length units before the rope starts to pull.
 
-- `compliance` How far the rope stretches per unit of force.
+- `compliance` Distance the rope stretches for each unit of tension.
 
 ### `RiggingPass`
 
@@ -259,16 +255,16 @@ public struct RiggingPass {
 }
 ```
 
-Joints and ropes that can be solved at the same time, because no two of them hold the same
-body. Takes 16 bytes in a buffer. See the module introduction for how to build the list.
+A group of ropes and joints to solve in parallel. No two may share a body. Each pass uses 16
+bytes in a buffer. See the module introduction for how to group them.
 
-- `first_tether` Position of the pass's first rope in the buffer of ropes.
+- `first_tether` Index of the first rope in this pass in the rope buffer.
 
-- `tether_count` Number of ropes in the pass. Zero is allowed.
+- `tether_count` Rope count for this pass, which may be zero.
 
-- `first_joint` Position of the pass's first joint in the buffer of joints.
+- `first_joint` Index of the first joint in this pass in the joint buffer.
 
-- `joint_count` Number of joints in the pass. Zero is allowed.
+- `joint_count` Joint count for this pass, which may be zero.
 
 ### `RiggingDamping`
 
@@ -279,12 +275,12 @@ public struct RiggingDamping {
 }
 ```
 
-How quickly motion relative to the frame fades, per second. Both rates must be nonnegative.
-At a rate `r`, free motion shrinks to about a third every `1 / r` seconds.
+Rates at which motion relative to the frame slows. Give both as nonnegative values per second.
+At rate `r`, free motion falls to about a third every `1 / r` seconds.
 
-- `velocity` Rate for the velocity.
+- `velocity` How quickly linear velocity decays.
 
-- `spin` Rate for the spin.
+- `spin` How quickly spin decays.
 
 ### `RiggingPull`
 
@@ -295,11 +291,11 @@ public struct RiggingPull {
 }
 ```
 
-What a rope did during one step.
+Tension and load from one rope during a step.
 
-- `tension` The pull along the rope as a force. Zero while it is slack.
+- `tension` Force along the rope. A slack rope gives zero.
 
-- `frame_load` The rope's load on the frame, about the frame's origin.
+- `frame_load` Force on the frame and torque about its origin.
 
 ## Functions
 
@@ -310,13 +306,13 @@ What a rope did during one step.
 public fn rigging_begin(count: u32, ctx: WorkgroupContext) -> Rigging
 ```
 
-Reserves scratch memory for `count` bodies. Collective.
+Reserves scratch space for `count` bodies across the workgroup.
 
-Every invocation must pass the same `count`, from 1 to 65536. Counts outside this range fail
-without reporting a memory shortage. Check `rigging_ok` before using results.
+Every invocation must call with the same `count` from 1 to 65536. Other counts fail without
+reporting a memory shortage. Check `rigging_ok` before using the results.
 
-Scratch memory starts with unknown contents. Store every body before the first step. Always
-call `rigging_end` when finished, even if `rigging_ok` is false.
+The initial contents are unknown. Store every body before the first step. Always finish with
+`rigging_end`, even when `rigging_ok` is false.
 
 ### `rigging_ok`
 
@@ -325,8 +321,8 @@ call `rigging_end` when finished, even if `rigging_ok` is false.
 public fn rigging_ok(rigging: Rigging) -> bool
 ```
 
-Returns whether the memory was reserved. All invocations receive the same answer, so it can
-guard a branch that contains barriers.
+Returns true if the bodies fit in scratch memory. All invocations get the same result, so you
+can use it to guard a branch containing barriers.
 
 ### `rigging_count`
 
@@ -335,7 +331,7 @@ guard a branch that contains barriers.
 public fn rigging_count(rigging: Rigging) -> u32
 ```
 
-Returns the number of bodies, or zero if the memory could not be reserved.
+Returns the number of bodies in scratch memory, or zero if the reservation failed.
 
 ### `rigging_store`
 
@@ -348,13 +344,12 @@ public fn rigging_store(
 )
 ```
 
-Sets a body's state, mass and inertia. Numbers past the last body are ignored. Give the
-pose, velocity and spin relative to the frame.
+Stores one body's state, inverse mass and inverse inertia. Express its pose, velocity and spin
+relative to the frame. Indices beyond the last body have no effect.
 
-A body with zero inverse mass and inertia rides along with the frame and counts as part
-of it. What joints and ropes put on it is added to the load on the frame. Its own weight
-and the outside forces on it are not: add those to the frame yourself. Set either both to
-zero or neither.
+Set inverse mass and inverse inertia both to zero or both to nonzero values. With both zero,
+the body rides with the frame. Its joints and ropes contribute to the frame load. Add its own
+weight and any external forces directly to the frame yourself.
 
 ### `rigging_load`
 
@@ -363,8 +358,8 @@ zero or neither.
 public fn rigging_load(rigging: Rigging, body: u32) -> RigidState_3d
 ```
 
-Returns a body's state relative to the frame. For a number past the last body, returns a
-body at rest at the frame's origin.
+Returns the body's state in frame coordinates. An index beyond the last body gives a body at
+rest at the frame's origin.
 
 ### `rigging_move`
 
@@ -379,15 +374,15 @@ public fn rigging_move(
 )
 ```
 
-Moves one body freely for `dt` seconds. Call it for every body at the start of each step,
-then call `workgroupBarrier()` before you solve joints and ropes.
+Advances one body for `dt` seconds before joints and ropes act. Call once for each body at the
+start of the step, then call `workgroupBarrier()` before solving joints and ropes. Indices
+beyond the last body have no effect.
 
-- Add up the wind and other forces on the body in `load`, along the frame's axes with the
-  torque about the body's centre of mass. Leave out weight, which `frame` provides. A body
-  with zero inverse mass ignores its load, and the frame doesn't feel it either.
-- Pass the same `frame`, `damping` and `dt` for every body. `dt` must be positive.
+Combine wind and other applied forces in `load`. Use the frame's axes and measure torque about
+the body's centre of mass. Omit weight because `frame` supplies it. A body with zero inverse
+mass ignores this load and passes none of it to the frame.
 
-Numbers past the last body are ignored.
+Use the same `frame`, `damping` and positive `dt` for every body.
 
 ### `rigging_relax_joint`
 
@@ -400,12 +395,11 @@ public fn rigging_relax_joint(
 ) -> RigidLoad_3d
 ```
 
-Pulls the bodies of a joint back together and returns the joint's load on the frame during
-this step, about the frame's origin. The load is zero if the joint doesn't end on the frame.
+Corrects a joint and returns its force on the frame and torque about the frame's origin for
+this step. A joint with neither end on the frame gives zero load.
 
-Call this once per step for every joint, in the order of the passes. In the same pass, no
-other call may use the same bodies. `dt` must be positive. A number past the last body counts
-as the frame.
+Call once per joint per step in pass order. No other call in the pass may use either body.
+Give a positive `dt` in seconds. An index beyond the last body refers to the frame.
 
 ### `rigging_relax_tether`
 
@@ -418,16 +412,14 @@ public fn rigging_relax_tether(
 ) -> RiggingPull
 ```
 
-Pulls in a rope if it is stretched. Returns its tension and its load on the frame during
-this step.
+Shortens a stretched rope and returns its tension and load on the frame for this step. A rope
+touching only one body has no effect.
 
-Call this once per step for every rope, in the order of the passes. In the same pass, no
-other call may use the same bodies. `dt` must be positive. A number past the last body counts
-as the frame. A rope that touches only one body does nothing.
+Call once per rope per step in pass order. No other call in the pass may use any of its
+bodies. Give a positive `dt` in seconds. An index beyond the last body refers to the frame.
 
-Give a rope some compliance if the bodies may be unable to make it shorter. An example is a
-block on a rope that is stretched straight between two points of the frame. With zero
-compliance, such a rope throws the block away.
+Use positive compliance if the bodies might be unable to shorten the path. A rope stretched
+straight between two frame points can throw a block on the rope far away with zero compliance.
 
 ### `rigging_total_load`
 
@@ -436,15 +428,14 @@ compliance, such a rope throws the block away.
 public fn rigging_total_load(load: RigidLoad_3d, ctx: WorkgroupContext) -> RigidLoad_3d
 ```
 
-Adds up the loads of all invocations and returns the total to each. Collective.
+Sums the workgroup's loads and returns the total to every invocation.
 
-Pass the sum of what this invocation got from `rigging_relax_joint` and
-`rigging_relax_tether`. For the average over several steps, divide that sum by the number of
-steps first. The total is what the structure puts on the frame: its weight, the outside
-forces on it and its resistance to being moved.
+Each invocation must add its loads from `rigging_relax_joint` and `rigging_relax_tether` and
+pass the sum. For an average across steps, divide by the number of steps first. The frame
+feels the structure's weight, external forces and resistance to motion.
 
-Borrows 4 words of `workgroup::scratch` per invocation. If they don't fit, the result is
-meaningless and `workgroup::scratch::scratch_max_missing` is not zero.
+This collective borrows 4 words of `workgroup::scratch` per invocation. If they don't fit,
+`workgroup::scratch::scratch_max_missing` is nonzero and the result is unusable.
 
 ### `rigging_end`
 
@@ -452,8 +443,8 @@ meaningless and `workgroup::scratch::scratch_max_missing` is not zero.
 public fn rigging_end(rigging: Rigging, ctx: WorkgroupContext)
 ```
 
-Releases the structure's scratch memory. Collective. Call it once for every
-`rigging_begin`, also when `rigging_ok` is false.
+Releases the structure's scratch space. Every invocation must call this once per
+`rigging_begin`, even when `rigging_ok` is false.
 
-First release everything you acquired from the stack end of `workgroup::scratch` after
-this structure. Otherwise its memory stays reserved.
+First release any later allocations from the stack end of `workgroup::scratch`. Otherwise the
+structure's memory stays reserved.

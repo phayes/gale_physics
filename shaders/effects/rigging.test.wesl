@@ -1,5 +1,5 @@
-// Small structures whose motion can be worked out separately. `rigging_mast.test.wesl` tests a
-// real one.
+// Check small structures against independent predictions. See `rigging_mast.test.wesl` for a full
+// ship's mast.
 
 import gale_physics::constraints::joint::JointSettings_3d;
 import gale_physics::dynamics::moving_frame::{MovingFrame_3d, moving_frame_3d, moving_frame_rigid_load_3d};
@@ -46,8 +46,8 @@ fn still(position: vec3f, orientation: vec4f) -> RigidState_3d {
     return RigidState_3d(RigidPose_3d(position, orientation), vec3f(0.0), vec3f(0.0));
 }
 
-// A mast on a springy foot, a yard that swings on it and a weight below the end of the yard.
-// Three ropes hold them. One of these passes over a pulley and touches the mast twice.
+// A mast on a springy foot carries a swinging yard with a weight hanging from its end. Three
+// ropes hold the assembly. One runs over a pulley and touches the mast twice.
 
 const small_dt = 1.0 / 240.0;
 
@@ -127,8 +127,8 @@ fn small_joint(number: u32) -> RiggingJoint {
     }
 }
 
-// Takes one step and returns this invocation's part of the load on the frame. Each pass
-// solves members that share no body: ropes 0 and 2, rope 1, joints 0 and 1, joint 2.
+// Returns this invocation's share of the frame load for one step. To avoid sharing bodies within
+// a pass, solve ropes 0 and 2 together, then rope 1, then joints 0 and 1 together, then joint 2.
 fn step_small(rigging: Rigging, frame: MovingFrame_3d, damping: RiggingDamping, ctx: WorkgroupContext) -> RigidLoad_3d {
     for (var body = ctx.index; body < rigging_count(rigging); body += WORKGROUP_SIZE) {
         rigging_move(rigging, body, small_load(body), frame, damping, small_dt);
@@ -170,10 +170,10 @@ fn is_near(state: RigidState_3d, position: vec3f, x_axis: vec3f, y_axis: vec3f, 
         && approx_eq_abs_vec3f(state.spin, spin, 0.02);
 }
 
-// A separate double-precision program simulates the same structure on a moving frame for 60
-// steps. It uses rotation matrices and solves each constraint as a general linear system. In
-// this time each rope is taut in some steps and slack in others, the hinge starts past its
-// limit, and the weight tilts past its cone. Every workgroup size must give the same result.
+// An independent double-precision simulation runs the same structure on a moving frame for 60
+// steps. It uses rotation matrices and solves a general linear system for each constraint. Each
+// rope goes taut and slack, the hinge starts beyond its limit and the weight swings past its
+// allowed cone. Every workgroup size should match this reference.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 1075u)
 fn test_rigging_matches_reference(ctx: WorkgroupContext) -> vec4<bool> {
@@ -219,8 +219,8 @@ fn test_rigging_matches_reference(ctx: WorkgroupContext) -> vec4<bool> {
     );
 }
 
-// Returns the momentum of the small structure, with the angular momentum about the origin as
-// the torque.
+// Returns the small structure's linear momentum in the force field and its angular momentum about
+// the origin in the torque field.
 fn small_momentum(rigging: Rigging) -> RigidLoad_3d {
     var sum = RigidLoad_3d();
     for (var body = 0u; body < 3u; body++) {
@@ -234,17 +234,17 @@ fn small_momentum(rigging: Rigging) -> RigidLoad_3d {
     return sum;
 }
 
-// What reaches the frame must be exactly what the bodies don't keep. In every step, the change
-// of momentum is the outside force and weight, minus the load on the frame, times the step.
-// The same holds for the angular momentum about the origin, up to a small error of the step.
+// Each step, multiply the sum of external force and weight minus the load transferred to the
+// frame by the step duration. This should equal the bodies' change in momentum. The same balance
+// holds for angular momentum about the origin up to a small step error.
 //
-// All outside forces add up to (15, 0, 34) N, and the total mass of 29 kg weighs 284.49 N. Over
-// 120 steps or half a second, the weight alone brings 142 N s.
+// External forces total (15, 0, 34) N. The 29 kg structure weighs 284.49 N, so gravity alone
+// contributes 142 N s over 120 steps, or half a second.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 1075u)
 fn test_rigging_load_balances_momentum(ctx: WorkgroupContext) -> vec4<bool> {
-    // The yard starts past its limit. Pulling it back in one step gives it a high speed, so let
-    // the structure settle before measuring.
+    // Correcting the yard's initial angle in one step sends it back from beyond its limit at high
+    // speed. Let the motion settle before measuring.
     let rigging = rigging_begin(3u, ctx);
     store_small(rigging, ctx);
     for (var step = 0u; step < 60u; step++) {
@@ -278,9 +278,9 @@ fn test_rigging_load_balances_momentum(ctx: WorkgroupContext) -> vec4<bool> {
     );
 }
 
-// The structure stands on a hull that floats in space. Nothing outside pushes, so the hull and
-// the structure must keep their total momentum while the weight swings about. The hull feels each
-// load one step late, which leaves an error of one step's load.
+// The hull floats freely in space. With no external force, the hull and structure should conserve
+// their combined momentum as the weight swings. The hull receives each load one step late, so the
+// error can include one step's load.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 1075u)
 fn test_rigging_moves_a_free_hull(ctx: WorkgroupContext) -> vec3<bool> {
@@ -296,7 +296,7 @@ fn test_rigging_moves_a_free_hull(ctx: WorkgroupContext) -> vec3<bool> {
     var before = hull;
     var largest = 0.0;
     for (var step = 0u; step < 240u; step++) {
-        // The loads of `small_load` are forces inside the hull. Take their reaction from it.
+        // The forces from `small_load` are internal. Apply their opposite reactions to the hull.
         let frame = moving_frame_3d(before, hull, vec3f(0.0), small_dt);
         var reaction = RigidLoad_3d();
         for (var body = 0u; body < 3u; body++) {
@@ -309,7 +309,7 @@ fn test_rigging_moves_a_free_hull(ctx: WorkgroupContext) -> vec3<bool> {
         let load = rigid_load_add_3d(rigging_total_load(step_small(rigging, frame, undamped, ctx), ctx), reaction);
         largest = max(largest, length(load.force));
 
-        // Turn the load into the scene.
+        // Rotate the frame load into scene coordinates.
         let turn = hull.pose.orientation;
         before = hull;
         hull = rigid_step_3d(
@@ -323,7 +323,7 @@ fn test_rigging_moves_a_free_hull(ctx: WorkgroupContext) -> vec3<bool> {
     let end = joint_momentum(rigging, hull, hull_body);
     rigging_end(rigging, ctx);
 
-    // One step's load is about 1 N s here. The momentum exchanged is far larger.
+    // One step contributes about 1 N s here, much less than the momentum exchanged.
     return vec3(
         length(end.force - start.force) < 3.0,
         length(end.torque - start.torque) < 0.03 * length(start.torque),
@@ -331,8 +331,8 @@ fn test_rigging_moves_a_free_hull(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// Returns the momentum in the scene of the hull and the structure on it. The angular momentum is
-// about the scene's origin.
+// Returns the combined momentum of the hull and structure in scene coordinates. Measure angular
+// momentum about the scene origin.
 fn joint_momentum(rigging: Rigging, hull: RigidState_3d, hull_body: RigidBody_3d) -> RigidLoad_3d {
     let turn = hull.pose.orientation;
     let own = quat_rotate(quat_conjugate(turn), hull.spin) / hull_body.inverse_inertia;
@@ -351,10 +351,9 @@ fn joint_momentum(rigging: Rigging, hull: RigidState_3d, hull_body: RigidBody_3d
     return sum;
 }
 
-// A 3 kg block is fixed to a carrier of only 1 kg, at its centre. The carrier counts the block
-// as part of itself: 4 kg, and moments of 1 + 6 = 7 kg m². It feels only what the block does
-// beyond riding along, which is nothing. A force of 8 N then gives 2 m/s², and a torque of 14 N m
-// gives 2 rad/s². After 1 s both speeds are 2.
+// Fix a 3 kg block at the centre of a 1 kg carrier. Together they have mass 4 kg and moments of
+// inertia 1 + 6 = 7 kg m². The block just rides along, so it adds no further load. A force of 8 N
+// gives 2 m/s² and a torque of 14 N m gives 2 rad/s². After 1 s both speeds reach 2.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 1041u)
 fn test_rigging_rides_on_a_light_carrier(ctx: WorkgroupContext) -> vec3<bool> {
@@ -405,13 +404,13 @@ fn test_rigging_rides_on_a_light_carrier(ctx: WorkgroupContext) -> vec3<bool> {
     );
 }
 
-// A 6 kg block hangs in the loop of a rope: from a hook through two rings on the block and up to
-// another hook. Both sides share its weight of 58.86 N, so the tension is 29.43 N. The rope goes
-// straight up on both sides. It stretches by the tension times its compliance, 0.02943 m, and
-// the block sinks by half of that. The frame carries the whole weight. The torque is zero
-// because the hooks are at equal distances on both sides.
+// Run a rope from a hook through two rings on a 6 kg block and back up to a second hook. The two
+// vertical sides share the weight of 58.86 N, giving 29.43 N tension. Multiplying by compliance
+// gives 0.02943 m of stretch. The block sinks half that distance because both sides lengthen. The
+// frame bears the full weight with zero torque because the hooks are equally spaced on opposite
+// sides.
 //
-// A second rope is cut by setting its count to zero.
+// Set the point count of a second rope to zero to cut it.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 1041u)
 fn test_rigging_loop_shares_the_weight(ctx: WorkgroupContext) -> vec4<bool> {
@@ -452,9 +451,9 @@ fn test_rigging_loop_shares_the_weight(ctx: WorkgroupContext) -> vec4<bool> {
     );
 }
 
-// A rope between two rings on the same body is stretched by 0.02 m and can't get shorter. It must
-// leave the body exactly as it is. Far from the origin, rounding of the positions would otherwise
-// give the body a fast spin. The same rope still pulls when a third point is on the frame.
+// A rope stretched by 0.02 m between two rings on one body cannot shorten and must leave the body
+// unchanged. Otherwise, rounding far from the origin could make it spin rapidly. Adding a third
+// point on the frame should let the same rope pull.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 1041u)
 fn test_rigging_rope_on_one_body(ctx: WorkgroupContext) -> vec3<bool> {
@@ -481,9 +480,9 @@ fn test_rigging_rope_on_one_body(ctx: WorkgroupContext) -> vec3<bool> {
     return vec3(pull.tension == 0.0, same_state(after, start), ctx.index != 0u || held.tension > 0.0);
 }
 
-// Body 0 is immovable and holds body 1 at (2, 0, 0) by a fixed joint. The load on it is the
-// frame's: the weight of 1 kg at a distance of 2 m gives a torque of -19.62 N m about z. The
-// same must hold with the ends of the joint swapped.
+// A fixed joint connects immovable body 0 to body 1 at (2, 0, 0). The frame receives the load on
+// body 0. A mass of 1 kg at 2 m gives -19.62 N m about z. Swapping the joint ends should give the
+// same load.
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 1058u)
 fn test_rigging_immovable_body_passes_on_its_load(ctx: WorkgroupContext) -> vec3<bool> {
@@ -522,9 +521,9 @@ fn is_load(load: RigidLoad_3d, force: vec3f, torque: vec3f) -> bool {
     return approx_eq_abs_vec3f(load.force, force, 0.05) && approx_eq_abs_vec3f(load.torque, torque, 0.1);
 }
 
-// Damping rates of 1 and 2 per second leave exp(-1) = 0.367879 of the velocity and exp(-2) =
-// 0.135335 of the spin after 1 s. The body turns about its own long axis, which no joint could
-// slow down.
+// After 1 s, damping at 1 per second leaves exp(-1) = 0.367879 of the velocity. At 2 per second
+// it leaves exp(-2) = 0.135335 of the spin. The body spins about its long axis, and
+// nothing else slows it down.
 @expects(vec2(true))
 @pipeline_override(SCRATCH_SIZE, 1041u)
 fn test_rigging_damping(ctx: WorkgroupContext) -> vec2<bool> {
@@ -547,7 +546,7 @@ fn test_rigging_damping(ctx: WorkgroupContext) -> vec2<bool> {
     );
 }
 
-// Every invocation adds its own number plus 1. With `n` invocations the sum is n (n + 1) / 2.
+// Adding 1 to each invocation index gives the integers from 1 to `n`. Their sum is n (n + 1) / 2.
 @expects(true)
 @pipeline_override(SCRATCH_SIZE, 1024u)
 fn test_rigging_total_load(ctx: WorkgroupContext) -> bool {
@@ -557,8 +556,9 @@ fn test_rigging_total_load(ctx: WorkgroupContext) -> bool {
     return all(total.force == sum * vec3f(1.0, 2.0, 0.0)) && all(total.torque == sum * vec3f(0.0, -1.0, 4.0));
 }
 
-// Surround two bodies with marked words. Stores past the last body and to the frame must change
-// nothing, and each body must come back exactly. Reading the frame gives its origin.
+// Mark the words around two bodies. Writes to the frame or beyond the last body should leave
+// everything unchanged. Both bodies should read back exactly and the frame should read as its
+// origin.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 40u)
 fn test_rigging_stays_in_its_memory(ctx: WorkgroupContext) -> vec4<bool> {
@@ -591,8 +591,8 @@ fn test_rigging_stays_in_its_memory(ctx: WorkgroupContext) -> vec4<bool> {
     _ = scratch_release(after, ctx);
     rigging_end(rigging, ctx);
 
-    // The words below the structure can only be released once the structure's are free. All
-    // 40 words must then be available again.
+    // Release the structure before the words below it. All 40 words should then be available
+    // again.
     let released = scratch_release(before, ctx);
     let everything = scratch_acquire(40u, ctx);
     let available = allocation_ok(everything);
@@ -618,9 +618,9 @@ fn same_state(a: RigidState_3d, b: RigidState_3d) -> bool {
         && all(a.velocity == b.velocity) && all(a.spin == b.spin);
 }
 
-// Bad counts fail without reporting a shortage. In 32 bits, 17 × 252645136 wraps to 16 words,
-// which would fit. A structure that doesn't fit reports the missing words: two bodies take 34
-// of the 20 words. After that, one body must still fit.
+// Reject invalid counts without signalling a shortage. In 32 bits, 17 × 252645136 wraps to 16
+// words and would appear to fit. A valid request for two bodies needs 34 words with only 20
+// available. Report the shortfall and leave room for a subsequent request for one body.
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 20u)
 fn test_rigging_reports_missing_memory(ctx: WorkgroupContext) -> vec4<bool> {
@@ -632,7 +632,7 @@ fn test_rigging_reports_missing_memory(ctx: WorkgroupContext) -> vec4<bool> {
     rigging_end(wrapped, ctx);
     let quiet = scratch_max_missing(ctx) == 0u;
 
-    // Calls on a failed structure must do nothing.
+    // Operations on the failed reservation should have no effect.
     let large = rigging_begin(2u, ctx);
     let large_ok = rigging_ok(large);
     if ctx.index == 0u {

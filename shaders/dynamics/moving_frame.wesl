@@ -1,10 +1,9 @@
-//! Simulate things carried by something that moves and turns, such as the rigging of a ship.
+//! Simulate objects relative to a moving, turning carrier, such as a ship carrying rigging.
 //!
-//! Measure positions from a point on the carrier and along its axes. This keeps the numbers
-//! small wherever the carrier travels, and anything fixed to it stays still. In return,
-//! everything on board feels the carrier's motion: loose objects are thrown back when it
-//! speeds up and outwards when it turns. A `MovingFrame_3d` holds what is needed to work
-//! that out.
+//! Choose a point on the carrier as the origin and measure positions along its axes. Coordinates
+//! stay small as the carrier travels, and fixed objects keep the same coordinates. Use
+//! `MovingFrame_3d` to account for the motion you feel on board. Loose objects slide backwards as
+//! the carrier speeds up and outwards as it turns.
 //!
 //! ```wesl
 //! import gale_physics::dynamics::moving_frame::{moving_frame_3d, moving_frame_rigid_step_3d};
@@ -24,17 +23,19 @@
 //! }
 //! ```
 //!
-//! For points, such as those of a sail, pass `moving_frame_acceleration_3d` as the
-//! acceleration of a step such as `gale_physics::dynamics::particle::particle_step_3d`. Turn
-//! the wind into the frame too: subtract the carrier's velocity at that place.
+//! For individual points, such as those on a sail, use the result of
+//! `moving_frame_acceleration_3d` as the acceleration in
+//! `gale_physics::dynamics::particle::particle_step_3d`. For wind, subtract the carrier's
+//! velocity at the point and express the difference in the carrier's axes.
 //!
 //! ### Take several steps for each step of the carrier
 //!
-//! Use the same frame for all of them. Things on board then feel the average acceleration
-//! during the carrier's step, and the spin from its start. Gravity and fixed loads keep the
-//! direction from the end of the carrier's step, so they are off by up to the angle that the
-//! carrier turns in one step. For a ship that rolls at 0.3 radians per second with 60 steps per
-//! second, that is 0.005 radians. If the carrier turns fast, give it shorter steps.
+//! Reuse the same frame for every smaller step. Each uses the carrier's average acceleration and
+//! its initial spin. Gravity and fixed loads keep their directions from the end of the carrier's
+//! step. The error can be as large as the angle the carrier turns in one step.
+//!
+//! A ship rolling at 0.3 radians per second turns 0.005 radians per step at 60 steps per second.
+//! Shorten the carrier's steps if it turns quickly.
 
 import gale_physics::dynamics::rigid_body::{
     RigidBody_3d,
@@ -51,25 +52,24 @@ import nibe_gpu::transforms::quaternion::{
     quat_rotate
 };
 
-/// How a carrier moves, as felt on board. Give all vectors along the carrier's own axes.
-/// For a carrier at rest, set `gravity` and leave the rest zero.
+/// Motion of the carrier expressed in its own axes. For a stationary carrier, set `gravity` and
+/// leave the other fields zero.
 public struct MovingFrame_3d {
-    /// Gravity minus the acceleration of the frame's origin, in length units per second
-    /// squared. In free fall it is zero. Use the direction of the carrier's axes at the end of
-    /// its step.
+    /// Gravity minus the acceleration of the frame's origin, in length units per second squared.
+    /// Use the carrier's axes at the end of its step. This vector is zero in free fall.
     gravity: vec3f,
-    /// The carrier's spin at the start of its step, in radians per second. It points along the rotation axis, as in
-    /// `gale_physics::dynamics::rigid_body::RigidState_3d`.
+    /// Spin at the start of the carrier's step, in radians per second along its rotation axis, as
+    /// in `gale_physics::dynamics::rigid_body::RigidState_3d`.
     spin: vec3f,
-    /// How fast `spin` changes, in radians per second squared.
+    /// Rate of change of `spin` in radians per second squared.
     spin_rate: vec3f,
 }
 
-/// Returns the motion felt on board a carrier that moved from `before` to `after` in `dt`
-/// seconds. The origin of the frame is the carrier's centre of mass.
+/// Returns a frame centred on the carrier's centre of mass using its states `before` and `after`
+/// one step.
 ///
-/// Give `gravity` along the scene's axes in length units per second squared. `dt` is the
-/// length of the carrier's step in seconds and must be positive.
+/// Pass `gravity` in scene coordinates, in length units per second squared. Give the carrier's
+/// step length `dt` in seconds. It must be positive.
 @must_use
 public fn moving_frame_3d(
     before: RigidState_3d,
@@ -77,7 +77,8 @@ public fn moving_frame_3d(
     gravity: vec3f,
     dt: f32,
 ) -> MovingFrame_3d {
-    // Give the spin at the start. `spin_rate` then leads to the spin at the end.
+    // Express each spin in the carrier's axes at that instant. The rate takes the initial spin to
+    // the final spin over one step.
     let start_spin = quat_rotate(quat_conjugate(before.pose.orientation), before.spin);
     let to_own = quat_conjugate(after.pose.orientation);
     return MovingFrame_3d(
@@ -87,32 +88,32 @@ public fn moving_frame_3d(
     );
 }
 
-/// Returns the acceleration of a free point as seen from the frame, in length units per
-/// second squared. Give its position and velocity relative to the frame.
+/// Returns a free point's acceleration relative to the frame, in length units per second squared.
+/// Measure both `position` and `velocity` relative to the frame.
 ///
-/// Includes gravity and everything the frame's motion adds. The part that depends on
-/// `velocity` turns the point's path sideways without changing its speed. Applied once per
-/// step, it adds a little speed: a fraction of `2 * (length(frame.spin) * dt)^2` per step.
-/// Light drag hides this. `moving_frame_rigid_step_3d` avoids it.
+/// This includes gravity and the effects of the frame's motion. The term that depends on
+/// `velocity` deflects the path sideways without changing speed. Applying it once per step adds a
+/// small fraction of speed each step, about `2 * (length(frame.spin) * dt)^2` for short steps.
+/// Light drag masks this gain. `moving_frame_rigid_step_3d` avoids it.
 @must_use
 public fn moving_frame_acceleration_3d(frame: MovingFrame_3d, position: vec3f, velocity: vec3f) -> vec3f {
     return resting_acceleration(frame, position) - 2.0 * cross(frame.spin, velocity);
 }
 
-/// Returns a body's state after `dt` seconds, with its pose, velocity and spin all relative
-/// to the frame.
+/// Returns the body's state after `dt` seconds. Measure pose, velocity and spin relative to the
+/// frame on input and output.
 ///
-/// This is `gale_physics::dynamics::rigid_body::rigid_step_3d` for a moving frame. Give
-/// `load` along the frame's axes and leave out weight, which `frame.gravity` provides. To turn
-/// a load from the scene into the frame, use the carrier's orientation in the `after` state that
-/// you gave to `moving_frame_3d`.
+/// Use this as the moving-frame version of `gale_physics::dynamics::rigid_body::rigid_step_3d`.
+/// Express `load` in the frame's axes. Leave out weight because `frame.gravity` supplies it. To
+/// convert a scene load, use the orientation from the carrier's `after` state passed to
+/// `moving_frame_3d`.
 ///
-/// - With zero inverse mass, the body ignores forces and the frame's acceleration. It keeps
-///   its velocity relative to the frame.
-/// - With zero inverse inertia, it ignores torques and keeps its spin relative to the frame.
+/// - Zero inverse mass keeps velocity relative to the frame constant. The body ignores forces and
+///   frame acceleration.
+/// - Zero inverse inertia keeps spin relative to the frame constant. The body ignores torques.
 ///
-/// `dt` must be nonnegative. The step limits of `gale_physics::dynamics::rigid_body` apply
-/// to the body's spin plus the frame's, and also to the frame's spin alone.
+/// `dt` must be nonnegative. Apply the step limits in `gale_physics::dynamics::rigid_body` to
+/// both the frame's spin and the sum of body and frame spins.
 @must_use
 public fn moving_frame_rigid_step_3d(
     state: RigidState_3d,
@@ -126,8 +127,8 @@ public fn moving_frame_rigid_step_3d(
         return rigid_step_3d(state, body, load, frame.gravity, dt);
     }
 
-    // Take the motion as seen from outside. What cannot be pushed or turned keeps its motion
-    // as seen from the frame.
+    // Include the frame's rotation only where the body can respond to forces or torques.
+    // Otherwise keep the corresponding motion relative to the frame.
     let moves = body.inverse_mass > 0.0;
     let turns = any(body.inverse_inertia > vec3f(0.0));
     var start = state;
@@ -138,13 +139,13 @@ public fn moving_frame_rigid_step_3d(
         start.spin += frame.spin;
     }
 
-    // Step along the axes that the frame has at the start. The loads are given along those at
-    // the end, so that a body at rest passes them on unchanged.
+    // Step in the starting axes. Rotate loads from the ending axes so a stationary body transmits
+    // them unchanged.
     let ahead = quat_from_rotation_vector(dt * end_spin);
     let turned_load = RigidLoad_3d(quat_rotate(ahead, load.force), quat_rotate(ahead, load.torque));
     var next = rigid_step_3d(start, body, turned_load, quat_rotate(ahead, frame.gravity), dt);
 
-    // Look at the result from the frame again, which has turned in the meantime.
+    // Convert back to the frame's new axes and subtract its motion.
     let back = quat_conjugate(ahead);
     if moves {
         next.pose.position = quat_rotate(back, next.pose.position);
@@ -157,25 +158,25 @@ public fn moving_frame_rigid_step_3d(
     return next;
 }
 
-/// Returns the load that a body fixed to the frame puts on it: its weight and its
-/// resistance to the frame's motion. The torque is about the frame's origin, and both
-/// vectors are along the frame's axes.
+/// Returns the force and torque a body would exert if fixed to the frame. These include its
+/// weight and resistance to the frame's motion. Both vectors use the frame's axes, with torque
+/// about its origin.
 ///
-/// Only the pose in `state` matters. A body with zero inverse mass and inertia has an
-/// unknown mass and gives zero.
+/// Only the pose in `state` matters. Zero inverse mass and inertia mean the mass is unknown and
+/// the result is zero.
 ///
-/// Use this when a carrier's mass already includes the things on board. Subtract this load
-/// from the one they really put on it, and only the difference acts on the carrier.
+/// If the carrier's mass already includes the bodies on board, subtract this load from each
+/// body's actual load. Apply only the difference to the carrier.
 @must_use
 public fn moving_frame_rigid_load_3d(state: RigidState_3d, body: RigidBody_3d, frame: MovingFrame_3d) -> RigidLoad_3d {
-    // The body pushes back with its mass times the acceleration it would have if it were free.
+    // The reaction force equals mass times the acceleration the body would have if released.
     var load = RigidLoad_3d();
     if body.inverse_mass > 0.0 {
         let force = resting_acceleration(frame, state.pose.position) / body.inverse_mass;
         load = rigid_force_at_3d(state.pose.position, force);
     }
 
-    // Turning the body along with the frame takes a torque. The frame feels the opposite.
+    // The frame feels the opposite of the torque needed to turn the body with it.
     if all(body.inverse_inertia > vec3f(0.0)) {
         let to_own = quat_conjugate(state.pose.orientation);
         let spin = quat_rotate(to_own, frame.spin);
@@ -186,7 +187,8 @@ public fn moving_frame_rigid_load_3d(state: RigidState_3d, body: RigidBody_3d, f
     return load;
 }
 
-// Returns the acceleration of a free point that is momentarily at rest in the frame.
+// Returns the acceleration a free point would have at this position with zero velocity relative
+// to the frame.
 fn resting_acceleration(frame: MovingFrame_3d, position: vec3f) -> vec3f {
     return frame.gravity - cross(frame.spin_rate, position) - cross(frame.spin, cross(frame.spin, position));
 }

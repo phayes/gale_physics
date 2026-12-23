@@ -1,16 +1,17 @@
-//! Hold two rigid bodies together at a point, with a ball joint, a hinge or a stiff spring.
+//! Join two rigid bodies at a point and choose how freely they can turn.
 //!
-//! A joint keeps a point of body `a` on a point of body `b`. It can also limit how far `b`
-//! tilts and turns relative to `a`. One set of `JointSettings_3d` covers every kind.
+//! A joint keeps an attachment point on body `a` together with one on body `b`. Use
+//! `JointSettings_3d` to limit how far `b` can tilt the joint axis (bend) or turn around it
+//! (twist). The angles below are in radians.
 //!
 //! | Joint | `bend_limit` | `lowest_twist`, `highest_twist` |
 //! |---|---|---|
-//! | Ball joint, turns freely | 4 | -4, 4 |
-//! | Hinge | 0 | the range of the angle, or -4 and 4 for all the way round |
-//! | Fixed, or springy with compliance | 0 | 0, 0 |
+//! | Free ball joint | 4 | -4, 4 |
+//! | Hinge | 0 | Allowed angles, or -4 and 4 for a full turn |
+//! | Fixed joint or stiff spring | 0 | 0, 0 |
 //!
-//! Each step, turn the bodies first, then push them together at the point. This hangs a door
-//! on a post that can also move:
+//! Each step, correct the angles first. Then bring the attachment points together. Here a door
+//! hangs from a post that can move too.
 //!
 //! ```wesl
 //! import gale_physics::constraints::joint::{JointEnd_3d, JointSettings_3d, joint_push_3d, joint_twist_3d};
@@ -54,25 +55,26 @@
 //! }
 //! ```
 //!
-//! For many joints and ropes on the same bodies, use `gale_physics::effects::rigging`, which
-//! does all this for you.
+//! Use `gale_physics::effects::rigging` for several joints and ropes on the same bodies.
 //!
 //! ### Make a joint springy
 //!
-//! Compliance is how far something gives per unit of load. A tall mast made of stiff sections
-//! bends a little if its fixed joints have some `bend_compliance`. It is then the angle in
-//! radians per unit of torque. For a mast section of length `L`, modulus `E` and radius `r`,
-//! a tip pushed sideways turns by about `L / (3 * E * I)` per unit of torque at its foot, with
-//! `I = pi / 4 * r^4`.
+//! Compliance measures how much a joint gives under load. A mast built from rigid sections can
+//! flex if you give its fixed joints some `bend_compliance`. This sets how many radians the joint
+//! bends per unit of torque.
 //!
-//! See `gale_physics::solvers::xpbd` for how compliance works with the step. The force in a
-//! joint is the push divided by `dt * dt`, and the torque is the twist divided by `dt * dt`.
+//! For a section of length `L`, radius `r` and elastic modulus `E` (a measure of material
+//! stiffness), use `I = pi / 4 * r^4`. A sideways push at the tip turns it by about
+//! `L / (3 * E * I)` per unit of torque at the foot.
+//!
+//! Divide the push by `dt * dt` to get the joint force. Divide the twist by `dt * dt` to get the
+//! torque. See `gale_physics::solvers::xpbd` for how step length affects compliance.
 //!
 //! ### Accuracy
 //!
-//! One correction closes the joint, but others that follow on the same bodies open it again.
-//! Shorter steps leave smaller gaps. Solve the joints after the ropes, and the joint whose gap
-//! shows most last.
+//! One correction closes the joint, but later corrections on either body can reopen it. Take
+//! shorter steps to reduce gaps. Solve ropes before joints and leave the joint with the most
+//! visible gap until last.
 
 import gale_physics::dynamics::rigid_body::{RigidBody_3d, RigidPose_3d, rigid_inverse_mass_matrix_3d};
 import nibe_gpu::linalg::matrix::positive_definite_solve_3x3;
@@ -87,66 +89,67 @@ import nibe_gpu::transforms::quaternion::{
     quat_to_rotation_vector
 };
 
-/// One side of a joint.
+/// The body and attachment point at one end of a joint.
 public struct JointEnd_3d {
-    /// The body's current pose.
+    /// Current position and orientation of the body.
     pose: RigidPose_3d,
-    /// The body's inverse mass and inertia. Set both to zero for a side that can't move.
+    /// Inverse mass and inverse inertia. Set both to zero to hold this end still.
     body: RigidBody_3d,
-    /// Where the joint is, measured from the body's centre of mass along its own axes.
+    /// Offset from the body's centre of mass to the attachment point, in the body's axes.
     point: vec3f,
 }
 
-/// What a joint holds and how firmly. Takes 64 bytes in a buffer.
+/// The joint's resting orientation, limits and flexibility. Uses 64 bytes in a buffer.
 ///
-/// The joint measures how `b` has turned relative to `a` since the resting orientation. It
-/// splits this into a twist about `axis` and a bend, which tilts the axis.
+/// The joint measures rotation from rest with body `a` as the reference. Twist turns `b` around
+/// the joint axis. Bend tilts that axis.
 public struct JointSettings_3d {
-    /// The axis that `b` twists about, as a unit vector along the own axes of `a`.
+    /// Unit vector along the twist axis, expressed in body `a`'s coordinates.
     axis: vec3f,
-    /// How far the points move apart per unit of force. Zero keeps them together.
+    /// Distance the points separate per unit of force. Use zero to keep them together.
     compliance: f32,
-    /// Orientation of `b` relative to `a` at rest, where bend and twist are zero. This is
-    /// `quat_mul(quat_conjugate(a), b)` with the orientations of both bodies at rest.
+    /// Orientation of `b` relative to `a` at zero bend and twist. For resting orientations `a`
+    /// and `b`, use `quat_mul(quat_conjugate(a), b)`.
     rest: vec4f,
-    /// How far the axis may tilt freely, in radians. Zero holds it, and 4 leaves it free.
+    /// Free tilt in radians. Use zero to prevent bending or 4 to allow any bend.
     bend_limit: f32,
-    /// Lower limit of the twist in radians, from -π to π. Use -4 for no limit.
+    /// Minimum twist in radians, from -π to π. Set to -4 to remove the lower limit.
     lowest_twist: f32,
-    /// Upper limit of the twist in radians, not below `lowest_twist`. Use 4 for no limit. If
-    /// both limits are equal, the joint holds that angle.
+    /// Maximum twist in radians. It must be at least `lowest_twist`. Set it to 4 to remove the
+    /// upper limit or to `lowest_twist` to hold a single angle.
     highest_twist: f32,
-    /// Angle in radians that the axis tilts past `bend_limit` per unit of torque. Zero stops
-    /// it at the limit.
+    /// Radians of bend beyond `bend_limit` per unit of torque. Zero stops the bend at the limit.
     bend_compliance: f32,
-    /// Angle in radians that the twist passes a limit per unit of torque. Zero stops it at the
+    /// Radians of twist beyond either limit per unit of torque. Zero stops the twist at the
     /// limit.
     twist_compliance: f32,
 }
 
-/// How far `b` has turned relative to `a` since rest.
+/// Bend and twist of `b` measured from its resting orientation relative to `a`.
 public struct JointAngles_3d {
-    /// The joint's axis on `a`, as a unit vector along the scene's axes.
+    /// Unit vector along the joint axis on `a`, in scene coordinates.
     axis: vec3f,
-    /// The tilt of the axis on `b`, along the scene's axes. The vector is the axis of the
-    /// tilt, perpendicular to `axis`, and its length is the angle in radians.
+    /// Rotation that tilts the joint axis on `b`. In scene coordinates, the vector points along
+    /// the axis of rotation, perpendicular to `axis`. Its length is the angle in radians.
     bend: vec3f,
-    /// The turn about `axis` in radians, from -π to π. Turning is right-handed.
+    /// Right-handed rotation around `axis`, in radians from -π to π.
     twist: f32,
 }
 
-/// Returns how far `b` has bent and twisted relative to `a`, given both orientations. Only
-/// `axis` and `rest` in `settings` matter. Neither may be zero.
+/// Returns the bend and twist for body orientations `a` and `b`. Only `settings.axis` and
+/// `settings.rest` are used. Both must be nonzero.
 ///
-/// Near a bend of half a turn the twist has no clear meaning and can jump.
+/// When the bend approaches half a turn, the twist becomes ambiguous and can jump.
 @must_use
 public fn joint_angles_3d(a: vec4f, b: vec4f, settings: JointSettings_3d) -> JointAngles_3d {
-    // `turn` takes the resting orientation of `b` to its current one.
+    // Compare `b` with the orientation it would have at rest given the current orientation of
+    // `a`.
     let axis = quat_rotate(a, settings.axis);
     let turn = quat_mul(b, quat_conjugate(quat_mul(a, settings.rest)));
     let along = dot(turn.xyz, axis);
 
-    // Split off the twist, which happens first. What remains is the bend.
+    // Remove the twist that precedes the bend. If the twist is ambiguous, treat the whole turn as
+    // bend.
     let size = length(vec2f(along, turn.w));
     if size < 1e-6 {
         return JointAngles_3d(axis, quat_to_rotation_vector(turn), 0.0);
@@ -156,32 +159,32 @@ public fn joint_angles_3d(a: vec4f, b: vec4f, settings: JointSettings_3d) -> Joi
     return JointAngles_3d(axis, bend, dot(quat_to_rotation_vector(twist), axis));
 }
 
-/// Returns the twist that brings the bodies back within the joint's limits. Apply it to `a`
-/// and its negative to `b`, with `rigid_turn_3d` or `rigid_shift_3d`.
+/// Returns a correction for bend and twist beyond the joint's limits. Apply it to `a` and its
+/// negative to `b` with `rigid_turn_3d` or `rigid_shift_3d`. The vector uses scene axes and has
+/// units of mass times length squared.
 ///
-/// The result is along the scene's axes in mass times length squared. It is zero within the
-/// limits, if neither body can turn, and if `settings.axis` or `settings.rest` is zero. All
-/// joints need these two, even a fixed joint, for which any axis will do.
+/// The correction is zero within the limits or when neither body can turn. It is also zero if
+/// `settings.axis` or `settings.rest` is zero. Supply both even for a fixed joint, where any unit
+/// axis works.
 ///
-/// - A joint stops the bodies at a limit but doesn't pull them there.
-/// - A twist outside the limits goes back the shorter way round. With only one limit, the
-///   twist may go from there to half a turn on the open side.
-/// - Within about 0.045 radians of a bend of half a turn, the twist is left alone.
+/// - A limit stops motion past it without pulling the joint towards it.
+/// - Twist takes the shorter route back into range. With only one limit, the range extends to
+///   half a turn on the open side.
+/// - Within about 0.045 radians of a half-turn bend, the joint leaves twist alone.
 ///
-/// `dt` is the length of the step in seconds and must
-/// be positive. Solve once per step. The limits in `gale_physics::solvers::xpbd` apply.
+/// Solve once per step. Pass a positive step length `dt` in seconds. The limits in
+/// `gale_physics::solvers::xpbd` apply.
 @must_use
 public fn joint_twist_3d(a: JointEnd_3d, b: JointEnd_3d, settings: JointSettings_3d, dt: f32) -> vec3f {
-    // Without an axis or a resting orientation, there is no angle to hold.
+    // Measuring either angle requires both an axis and a reference orientation.
     let usable = any(settings.axis != vec3f(0.0)) && any(settings.rest != vec4f(0.0));
     if !usable || all(a.body.inverse_inertia + b.body.inverse_inertia <= vec3f(0.0)) {
         return vec3f(0.0);
     }
     let angles = joint_angles_3d(a.pose.orientation, b.pose.orientation, settings);
 
-    // The first two columns are the directions that hold the bend: both directions across the
-    // axis, or only the way back to the limit. Within the limit, the excess is negative. A
-    // free direction stays zero.
+    // A fixed bend needs two directions perpendicular to the axis. A bend stop needs only the
+    // direction of the tilt, with negative excess inside the limit. Unused columns stay zero.
     var directions = mat3x3f();
     var excess = vec3f(0.0);
     let bend_angle = length(angles.bend);
@@ -197,8 +200,8 @@ public fn joint_twist_3d(a: JointEnd_3d, b: JointEnd_3d, settings: JointSettings
         excess.x = bend_angle - settings.bend_limit;
     }
 
-    // The third column is the direction that changes the twist most. In a bent joint, it lies
-    // between the axes of both bodies. Close to a bend of half a turn it does not exist.
+    // Twist changes fastest around the axis between the two joint axes. Skip this direction near
+    // a half-turn bend, where the axes cancel.
     let b_axis = quat_rotate(b.pose.orientation, quat_rotate(quat_conjugate(settings.rest), settings.axis));
     let closeness = 1.0 + dot(angles.axis, b_axis);
     let has_twist = closeness > 1e-3;
@@ -206,15 +209,15 @@ public fn joint_twist_3d(a: JointEnd_3d, b: JointEnd_3d, settings: JointSettings
         directions[2] = (angles.axis + b_axis) / closeness;
     }
 
-    // The matrix says how far a twist along each direction turns the joint in every direction.
-    // A one on the diagonal keeps a free direction solvable.
+    // Each column gives the response in all directions to a twist in one direction. Put 1 on the
+    // diagonal for unused directions so the matrix stays solvable.
     var response = turning_matrix(a, directions) + turning_matrix(b, directions);
     let softness = vec2f(settings.bend_compliance, settings.twist_compliance) / (dt * dt);
     response[0].x += select(1.0, softness.x, bend_fixed || has_stop);
     response[1].y += select(1.0, softness.x, bend_fixed);
     response[2].z += select(1.0, softness.y, has_twist);
 
-    // Correct the bend alone and see where that leaves the twist.
+    // Check whether correcting the bend alone would leave the twist in range.
     let coupling = vec3f(response[0].z, response[1].z, 0.0);
     let bend_response = mat3x3f(vec3f(response[0].xy, 0.0), vec3f(response[1].xy, 0.0), vec3f(0.0, 0.0, 1.0));
     let bend_excess = select(excess, max(excess, vec3f(0.0)), has_stop);
@@ -225,8 +228,8 @@ public fn joint_twist_3d(a: JointEnd_3d, b: JointEnd_3d, settings: JointSettings
         return directions * bend_only;
     }
 
-    // The twist must be held too. A stop never pulls, so leave the bend free if it stays within
-    // its limit while only the twist is held.
+    // Solve for both angles. If the bend stop would have to pull, correcting twist alone keeps
+    // the bend within its limit.
     excess.z = twist_change + twist_excess;
     let both = positive_definite_solve_3x3(response, excess);
     if has_stop && both.x < 0.0 {
@@ -235,24 +238,24 @@ public fn joint_twist_3d(a: JointEnd_3d, b: JointEnd_3d, settings: JointSettings
     return directions * both;
 }
 
-/// Returns the push that brings the joint's two points together. Apply it to `a` at its
-/// point, and its negative to `b` at its point, with `rigid_push_3d` or `rigid_shift_3d`.
+/// Returns a push to close the gap between the attachment points. Apply it at the point on `a`
+/// and apply its negative at the point on `b` with `rigid_push_3d` or `rigid_shift_3d`.
 ///
-/// The result is along the scene's axes in mass times length. It is zero if both bodies have
-/// zero inverse mass.
+/// The push uses scene axes and has units of mass times length. It is zero when both inverse
+/// masses are zero.
 ///
-/// - `compliance` is how far the points move apart per unit of force. Zero closes the gap.
-/// - `dt` is the length of the step in seconds and must be positive.
+/// - `compliance` sets the separation per unit of force. Zero closes the gap.
+/// - `dt` must be positive and gives the step length in seconds.
 ///
-/// Solve once per step. The limits in `gale_physics::solvers::xpbd` and
-/// `gale_physics::dynamics::rigid_body::rigid_inverse_mass_matrix_3d` apply.
+/// Solve once per step. Observe the limits in `gale_physics::solvers::xpbd` and
+/// `gale_physics::dynamics::rigid_body::rigid_inverse_mass_matrix_3d`.
 @must_use
 public fn joint_push_3d(a: JointEnd_3d, b: JointEnd_3d, compliance: f32, dt: f32) -> vec3f {
     if a.body.inverse_mass + b.body.inverse_mass <= 0.0 {
         return vec3f(0.0);
     }
 
-    // Subtract similar numbers first to keep precision far from the origin.
+    // Subtract the centres before adding the offsets so large coordinates lose less detail.
     let a_arm = quat_rotate(a.pose.orientation, a.point);
     let b_arm = quat_rotate(b.pose.orientation, b.point);
     let gap = (b.pose.position - a.pose.position) + (b_arm - a_arm);
@@ -266,8 +269,8 @@ public fn joint_push_3d(a: JointEnd_3d, b: JointEnd_3d, compliance: f32, dt: f32
     return positive_definite_solve_3x3(response, gap);
 }
 
-// Returns how far a twist is outside the limits, or zero within them. Positive means that it
-// must decrease. Angles go round, so this measures the shorter way back.
+// Returns the shortest signed distance back to the allowed twist range, or zero inside it. A
+// positive result means the twist must decrease.
 fn twist_past_limits(twist: f32, settings: JointSettings_3d) -> f32 {
     let lowest = max(settings.lowest_twist, -pi);
     let highest = min(settings.highest_twist, pi);
@@ -277,7 +280,7 @@ fn twist_past_limits(twist: f32, settings: JointSettings_3d) -> f32 {
         return 0.0;
     }
 
-    // Outside the limits, one of these is negative. The way in that direction goes round.
+    // Add a full turn to the negative distance to measure the route across the angle boundary.
     let over = angle - highest;
     let under = lowest - angle;
     let way_down = select(over, over + tau, over < 0.0);
@@ -285,8 +288,8 @@ fn twist_past_limits(twist: f32, settings: JointSettings_3d) -> f32 {
     return select(-way_up, way_down, way_down < way_up);
 }
 
-// Returns how the body turns for a twist along each column of `directions`, measured along
-// those same columns.
+// Each column gives the body's rotation for a twist along the corresponding column of
+// `directions`, projected onto all three directions.
 fn turning_matrix(end: JointEnd_3d, directions: mat3x3f) -> mat3x3f {
     let own = transpose(quat_to_mat3(end.pose.orientation)) * directions;
     let turning = mat3x3f(

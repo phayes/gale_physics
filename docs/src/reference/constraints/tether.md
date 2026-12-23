@@ -4,14 +4,14 @@
 
 [Source](https://github.com/phayes/gale_physics/blob/master/shaders/constraints/tether.wesl)
 
-Tie rigid bodies together with a taut rope that can pull but never push.
+Tie rigid bodies together with a rope that pulls when stretched and never pushes.
 
-A tether limits the length of a path from one point to another. While the path is
-shorter, the rope is slack and does nothing. On the way it can run over up to three
-pulleys, which are also points on bodies. Only the total length counts, so the rope slips
-freely over the pulleys and pulls equally hard everywhere.
+A tether limits the total distance along a path between two ends. You can route it through up
+to three pulleys, each represented by a point on a body. The rope slides freely over them, so
+every section has the same tension. When the path is shorter than the rope, the rope goes
+slack and exerts no force.
 
-The rope has no weight and doesn't sag. For a loose rope that swings and drapes, use
+The rope has no weight and cannot sag. For a rope that swings and drapes, use
 `gale_physics::effects::rope`.
 
 ```wesl
@@ -37,26 +37,25 @@ fn hang(load: RigidState_3d, body: RigidBody_3d, ring: vec3f, hook: vec3f, dt: f
 }
 ```
 
-If a body holds several points of the path, add up `rigid_force_at_3d(arm, direction)`
-over them and use `rigid_inverse_mass_along_3d` instead. `gale_physics::effects::rigging`
-does this for a structure with many ropes.
+If the rope touches one body at several points, sum `rigid_force_at_3d(arm, direction)` for
+those points before calling `rigid_inverse_mass_along_3d`. Use
+`gale_physics::effects::rigging` to do this for many ropes.
 
 ### Choose the compliance
 
-A rope of length `L`, cross-section `A` and modulus `E` stretches by `L / (E * A)` per unit
-of force. For natural fibre, `E` is somewhere near 6e8 N/m². A rope 6 cm across and 12 m
-long then stretches by about 7 mm per 1000 N. To set a rope up tight, make its rest length
-a little shorter than its path.
+Compliance is the stretch per unit of force. For a rope of length `L`, cross-sectional area
+`A` and elastic modulus `E`, use `L / (E * A)`. The modulus measures material stiffness. For
+natural fibre it's roughly 6e8 N/m², so a rope 6 cm across and 12 m long stretches about 7 mm
+per 1000 N. For tension from the start, choose a rest length slightly shorter than the path.
 
 ### Longer paths
 
-A path has at most five points. If three or more points in a row are on the same body, the
-rope between them never changes length. Keep only the first and the last of them, and
-shorten the rest length by as much as this shortens the path. Points on other bodies in
-between must stay.
+A path can have at most five points. If three or more consecutive points lie on one body, the
+length between them stays constant. Keep just the first and last of that run. Reduce the rest
+length by the distance you removed from the path. Keep any intervening points on other bodies.
 
-If more than five points remain, split the rope in two at a pulley. Each part then has its
-own tension, and no rope slips from one part to the other.
+If you still need more than five points, split the rope at a pulley. The two parts then have
+separate tensions and rope cannot slide from one part to the other.
 
 ## Constants
 
@@ -66,7 +65,7 @@ own tension, and no rope slips from one part to the other.
 public const tether_max_points: u32 = 5u;
 ```
 
-The most points a tether's path can have: two ends and three pulleys.
+Maximum number of path points, including both ends and up to three pulleys.
 
 ## Structs
 
@@ -79,12 +78,12 @@ public struct TetherPath_3d {
 }
 ```
 
-The points a tether runs through, in order.
+The route of a rope from one attachment point to the other.
 
-- `points` Positions of the first end, the pulleys and the last end.
+- `points` Positions in order from the first end through each pulley to the last end.
 
-- `count` How many of the points are used, from 2 to `tether_max_points`. Larger values count as
-  `tether_max_points`. With fewer than two, the tether does nothing.
+- `count` Number of points to use, from 2 to `tether_max_points`. Extra points are ignored. With
+  fewer than two points the tether has no effect.
 
 ### `TetherPull_3d`
 
@@ -95,14 +94,13 @@ public struct TetherPull_3d {
 }
 ```
 
-How far a tether is stretched and which way it pulls.
+The rope's stretch and the pull at each point for one unit of tension.
 
-- `stretch` Length of the path minus the rest length. The tether is slack if this is zero or less.
+- `stretch` Path length minus rest length. Zero or a negative value means the rope is slack.
 
-- `directions` The pull on each point for a tension of one. An end is pulled along the rope with
-  length one. A pulley is pulled towards both neighbours, with a length from zero, for a
-  straight rope, to two, for a rope that turns back. Points past the end of the path get
-  zero.
+- `directions` Pull per unit of tension at each point. Each end gets a unit vector along the rope. A
+  pulley feels both neighbouring sections, so the vector length ranges from zero for a
+  straight rope to two where the rope doubles back. Unused entries are zero.
 
 ## Functions
 
@@ -113,10 +111,10 @@ How far a tether is stretched and which way it pulls.
 public fn tether_pull_3d(path: TetherPath_3d, rest_length: f32) -> TetherPull_3d
 ```
 
-Returns the stretch of a tether and the pull on each of its points.
+Returns the rope's stretch and the pull per unit of tension at each path point.
 
-`rest_length` is the longest path that leaves the rope slack, in length units. Two
-neighbouring points closer than about 4.4e-16 don't pull on each other.
+Give `rest_length` in length units. It is the longest path for which the rope stays slack.
+Neighbouring points closer than about 4.4e-16 exert no pull on each other.
 
 ### `tether_tension_xpbd`
 
@@ -130,21 +128,22 @@ public fn tether_tension_xpbd(
 ) -> f32
 ```
 
-Returns the tension that shortens a tether during one step, or zero while it is slack.
+Returns the tension correction for one step. A slack rope gives zero. Divide the result by
+`dt * dt` to get tension as a force.
 
-Multiply the pull on each body by the result, then apply it with
-`gale_physics::dynamics::rigid_body::rigid_shift_3d`. Divide the result by `dt * dt` to
-get the tension as a force.
+Multiply each body's pull by the correction and apply it with
+`gale_physics::dynamics::rigid_body::rigid_shift_3d`.
 
-- `stretch` comes from `tether_pull_3d`.
-- `weight_sum` is the sum over all bodies of
-  `gale_physics::dynamics::rigid_body::rigid_inverse_mass_along_3d`. If it is zero, nothing
-  can move and the result is zero.
-- `compliance` is how far the rope stretches per unit of force. With zero, one correction
-  takes out the stretch, except for a small rest if the bodies move far. Use a positive
-  value if the bodies may be unable to shorten the rope, such as a block on a rope
-  stretched straight between two fixed points. With zero, the block could be thrown far
-  away.
-- `dt` is the length of the step in seconds and must be positive.
+- Pass `stretch` from `tether_pull_3d`.
+- For `weight_sum`, add the results of
+  `gale_physics::dynamics::rigid_body::rigid_inverse_mass_along_3d` for all bodies. If the sum
+  is zero, nothing can move and the correction is zero.
+- `compliance` sets the stretch per unit of force. At zero, one correction removes the
+  stretch, though a small amount can remain if the bodies move far.
+- Pass a positive step length `dt` in seconds.
+
+Use positive compliance if the bodies might be unable to shorten the path. For example, a
+block on a rope stretched straight between two fixed points could fly far away with zero
+compliance.
 
 Solve once per step. The limits in `gale_physics::solvers::xpbd` apply.

@@ -1,6 +1,6 @@
-// A real mast: the fore mast of a full-rigged ship with its four yards and 61 ropes, in metres
-// and kilograms. The frame is the ship, with y up and z towards the bow. The example
-// `examples/build_rigging.rs` describes the mast and writes these buffers.
+// Test the fore mast of a full-rigged ship with four yards and 61 ropes. The ship defines the
+// frame with y up and z towards the bow. Lengths are in metres and masses in kilograms.
+// `examples/build_rigging.rs` defines the mast and writes the test buffers.
 
 import gale_physics::constraints::joint::JointSettings_3d;
 import gale_physics::dynamics::moving_frame::MovingFrame_3d;
@@ -39,7 +39,8 @@ struct Spar {
     wind: RigidLoad_3d,
 }
 
-// The lower mast, topmast and topgallant mast, then the yards from the lowest up.
+// The buffer starts with the lower mast, topmast and topgallant mast, followed by the yards from
+// bottom to top.
 @group(1) @binding(0) var<storage, read> spars: array<Spar>;
 @group(1) @binding(1) var<storage, read> joints: array<RiggingJoint>;
 @group(1) @binding(2) var<storage, read> tethers: array<RiggingTether>;
@@ -50,15 +51,15 @@ const pass_count = 36u;
 const dt = 1.0 / 480.0;
 
 struct MastResult {
-    // Average over the last quarter of the steps.
+    // This invocation's share of the load averaged over the final quarter of the steps.
     load: RigidLoad_3d,
-    // Widest gap of this invocation's joints after any step, in metres.
+    // Maximum gap in metres across this invocation's joints at the end of any step.
     widest_gap: f32,
-    // Largest stretch of this invocation's ropes after any step, as a fraction of the rest length.
+    // Largest stretch after any step among this invocation's ropes, divided by rest length.
     stretch: f32,
 }
 
-// Measures a rope along its path between the bodies.
+// Returns the total distance between consecutive points along the rope.
 fn rope_length(rigging: Rigging, tether: RiggingTether) -> f32 {
     var points = tether.points;
     var total = 0.0;
@@ -73,8 +74,8 @@ fn rope_length(rigging: Rigging, tether: RiggingTether) -> f32 {
     return total;
 }
 
-// Leave only the mast's foot in place without holding its angle, so that nothing but ropes
-// keeps it upright.
+// Fix the position of the mast's foot while letting it turn freely. Only the ropes can then keep
+// the mast upright.
 fn mast_joint(joint: u32) -> RiggingJoint {
     var result = joints[joint];
     if result.a == rigging_frame {
@@ -85,7 +86,7 @@ fn mast_joint(joint: u32) -> RiggingJoint {
     return result;
 }
 
-// The wind pushes on the four sails with 100 N per square metre.
+// Apply wind pressure of 100 N per square metre to all four sails.
 fn sail(rigging: Rigging, steps: u32, with_ropes: bool, ctx: WorkgroupContext) -> MastResult {
     for (var body = ctx.index; body < rigging_count(rigging); body += WORKGROUP_SIZE) {
         rigging_store(rigging, body, spars[body].state, spars[body].mass);
@@ -132,13 +133,12 @@ fn sail(rigging: Rigging, steps: u32, with_ropes: bool, ctx: WorkgroupContext) -
     return result;
 }
 
-// A separate double-precision program with the same buffers gave these positions of the centres
-// of mass after 3 s. The mast has almost stopped moving by then and leans to starboard, away
-// from the wind, by 2.1 m at the top. No joint opened by more than 0.9 mm, and no rope
-// stretched by more than 2%.
+// An independent double-precision simulation used the same buffers to predict these
+// centre-of-mass positions after 3 s. By then the mast was nearly still, with its top leaning 2.1
+// m to starboard away from the wind. Joint gaps stayed within 0.9 mm and rope stretch within 2%.
 //
-// The sail forces add up to (-23810, 0, 44873) N. The total mass is 9827.23 kg, which weighs
-// 96405 N. Both must reach the ship.
+// The ship should feel both the combined sail force of (-23810, 0, 44873) N and the weight of the
+// mast. Its total mass of 9827.23 kg gives a weight of 96405 N.
 @expects(vec4(true))
 @buffer(spars, fixture(fore_mast.bodies))
 @buffer(joints, fixture(fore_mast.joints))
@@ -165,9 +165,9 @@ fn test_rigging_mast_stands_in_the_wind(ctx: WorkgroupContext) -> vec4<bool> {
     );
 }
 
-// Without ropes the same mast falls over. The same program puts the centre of the topgallant
-// mast 3 m lower and 12 m from its place after 2 s, and it keeps falling. The joints still
-// hold it together.
+// Remove the ropes and the mast falls while the joints keep its sections together. After 2 s the
+// same reference simulation puts the topgallant mast's centre 3 m lower and 12 m from its
+// starting point, still falling.
 @expects(vec3(true))
 @buffer(spars, fixture(fore_mast.bodies))
 @buffer(joints, fixture(fore_mast.joints))
