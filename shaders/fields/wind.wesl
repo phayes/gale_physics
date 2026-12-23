@@ -32,8 +32,12 @@
 //! ### Cost
 //!
 //! Sampling the wind is often the most expensive part of moving an object. When you split
-//! a frame into substeps, call `wind_velocity` once per object and reuse the result in
-//! every substep. The wind barely changes within a frame.
+//! a frame into substeps, call `wind_velocity` once for each moving point and reuse the
+//! result in every substep. Still calculate drag in each substep, because the point's own
+//! velocity changes.
+//!
+//! This works while a point moves much less than one eddy width through the pattern each
+//! frame. For faster objects or finer eddies, sample the wind in every substep.
 //!
 //! ### Units
 //!

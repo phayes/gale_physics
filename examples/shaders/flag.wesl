@@ -51,13 +51,18 @@ const flag_size = vec2f(1.55, 0.75);
 const cloth_radius = 0.015;
 const steps_per_frame = 10u;
 
-// The most points one invocation updates, at the smallest workgroup size of 128.
-const points_per_invocation = 4u;
+// The most points one invocation updates. This happens at the smallest workgroup size.
+const smallest_workgroup = 128u;
+const points_per_invocation = (flag_columns * flag_rows + smallest_workgroup - 1u) / smallest_workgroup;
+
+// Dividing by zero makes pipeline creation fail when the workgroup is too small.
+override has_enough_invocations: u32 = 1u / u32(WORKGROUP_SIZE >= smallest_workgroup);
 
 // Each invocation starts at its own index and advances by `WORKGROUP_SIZE` points at a
 // time. This lets one workgroup update a flag with more points than invocations.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    _ = has_enough_invocations;
     let material = ClothMaterial(0.8, 1e-6, 1e-4, 3e-2);
     let dt = scene.dt / f32(steps_per_frame);
     let first = group.x * flag_columns * flag_rows;

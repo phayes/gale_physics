@@ -64,7 +64,8 @@ ordinary frame rate. Contact is different: it is only noticed where a step ends.
   deeper.
 
 When that shows, split the frame into substeps: divide `dt` by their number, then move
-and resolve the contact in each one. The wind can stay the same for the whole frame.
+and resolve the contact in each one. Each point can usually keep the same wind for the
+whole frame. See [the cost of wind](reference/fields/wind.md#cost).
 
 Limit `dt` as well, for example to 1/30 of a second. After a pause, such as a hidden
 browser tab, the next frame could otherwise last many seconds.
