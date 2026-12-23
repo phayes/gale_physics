@@ -1,4 +1,4 @@
-//! Follow the boat with the camera and keep the foam grid centred on the camera.
+//! Follow a boat or ship with the camera and keep the foam grid centred on the camera.
 
 import gale_physics::dynamics::rigid_body::RigidState_3d;
 import nibe_gpu::transforms::frame::look_at_basis;
@@ -11,6 +11,16 @@ import package::ocean_scene::{OceanScene, View, foam_cells, foam_spacing, view_a
 @group(0) @binding(1) var<storage, read_write> view: View;
 @group(0) @binding(2) var displacement: texture_2d_array<f32>;
 @group(0) @binding(3) var<storage, read> objects: array<RigidState_3d>;
+
+// These settings suit the motorboat. The ship's page replaces them. `bow` is the direction of
+// the bow along the hull's z axis and `target_height` is where to look, in metres above the
+// centre of mass. The camera catches up with turns and heaving over the two times in seconds,
+// and stays `clearance` metres above the waves.
+override bow = -1.0;
+override target_height = 1.0;
+override turn_seconds = 1.5;
+override heave_seconds = 0.7;
+override clearance = 1.0;
 
 // Returns the height of the sea at a fixed place.
 fn height_at(place: vec2f) -> f32 {
@@ -32,17 +42,17 @@ fn place_camera() {
     // Start again behind the boat when the demo is reset.
     let boat = objects[0].pose;
     if scene.frame == 0u {
-        view.ahead = vec2f(0.0, -1.0);
-        view.look_at = boat.position;
+        view.ahead = vec2f(0.0, bow);
+        view.look_at = boat.position + vec3f(0.0, target_height, 0.0);
         view.lift = 0.0;
     }
 
     // Follow the boat closely, but ride out its pitching and quick turns.
-    let bow = quat_rotate(boat.orientation, vec3f(0.0, 0.0, -1.0)).xz;
-    if length(bow) > 0.3 {
-        view.ahead = normalize(mix(view.ahead, normalize(bow), ease(1.5)) + 1e-6);
+    let ahead = quat_rotate(boat.orientation, vec3f(0.0, 0.0, bow)).xz;
+    if length(ahead) > 0.3 {
+        view.ahead = normalize(mix(view.ahead, normalize(ahead), ease(turn_seconds)) + 1e-6);
     }
-    let height = mix(view.look_at.y, boat.position.y + 1.0, ease(0.7));
+    let height = mix(view.look_at.y, boat.position.y + target_height, ease(heave_seconds));
     view.look_at = vec3f(boat.position.x, height, boat.position.z);
 
     // Turn the camera around the boat.
@@ -54,7 +64,7 @@ fn place_camera() {
     var eye = view.look_at + scene.view_distance * away;
 
     // Rise quickly ahead of a wave and sink slowly behind it.
-    let needed = max(height_at(eye.xz) + 1.0 - eye.y, 0.0);
+    let needed = max(height_at(eye.xz) + clearance - eye.y, 0.0);
     view.lift = mix(view.lift, needed, ease(select(1.25, 0.17, needed > view.lift)));
     eye.y += max(view.lift, needed - 0.6);
 

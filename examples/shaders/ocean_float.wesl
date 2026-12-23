@@ -24,7 +24,7 @@ import package::ocean_hull::{
     hull_distance,
     propeller
 };
-import package::ocean_sample::displacement_at;
+import package::ocean_sample::water_between;
 import package::ocean_scene::OceanScene;
 
 @group(0) @binding(0) var<uniform> scene: OceanScene;
@@ -43,16 +43,11 @@ const longest_step = 1.0 / 120.0;
 // Estimate water height and velocity at a fixed position. `share` runs from 0 in the previous
 // frame to 1 in the current frame. Smooth ripples shorter than about twice `spacing` metres.
 fn water_at(place: vec2f, spacing: f32, share: f32) -> FloatingWater {
-    // Work backwards from the target position to find where the water started.
-    var rest = place;
-    var before = vec3f(0.0);
-    var now = vec3f(0.0);
-    for (var i = 0u; i < 5u; i++) {
-        now = displacement_at(new_displacement, rest, spacing);
-        before = select(displacement_at(old_displacement, rest, spacing), now, scene.frame == 0u);
-        rest = place - mix(before, now, share).xz;
+    // The first frame has no earlier sea.
+    if scene.frame == 0u {
+        return water_between(new_displacement, new_displacement, place, spacing, 1.0, scene.dt);
     }
-    return FloatingWater(mix(before.y, now.y, share), (now - before) / scene.dt);
+    return water_between(old_displacement, new_displacement, place, spacing, share, scene.dt);
 }
 
 fn steps_per_frame() -> u32 {

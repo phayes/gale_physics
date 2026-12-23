@@ -49,6 +49,95 @@ export async function loadConstants() {
   return response.json();
 }
 
+export const limit = (value, low, high) => Math.min(Math.max(value, low), high);
+
+// Turn the camera by dragging. In an embedded demo the wheel scrolls the page. Changes `look`,
+// with its angles in radians and its distance in metres.
+export function orbit(canvas, look, { nearest, furthest, lowest }) {
+  canvas.addEventListener('pointerdown', (event) => canvas.setPointerCapture(event.pointerId));
+  canvas.addEventListener('pointermove', (event) => {
+    if (!canvas.hasPointerCapture(event.pointerId)) return;
+    look.yaw -= event.movementX * 0.005;
+    look.pitch = limit(look.pitch + event.movementY * 0.004, lowest, 1.4);
+  });
+  if (document.documentElement.classList.contains('embed')) return;
+  canvas.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    look.distance = limit(look.distance * Math.exp(event.deltaY * 0.001), nearest, furthest);
+  }, { passive: false });
+}
+
+// Return a function that fits the canvas to the window and gives the colour and depth textures
+// to draw into, with `sampleCount` samples per pixel.
+export function drawingTargets(device, canvas, format, sampleCount) {
+  let targets;
+  return () => {
+    const largest = Math.max(canvas.clientWidth, canvas.clientHeight, 1);
+    const scale = Math.min(devicePixelRatio, 2, device.limits.maxTextureDimension2D / largest);
+    const width = Math.max(1, Math.floor(canvas.clientWidth * scale));
+    const height = Math.max(1, Math.floor(canvas.clientHeight * scale));
+    if (targets && canvas.width === width && canvas.height === height) return targets;
+    canvas.width = width;
+    canvas.height = height;
+    targets?.colour.destroy();
+    targets?.depth.destroy();
+    const target = { size: [width, height], sampleCount, usage: GPUTextureUsage.RENDER_ATTACHMENT };
+    targets = {
+      colour: device.createTexture({ ...target, format }),
+      depth: device.createTexture({ ...target, format: 'depth32float' }),
+    };
+    return targets;
+  };
+}
+
+// Call `draw(clock, dt)` for every frame while the canvas is in view, and show the frame rate
+// and the times of the passes about twice per second.
+export function runFrames({ canvas, device, isLost, timer, longestStep, draw }) {
+  let isFirst = true;
+  let last = performance.now();
+  let shown = last;
+  let frames = 0;
+  let visible = true;
+  new IntersectionObserver((entries) => { visible = entries.at(-1).isIntersecting; }).observe(canvas);
+  function tick(clock) {
+    if (isLost()) return;
+    requestAnimationFrame(tick);
+
+    // Pause while an embedded demo is scrolled out of view.
+    if (!visible) {
+      shown = clock;
+      frames = 0;
+      return;
+    }
+    const dt = limit((clock - last) / 1000, 0.001, longestStep);
+    last = clock;
+    draw(dt);
+
+    // Hide the spinner once the GPU finishes drawing the first frame.
+    if (isFirst) device.queue.onSubmittedWorkDone().then(() => loading.remove());
+    isFirst = false;
+
+    frames++;
+    if (clock - shown > 500) {
+      document.querySelector('#fps').textContent = Math.round((frames * 1000) / (clock - shown));
+      for (const name of ['physics', 'drawing']) {
+        const value = timer?.median(name);
+        document.querySelector(`#${name}`).textContent = value >= 0 ? `${value.toFixed(1)} ms` : 'unknown';
+      }
+      shown = clock;
+      frames = 0;
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+// Show a page's failure in place of the spinner.
+export function showFailure(error) {
+  loading.remove();
+  message.textContent ||= error.message;
+  console.error(error);
+}
+
 // Time physics and drawing separately. Read timestamps without holding up the next
 // frame. Results may arrive a few frames later.
 export class GpuTimer {

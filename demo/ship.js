@@ -1,0 +1,429 @@
+// Run the ship demo in WebGPU. Generate the WGSL files in `demo/generated/` with
+// `cargo run --example link_demo` before serving the page. The files in `demo/ship/` come
+// from `misc/tall_ship/pack_demo.py`.
+
+import {
+  GpuTimer, SCRATCH_FEATURE, drawingTargets, fail, limit, loadConstants, loadShader, openDevice, orbit, runFrames, showFailure,
+} from './common.js';
+import { REPEAT_TIME, SCENE_BYTES, VIEW_BYTES, bindGroup, computeMaker, createSea } from './sea.js';
+
+const canvas = document.querySelector('#view');
+const controls = document.querySelector('#controls');
+
+const SAMPLES = 4;
+const MAX_FRAME_DT = 1 / 30;
+const SHADOW_SIZE = 2048;
+
+// Match `ship_state.wesl`. The sails and spars exchange forces this often in each frame.
+const EXCHANGES = 2;
+const SHIP_BYTES = 288;
+
+// Vertices for the cells of the largest sail.
+const SHEET_VERTICES = 22 * 21 * 6;
+
+// Starting speed in m/s and course in radians, about the y axis from +z towards +x.
+const START_SPEED = 4;
+const COURSE = 0;
+
+// Load the ship's buffers and say where each lies in the file.
+async function loadShip() {
+  const [info, packed] = await Promise.all([fetch('ship/ship.json'), fetch('ship/ship.bin.gz')]);
+  if (!info.ok || !packed.ok) fail('The files of the ship are missing from demo/ship/.');
+  const { sections, draws, layers } = await info.json();
+  const data = await new Response(packed.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const section = (name) => new Uint8Array(data, sections[name].offset, sections[name].size);
+  return { sections, draws, layers, section };
+}
+
+// Load the pictures and pack them into texture layers with smaller copies.
+async function loadTextures(device, layers) {
+  const compute = computeMaker(device);
+  const module = await loadShader(device, 'ship_textures');
+  const picture = async (name) => {
+    const response = await fetch(`ship/${name}.webp`);
+    if (!response.ok) fail(`ship/${name}.webp is missing.`);
+    const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none' });
+    const size = [image.width, image.height];
+    const texture = device.createTexture({
+      label: name,
+      size,
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    device.queue.copyExternalImageToTexture({ source: image }, { texture }, size);
+    image.close();
+    return texture;
+  };
+  const names = ['small_colour', 'small_normal', 'small_rough', 'hull_colour', 'hull_normal', 'hull_rough', 'cloth_colour'];
+  const pictures = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await picture(name)])));
+  const shrink = await compute(module, 'shrink');
+
+  const encoder = device.createCommandEncoder();
+  const pack = async (entryPoint, sources, [width, height, count], columns) => {
+    const levels = Math.log2(Math.max(width, height)) - 1;
+    const texture = device.createTexture({
+      label: entryPoint,
+      size: [width, height, count],
+      format: 'rgba8unorm',
+      mipLevelCount: levels,
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const level = (baseMipLevel) => texture.createView({ dimension: '2d-array', baseMipLevel, mipLevelCount: 1 });
+    const first = await compute(module, entryPoint, 'auto', { columns });
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(first);
+    pass.setBindGroup(0, bindGroup(device, first.getBindGroupLayout(0), [...sources, { at: 3, use: level(0) }]));
+    pass.dispatchWorkgroups(width / 8, height / 8, count);
+    pass.setPipeline(shrink);
+    for (let i = 1; i < levels; i++) {
+      pass.setBindGroup(0, bindGroup(device, shrink.getBindGroupLayout(0), [{ at: 3, use: level(i) }, { at: 4, use: level(i - 1) }]));
+      pass.dispatchWorkgroups(Math.ceil((width >> i) / 8), Math.ceil((height >> i) / 8), count);
+    }
+    pass.end();
+    return texture;
+  };
+  const view = (name) => pictures[name].createView();
+  const colours = (part, rough = `${part}_rough`) => [{ at: 0, use: view(`${part}_colour`) }, { at: 2, use: view(rough) }];
+  const surfaces = (part) => [{ at: 1, use: view(`${part}_normal`) }, { at: 2, use: view(`${part}_rough`) }];
+  const packed = {
+    smallColours: await pack('pack_colours', colours('small'), [512, 512, layers.small], 5),
+    smallSurfaces: await pack('pack_surfaces', surfaces('small'), [512, 512, layers.small], 5),
+    hullColours: await pack('pack_colours', colours('hull'), [4096, 2048, 1], 1),
+    hullSurfaces: await pack('pack_surfaces', surfaces('hull'), [2048, 1024, 1], 1),
+
+    // Cloth has no roughness picture. The shader ignores that channel.
+    clothColours: await pack('pack_colours', colours('cloth', 'cloth_colour'), [1024, 1024, layers.cloth], 3),
+  };
+  device.queue.submit([encoder.finish()]);
+  device.queue.onSubmittedWorkDone().then(() => Object.values(pictures).forEach((texture) => texture.destroy()));
+  return packed;
+}
+
+async function main() {
+  if (navigator.gpu && !navigator.gpu.wgslLanguageFeatures?.has(SCRATCH_FEATURE)) {
+    fail(`The ship needs a browser with the WGSL feature ${SCRATCH_FEATURE}.`);
+  }
+  const { device, timed, isLost } = await openDevice();
+  const context = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const linearFormat = `${format}-srgb`;
+  context.configure({ device, format, viewFormats: [linearFormat], alphaMode: 'opaque' });
+
+  const { STORAGE, UNIFORM, VERTEX, INDEX, COPY_DST } = GPUBufferUsage;
+  const buffer = (label, size, usage) => device.createBuffer({ label, size, usage });
+  const sceneBuffer = buffer('scene', SCENE_BYTES, UNIFORM | COPY_DST);
+  const viewBuffer = buffer('view', VIEW_BYTES, STORAGE);
+  const names = [
+    'ocean_camera', 'ship_float', 'ship_sails', 'ship_rig', 'ship_ropes', 'ship_foam', 'ship_sea', 'ship_mesh', 'ship_cloth', 'ship_lines',
+  ];
+  const [constants, ship, ...modules] = await Promise.all([loadConstants(), loadShip(), ...names.map((name) => loadShader(device, name))]);
+  const [camera, float, sails, rig, ropes, foam, seaDraw, mesh, cloth, lines] = modules;
+  const [sea, textures] = await Promise.all([createSea(device, constants, sceneBuffer), loadTextures(device, ship.layers)]);
+
+  // Copy the ship's buffers to the GPU.
+  const upload = (name, usage) => {
+    const data = ship.section(name);
+    const target = buffer(name, data.byteLength, usage | COPY_DST);
+    device.queue.writeBuffer(target, 0, data);
+    return target;
+  };
+  const stored = {};
+  for (const name of [
+    'bodies', 'cloth', 'sheets', 'pins', 'joints', 'tethers', 'passes', 'rope_points', 'rope_segments', 'hull_widths', 'hull_parts', 'cloth_uvs', 'instances',
+  ]) stored[name] = upload(name, STORAGE);
+  const vertexBuffer = upload('vertices', VERTEX);
+  const indexBuffer = upload('indices', INDEX);
+  const count = (name) => ship.sections[name].count;
+  const shipBuffer = buffer('ship', SHIP_BYTES, STORAGE | COPY_DST);
+  const pulls = buffer('pulls', count('pins') * 16, STORAGE | COPY_DST);
+  const places = buffer('rope places', count('rope_points') * 16, STORAGE);
+  const waters = buffer('waters', count('hull_parts') * 64, STORAGE);
+  const missing = buffer('missing', 4, STORAGE | GPUBufferUsage.COPY_SRC);
+
+  // Put the ship back to where and how she was modelled, already under way.
+  function resetShip() {
+    device.queue.writeBuffer(stored.bodies, 0, ship.section('bodies'));
+    device.queue.writeBuffer(stored.cloth, 0, ship.section('cloth'));
+    device.queue.writeBuffer(pulls, 0, new Uint8Array(pulls.size));
+
+    // Match the field order of `Ship` in `ship_state.wesl`.
+    const start = new Float32Array(SHIP_BYTES / 4);
+    const state = [0, 0.95, 0, 0, 0, Math.sin(COURSE / 2), 0, Math.cos(COURSE / 2), START_SPEED * Math.sin(COURSE), 0, START_SPEED * Math.cos(COURSE)];
+    start.set(state, 0);
+    start.set(state, 16);
+    start.set([COURSE, 0, 1, 1], 40);
+    device.queue.writeBuffer(shipBuffer, 0, start);
+  }
+
+  // Everything on the ship shares these textures and samplers.
+  const { VERTEX: vertexStage, FRAGMENT: fragmentStage } = GPUShaderStage;
+  const lookLayout = device.createBindGroupLayout({
+    entries: [
+      { texture: { sampleType: 'depth' } },
+      { sampler: { type: 'comparison' } },
+      { sampler: {} },
+      { texture: { viewDimension: '2d-array' } },
+      { texture: { viewDimension: '2d-array' } },
+      { texture: {} },
+      { texture: {} },
+      { texture: { viewDimension: '2d-array' } },
+    ].map((entry, binding) => ({ binding, visibility: fragmentStage, ...entry })),
+  });
+
+  // Give the numbers of the storage buffers that a shader reads besides the scene.
+  const storageLayout = (bindings) => device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: vertexStage | fragmentStage, buffer: { type: 'uniform' } },
+      ...bindings.map((binding) => ({ binding, visibility: vertexStage | fragmentStage, buffer: { type: 'read-only-storage' } })),
+    ],
+  });
+  const seaLayout = sea.drawLayout([{ buffer: { type: 'read-only-storage' } }, { buffer: { type: 'read-only-storage' } }]);
+  const meshLayout = storageLayout([1, 2, 3, 4, 5, 6]);
+  const clothLayout = storageLayout([1, 2, 5, 6, 7]);
+  const linesLayout = storageLayout([1, 2, 3, 4]);
+
+  const blend = {
+    color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+    alpha: { srcFactor: 'one', dstFactor: 'one' },
+  };
+  const render = (module, layouts, vertex, fragment, { buffers, depthCompare = 'greater', depthWriteEnabled = true, blend: mixing } = {}) => (
+    device.createRenderPipelineAsync({
+      label: vertex,
+      layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+      vertex: { module, entryPoint: vertex, buffers },
+      fragment: { module, entryPoint: fragment, targets: [{ format: linearFormat, blend: mixing }] },
+      depthStencil: { format: 'depth32float', depthCompare, depthWriteEnabled },
+      multisample: { count: SAMPLES },
+    })
+  );
+  const shadow = (module, layout, vertex, buffers) => device.createRenderPipelineAsync({
+    label: vertex,
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+    vertex: { module, entryPoint: vertex, buffers },
+    depthStencil: { format: 'depth32float', depthCompare: 'greater', depthWriteEnabled: true },
+  });
+  const corners = [{
+    arrayStride: 24,
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'snorm16x4' },
+      { shaderLocation: 1, offset: 8, format: 'snorm8x4' },
+      { shaderLocation: 2, offset: 12, format: 'uint8x4' },
+      { shaderLocation: 3, offset: 16, format: 'float32x2' },
+    ],
+  }];
+  const compute = computeMaker(device);
+  const [
+    sampleWater, stepShip, moveSheets, moveRig, placeRopes, placeCamera, stepFoam,
+    sky, water, meshPipeline, clothPipeline, linePipeline, meshShadow, clothShadow, lineShadow,
+  ] = await Promise.all([
+    compute(float, 'sample_water'),
+    compute(float, 'step_ship'),
+    compute(sails, 'move_sheet', 'auto', constants.ship_sails),
+    compute(rig, 'move_rig', 'auto', constants.ship_rig),
+    compute(ropes, 'place_ropes'),
+    compute(camera, 'place_camera', 'auto', { bow: 1, target_height: 15, turn_seconds: 5, heave_seconds: 2.5, clearance: 2.5 }),
+    compute(foam, 'step_ship_foam'),
+    render(seaDraw, [seaLayout], 'sky_vertex', 'paint_sky', { depthCompare: 'always', depthWriteEnabled: false }),
+    render(seaDraw, [seaLayout], 'water_vertex', 'paint_water'),
+    render(mesh, [meshLayout, lookLayout], 'mesh_vertex', 'paint_mesh', { buffers: corners }),
+    render(cloth, [clothLayout, lookLayout], 'cloth_vertex', 'paint_cloth'),
+    render(lines, [linesLayout, lookLayout], 'line_vertex', 'paint_line', { depthWriteEnabled: false, blend }),
+    shadow(mesh, meshLayout, 'mesh_shadow', corners),
+    shadow(cloth, clothLayout, 'cloth_shadow'),
+    shadow(lines, linesLayout, 'line_shadow'),
+  ]);
+
+  // Select bind group `now` to write this frame's results while keeping the previous frame's
+  // sea available.
+  const { displacements, slopes, details, repeating } = sea;
+  const group = (pipeline, resources) => bindGroup(device, pipeline.getBindGroupLayout(0), resources);
+  const at = (binding, use) => ({ at: binding, use });
+  const waterGroups = [0, 1].map((now) => group(sampleWater, [
+    at(0, sceneBuffer), at(1, shipBuffer), at(20, stored.hull_parts), at(21, waters), at(22, displacements[1 - now]), at(23, displacements[now]),
+  ]));
+  const shipGroup = group(stepShip, [
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(20, stored.hull_parts), at(21, waters),
+  ]);
+  const sheetsGroup = group(moveSheets, [
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(5, stored.pins), at(6, pulls), at(12, missing),
+  ]);
+  const rigGroup = group(moveRig, [
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(5, stored.pins), at(6, pulls),
+    at(7, stored.joints), at(8, stored.tethers), at(9, stored.passes), at(12, missing),
+  ]);
+  const ropesGroup = group(placeRopes, [
+    at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(10, stored.rope_points), at(11, places),
+  ]);
+  const cameraGroups = displacements.map((displacement) => group(placeCamera, [sceneBuffer, viewBuffer, displacement, shipBuffer]));
+  const foamGroups = [0, 1].map((now) => group(stepFoam, [
+    sceneBuffer, viewBuffer, slopes, details, repeating, sea.foam[1 - now], sea.foam[now], shipBuffer, stored.hull_widths, displacements[now],
+  ]));
+  const seaGroups = [0, 1].map((now) => bindGroup(device, seaLayout, [
+    sceneBuffer, viewBuffer, displacements[now], slopes, details, sea.foam[now], repeating, shipBuffer, stored.hull_widths,
+  ]));
+  const shared = [at(0, sceneBuffer), at(1, viewBuffer), at(2, shipBuffer)];
+  const meshGroup = bindGroup(device, meshLayout, [
+    ...shared, at(3, stored.bodies), at(4, stored.instances), at(5, stored.cloth), at(6, stored.sheets),
+  ]);
+  const clothGroup = bindGroup(device, clothLayout, [...shared, at(5, stored.cloth), at(6, stored.sheets), at(7, stored.cloth_uvs)]);
+  const linesGroup = bindGroup(device, linesLayout, [...shared, at(3, places), at(4, stored.rope_segments)]);
+
+  const shadowMap = device.createTexture({
+    label: 'shadow',
+    size: [SHADOW_SIZE, SHADOW_SIZE],
+    format: 'depth32float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  }).createView();
+  const stack = (texture) => texture.createView({ dimension: '2d-array' });
+  const flat = (texture) => texture.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1 });
+  const lookGroup = bindGroup(device, lookLayout, [
+    shadowMap,
+    device.createSampler({ compare: 'greater', magFilter: 'linear', minFilter: 'linear' }),
+    repeating,
+    stack(textures.smallColours),
+    stack(textures.smallSurfaces),
+    flat(textures.hullColours),
+    flat(textures.hullSurfaces),
+    stack(textures.clothColours),
+  ]);
+  let now = 0;
+
+  const timer = timed ? new GpuTimer(device) : null;
+  controls.addEventListener('submit', (event) => event.preventDefault());
+  controls.addEventListener('change', () => timer?.reset());
+  const showWind = () => {
+    controls.speed.value = `${controls.wind.value} m/s`;
+    controls.bearing.value = `${controls.direction.value}°`;
+  };
+  controls.addEventListener('input', showWind);
+  showWind();
+  const look = { yaw: 2.5, pitch: 0.12, distance: 62 };
+  orbit(canvas, look, { nearest: 12, furthest: 250, lowest: -0.15 });
+
+  // Match the field order of `OceanScene` in `ocean_scene.wesl`.
+  const scene = new ArrayBuffer(SCENE_BYTES);
+  const floats = new Float32Array(scene);
+  const integers = new Uint32Array(scene);
+  const turn = (degrees) => (degrees * Math.PI) / 180;
+  const wind = { speed: Number(controls.wind.value), direction: turn(Number(controls.direction.value)) };
+  const cloudDrift = [0, 0];
+  let time = 0;
+
+  // Ease the wind towards the sliders, so the sea builds up instead of jumping. Return true
+  // while it changes.
+  function moveWind(dt) {
+    const speed = Number(controls.wind.value);
+    let turning = turn(Number(controls.direction.value)) - wind.direction;
+    turning -= 2 * Math.PI * Math.round(turning / (2 * Math.PI));
+    const isChanging = speed !== wind.speed || turning !== 0;
+    wind.speed += limit(speed - wind.speed, -3 * dt, 3 * dt);
+    wind.direction += limit(turning, -0.5 * dt, 0.5 * dt);
+    if (Math.abs(turning) < 1e-9) wind.direction = turn(Number(controls.direction.value));
+    return isChanging;
+  }
+
+  function writeScene(dt, frame) {
+    // The slider tells where the wind comes from, clockwise from ahead of the ship's first
+    // course. Seen from above, +x lies to the left of +z.
+    const toward = [wind.speed * Math.sin(wind.direction), -wind.speed * Math.cos(wind.direction)];
+    cloudDrift[0] += 0.0012 * toward[0] * dt;
+    cloudDrift[1] += 0.0012 * toward[1] * dt;
+    const t = limit((wind.speed - 8) / 18, 0, 1);
+    const storm = t * t * (3 - 2 * t);
+    floats.set([...toward, time, dt], 0);
+    floats.set([look.yaw, look.pitch, look.distance, canvas.width / canvas.height], 4);
+    floats.set([1.15 + 0.25 * storm, storm], 8);
+    integers.set([1, frame], 10);
+    floats.set([...cloudDrift, 0, 0], 12);
+    device.queue.writeBuffer(sceneBuffer, 0, scene);
+  }
+
+  // Draw everything on the ship except the ropes with the given pipelines.
+  function drawShip(pass, meshes, sheets) {
+    pass.setBindGroup(0, meshGroup);
+    pass.setPipeline(meshes);
+    pass.setVertexBuffer(0, vertexBuffer);
+    pass.setIndexBuffer(indexBuffer, 'uint32');
+    for (const [first, size, instance, copies] of ship.draws) pass.drawIndexed(size, copies, first, 0, instance);
+    pass.setBindGroup(0, clothGroup);
+    pass.setPipeline(sheets);
+    pass.draw(SHEET_VERTICES, count('sheets'));
+  }
+
+  let frame = 0;
+  controls.restart.addEventListener('click', () => { frame = 0; });
+  const fitCanvas = drawingTargets(device, canvas, linearFormat, SAMPLES);
+  function drawFrame(dt) {
+    now = 1 - now;
+    const { colour, depth } = fitCanvas();
+    if (frame === 0) resetShip();
+    time = (time + dt) % REPEAT_TIME;
+    const windChanges = moveWind(dt) || frame === 0;
+    writeScene(dt, frame);
+
+    const encoder = device.createCommandEncoder();
+    const physics = encoder.beginComputePass({ timestampWrites: timer?.writes(0) });
+    const run = (pipeline, bindings, ...workgroups) => {
+      physics.setPipeline(pipeline);
+      physics.setBindGroup(0, bindings);
+      physics.dispatchWorkgroups(...workgroups);
+    };
+    sea.makeWaves(run, now, windChanges);
+    run(sampleWater, waterGroups[now], 1);
+    run(stepShip, shipGroup, 1);
+    for (let i = 0; i < EXCHANGES; i++) {
+      run(moveSheets, sheetsGroup, count('sheets'));
+      run(moveRig, rigGroup, 1);
+    }
+    run(placeRopes, ropesGroup, Math.ceil(count('rope_points') / 64));
+    run(placeCamera, cameraGroups[now], 1);
+    run(stepFoam, foamGroups[now], ...sea.foamGroups);
+    physics.end();
+
+    // Draw the ship as the sun sees her. Nearer the sun means a greater depth.
+    const shade = encoder.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: shadowMap, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      timestampWrites: timer && { querySet: timer.queries, beginningOfPassWriteIndex: 2 },
+    });
+    drawShip(shade, meshShadow, clothShadow);
+    shade.setBindGroup(0, linesGroup);
+    shade.setPipeline(lineShadow);
+    shade.draw(6, count('rope_segments'));
+    shade.end();
+
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{
+        view: colour.createView(),
+        resolveTarget: context.getCurrentTexture().createView({ format: linearFormat }),
+        loadOp: 'clear',
+        storeOp: 'discard',
+      }],
+
+      // Reversed depth runs from 1 at the near plane towards 0 at infinity.
+      depthStencilAttachment: { view: depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+      timestampWrites: timer && { querySet: timer.queries, endOfPassWriteIndex: 3 },
+    });
+    pass.setBindGroup(0, seaGroups[now]);
+    pass.setPipeline(sky);
+    pass.draw(3);
+    pass.setBindGroup(1, lookGroup);
+    drawShip(pass, meshPipeline, clothPipeline);
+    pass.setBindGroup(0, seaGroups[now]);
+    pass.setPipeline(water);
+    sea.drawWater(pass);
+
+    // The thinnest ropes fade into whatever lies behind them, so draw them last.
+    pass.setBindGroup(0, linesGroup);
+    pass.setPipeline(linePipeline);
+    pass.draw(6, count('rope_segments'));
+    pass.end();
+    timer?.resolve(encoder);
+    device.queue.submit([encoder.finish()]);
+    timer?.collect();
+    frame++;
+  }
+  runFrames({ canvas, device, isLost, timer, longestStep: MAX_FRAME_DT, draw: drawFrame });
+}
+
+main().catch(showFailure);

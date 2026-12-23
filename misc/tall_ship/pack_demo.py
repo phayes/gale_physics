@@ -1,0 +1,776 @@
+"""Pack the ship for the web demo.
+
+    python3 misc/tall_ship/pack_demo.py [FOLDER] [--no-textures]
+
+Reads `gale.glb` and `ship.json` from FOLDER, or from beside this script, and writes `demo/ship/`: one file of
+buffers that the demo copies straight to the GPU, a JSON file that says what each buffer
+holds, and the textures. Needs NumPy and Pillow.
+
+Positions in the buffers are in metres from the ship's centre of mass, with +X to port, +Y up
+and +Z towards the bow. The parts of each spar are in the spar's own axes, measured from its
+own centre of mass.
+"""
+
+import gzip
+import io
+import json
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE.parent.parent / "demo" / "ship"
+
+# Match `ship_scene.wesl`. Larger numbers than these two stand for a point of a sail.
+HULL = 0xFFFFFFFF
+HULL_MIRRORED = 0xFFFFFFFE
+CLOTH = 0x10000
+RUDDER, WHEEL = 26, 27
+CLOTH_POINTS = 512
+
+PINE_DENSITY = 600.0
+PINE_STIFFNESS = 1e10
+ROPE_STIFFNESS = 6e8
+
+MASTS = [f"Mast_{mast}_{part}" for mast in ("Fore", "Main", "Mizzen") for part in ("Lower", "Topmast", "Topgallant")]
+YARDS = [
+    "Yard_Fore_Course", "Yard_Fore_Topsail", "Yard_Fore_Topgallant", "Yard_Fore_Royal",
+    "Yard_Main_Course", "Yard_Main_Topsail", "Yard_Main_Topgallant", "Yard_Main_Royal",
+    "Yard_Mizzen_Crossjack", "Yard_Mizzen_Topsail", "Yard_Mizzen_Topgallant", "Yard_Mizzen_Royal",
+]
+BODIES = MASTS + ["Bowsprit", "Jibboom"] + YARDS + ["Yard_Spritsail", "Gaff_Spanker", "Boom_Spanker"]
+BODY = {name: i for i, name in enumerate(BODIES)}
+assert len(BODIES) == RUDDER
+
+# Height in the ship's axes where the deck holds each lower mast.
+PARTNERS = {"Fore": 8.0, "Main": 7.0, "Mizzen": 9.0}
+
+
+# ---- glTF ----
+
+class Model:
+    def __init__(self, path):
+        data = path.read_bytes()
+        size = struct.unpack("<I", data[12:16])[0]
+        self.json = json.loads(data[20:20 + size])
+        self.binary = data[28 + size:]
+        self.nodes = {node["name"]: node for node in self.json["nodes"] if "mesh" in node}
+        self.materials = [material["name"] for material in self.json["materials"]]
+
+    def view(self, index):
+        view = self.json["bufferViews"][index]
+        start = view.get("byteOffset", 0)
+        return self.binary[start:start + view["byteLength"]]
+
+    def array(self, index):
+        accessor = self.json["accessors"][index]
+        kind = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}[accessor["componentType"]]
+        width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[accessor["type"]]
+        start = accessor.get("byteOffset", 0)
+        array = np.frombuffer(self.view(accessor["bufferView"]), kind, accessor["count"] * width, start)
+        return array.reshape(-1, width)
+
+    def image(self, texture):
+        source = self.json["images"][self.json["textures"][texture["index"]]["source"]]
+        return Image.open(io.BytesIO(self.view(source["bufferView"]))).convert("RGB")
+
+    def matrix(self, name):
+        """Return the rotation and scale, and the position of a node on the ship."""
+        node = self.nodes[name]
+        turn = rotation(node.get("rotation", [0, 0, 0, 1])) * np.array(node.get("scale", [1, 1, 1]))
+        return turn, np.array(node.get("translation", [0, 0, 0]), float)
+
+    def parts(self, mesh):
+        """Yield positions, normals, texture coordinates, shade, triangles and material."""
+        for part in self.json["meshes"][mesh]["primitives"]:
+            read = {name: self.array(index) for name, index in part["attributes"].items()}
+            shade = read["COLOR_0"][:, 0].astype(float) if "COLOR_0" in read else np.ones(len(read["POSITION"]))
+            if shade.max() > 1.0:
+                shade = shade / 255.0
+            yield (
+                read["POSITION"].astype(float), read["NORMAL"].astype(float), read["TEXCOORD_0"].astype(float),
+                shade, self.array(part["indices"]).reshape(-1, 3).astype(np.uint32), self.materials[part["material"]],
+            )
+
+
+def rotation(q):
+    x, y, z, w = q
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def quaternion(m):
+    """Return the quaternion of a rotation matrix, as x, y, z, w."""
+    w = 0.5 * np.sqrt(max(1 + m[0, 0] + m[1, 1] + m[2, 2], 0))
+    if w > 1e-3:
+        return np.array([m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1], 4 * w * w]) / (4 * w)
+    raise ValueError("half-turns are not needed here")
+
+
+# ---- Spars ----
+
+class Spar:
+    """A stiff mast section or yard. `axes` holds its own axes as columns, with x along it."""
+
+    def __init__(self, model, name, origin):
+        turn, place = model.matrix(name)
+        solids = [(p @ turn.T + place - origin, t) for p, _, _, _, t, _ in model.parts(model.nodes[name]["mesh"])]
+        points = np.concatenate([p for p, _ in solids])
+        near = points.mean(0)
+        corners = np.concatenate([p[t] for p, t in solids]) - near
+
+        # Add up the tetrahedra between the origin and each triangle to get the mass, the
+        # centre and the second moments of the solid.
+        a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
+        volumes = np.einsum("ij,ij->i", a, np.cross(b, c)) / 6
+        volume = volumes.sum()
+        self.mass = PINE_DENSITY * volume
+        self.centre = (volumes[:, None] * (a + b + c)).sum(0) / 4 / volume
+        total = a + b + c
+        moments = sum(np.einsum("i,ij,ik->jk", volumes, p, p) for p in (a, b, c, total)) / 20
+        spread = PINE_DENSITY * (moments - volume * np.outer(self.centre, self.centre))
+        self.centre += near
+
+        # The length runs along the direction of the largest spread. Masts and sprits stay
+        # upright in the ship's axes, and yards turn about the vertical.
+        _, vectors = np.linalg.eigh(spread)
+        along = vectors[:, 2]
+        if name.startswith("Mast"):
+            self.axes = np.eye(3)
+        elif name.startswith("Yard"):
+            along = np.array([along[0], 0, along[2]]) * np.sign(along[0])
+            along /= np.linalg.norm(along)
+            self.axes = np.column_stack([along, [0, 1, 0], np.cross(along, [0, 1, 0])])
+        else:
+            side = np.cross([0, 1, 0], along)
+            side /= np.linalg.norm(side)
+            if along[2] < 0:
+                along, side = -along, -side
+            self.axes = np.column_stack([side, np.cross(along, side), along])
+        self.rest = quaternion(self.axes)
+        self.points = points
+        self.length = np.ptp((points - self.centre) @ along)
+        self.radius = np.sqrt(volume / (np.pi * self.length))
+
+        # The rings and bands leave small gaps that spoil the smallest moment. Use that of a
+        # cylinder there.
+        own = self.axes.T @ spread @ self.axes
+        self.inertia = np.trace(own) - np.diag(own)
+        self.inertia[self.inertia.argmin()] = 0.5 * self.mass * self.radius**2
+
+    def own(self, point):
+        return (np.asarray(point, float) - self.centre) @ self.axes
+
+
+# ---- Attachments ----
+
+class Ship:
+    def __init__(self, model, data):
+        self.model, self.data = model, data
+        self.origin = np.array(data["hull"]["centre_of_mass"])
+        self.spars = [Spar(model, name, self.origin) for name in BODIES]
+        self.sheets = data["sails"] + data["flags"]
+        self.sheet_index = {sheet["object"]: i for i, sheet in enumerate(self.sheets)}
+        self.sheet_points = [self.reorder(sheet, sheet["points"]) for sheet in self.sheets]
+        self.ropes = {rope["object"]: rope for rope in data["ropes"]}
+        self.deadeye_bodies = {}
+        for rope in data["ropes"]:
+            if rope["start"]["object"].startswith("Deadeyes"):
+                aloft = "Topmast_Shroud" in rope["object"]
+                self.deadeye_bodies[rope["start"]["object"]] = (
+                    BODY["Mast_" + rope["object"].split("_")[3] + "_Lower"] if aloft else HULL
+                )
+
+    def reorder(self, sheet, points):
+        """Put the points row by row and measure them from the centre of mass."""
+        columns, rows = sheet["grid"]
+        points = np.array(points, float).reshape(columns, rows, -1).transpose(1, 0, 2).reshape(columns * rows, -1)
+        return points - self.origin if points.shape[1] == 3 else points
+
+    def body_of(self, name, point):
+        """Return the body that carries an object, or the hull."""
+        if name in BODY:
+            return BODY[name]
+        kind, _, rest = name.partition("_")
+        if kind == "Top":
+            return BODY[f"Mast_{rest}_Lower"]
+        if kind == "Crosstrees":
+            return BODY[f"Mast_{rest}_Topmast"]
+        if name == "Dolphin_Striker":
+            return BODY["Bowsprit"]
+        if name in self.deadeye_bodies:
+            return self.deadeye_bodies[name]
+        if name in self.ropes:
+            rope = self.ropes[name]
+            ends = [rope["start"], rope["end"]]
+            near = min(ends, key=lambda end: np.linalg.norm(np.array(end["position"]) - self.origin - point))
+            return self.body_of(near["object"], point)
+        return HULL
+
+    def mount(self, name, point):
+        """Return the attachment of a point on an object: a position and what carries it."""
+        if name in self.sheet_index:
+            sheet = self.sheet_index[name]
+            gaps = np.linalg.norm(self.sheet_points[sheet] - point, axis=1)
+            nearest = int(gaps.argmin())
+            return point - self.sheet_points[sheet][nearest], CLOTH + CLOTH_POINTS * sheet + nearest
+        return self.on_body(self.body_of(name, point), point)
+
+    def on_body(self, body, point):
+        return (self.spars[body].own(point) if body < CLOTH else np.asarray(point, float)), body
+
+
+def order_passes(held):
+    """Group constraints so that no two in a pass share a body, as in `build_rigging.rs`."""
+    held = [frozenset(body for body in bodies if body < CLOTH) for bodies in held]
+    uses = {body: sum(body in bodies for bodies in held) for body in range(len(BODIES))}
+    order = sorted(range(len(held)), key=lambda i: -max((uses[body] for body in held[i]), default=0))
+    passes = []
+    for i in order:
+        free = next((p for p in passes if not p[0] & held[i]), None)
+        if free is None:
+            free = [set(), []]
+            passes.append(free)
+        free[0] |= held[i]
+        free[1].append(i)
+    return [members for _, members in passes]
+
+
+# ---- Buffers ----
+
+class Pack:
+    def __init__(self):
+        self.sections, self.data = {}, bytearray()
+
+    def add(self, name, data, stride):
+        """Append a buffer whose elements take `stride` bytes."""
+        data = bytes(data)
+        assert len(data) % stride == 0, name
+        self.sections[name] = {"offset": len(self.data), "size": len(data), "count": len(data) // stride}
+        self.data += data + bytes(-len(data) % 4)
+
+
+def point_words(point, last):
+    """Pack a vector and an integer into 16 bytes."""
+    return struct.pack("<3fI", *point, last)
+
+
+def pack_bodies(pack, ship):
+    out = bytearray()
+    for name, spar in zip(BODIES, ship.spars):
+        # Say how the crew turns this spar: 1 for square yards, 2 for the gaff and boom.
+        kind, modelled = 0, 0.0
+        if name in YARDS:
+            kind = 1
+            modelled = np.arctan2(-spar.axes[2, 0], spar.axes[0, 0])
+        elif name in ("Gaff_Spanker", "Boom_Spanker"):
+            kind = 2
+            aft = -spar.axes[:, 2]
+            modelled = np.arctan2(-aft[0], -aft[2])
+        out += 2 * (point_words(spar.centre, 0) + struct.pack("<4f", *spar.rest) + bytes(32))
+        out += struct.pack("<4f", *(1 / spar.inertia), 1 / spar.mass)
+        out += struct.pack("<If2f", kind, modelled, 0.0, 0.0)
+
+    # The rudder and the wheel turn without mass.
+    for name, axis in (("Rudder", [0.0, 0.9961, -0.0878]), ("Wheel", [0.0, 0.0, 1.0])):
+        place = ship.model.matrix(name)[1] - ship.origin
+        out += 2 * (point_words(place, 0) + struct.pack("<4f", 0, 0, 0, 1) + bytes(32)) + bytes(16)
+        out += struct.pack("<I3f", 3, *axis)
+    pack.add("bodies", out, 160)
+
+
+def pack_joints(pack, ship):
+    spars = ship.spars
+    joints = []
+
+    def join(a, b, point, bend, twist):
+        joints.append((a, b, np.asarray(point, float), bend, twist))
+
+    # The mast sections overlap. Join each to the one below in the middle of the overlap.
+    def give(spar):
+        return 0.75 * spar.length / (PINE_STIFFNESS * np.pi * spar.radius**4 / 4)
+
+    def overlap(lower, upper):
+        along = spars[lower].centre - spars[upper].centre
+        axis = np.argmax(abs(along))
+        span = [spars[upper].points[:, axis], spars[lower].points[:, axis]]
+        middle = 0.5 * (span[0].min() + span[1].max())
+        share = (middle - spars[upper].centre[axis]) / along[axis]
+        return spars[upper].centre + share * along
+
+    for mast, height in PARTNERS.items():
+        lower, topmast, topgallant = (BODY[f"Mast_{mast}_{part}"] for part in ("Lower", "Topmast", "Topgallant"))
+        foot = spars[lower].centre.copy()
+        foot[1] = height - ship.origin[1]
+        join(HULL, lower, foot, give(spars[lower]), 1e-8)
+        join(lower, topmast, overlap(lower, topmast), give(spars[topmast]), 1e-7)
+        join(topmast, topgallant, overlap(topmast, topgallant), give(spars[topgallant]), 1e-6)
+    bowsprit, jibboom = BODY["Bowsprit"], BODY["Jibboom"]
+    root = spars[bowsprit].centre - 0.12 * spars[bowsprit].length * spars[bowsprit].axes[:, 2]
+    join(HULL, bowsprit, root, give(spars[bowsprit]), 1e-8)
+    join(bowsprit, jibboom, overlap(bowsprit, jibboom), give(spars[jibboom]), 1e-6)
+
+    # Two ropes from the ends of each yard hold its angle. Work out how much they give.
+    hinges = {hinge["object"]: np.array(hinge["pivot"]) - ship.origin for hinge in ship.data["hinges"]}
+    parts = {"Course": "Lower", "Crossjack": "Lower", "Topsail": "Topmast", "Topgallant": "Topgallant", "Royal": "Topgallant"}
+    for name in YARDS:
+        _, mast, part = name.split("_")
+        brace = ship.ropes[f"Rope_Brace_{mast}_{part}_Port"]
+        arm = 0.5 * spars[BODY[name]].length
+        spring = 2 * ROPE_STIFFNESS * np.pi * brace["radius"] ** 2 / brace["length"]
+        join(BODY[f"Mast_{mast}_{parts[part]}"], BODY[name], hinges[name], 1e-8, 1 / (spring * arm * arm))
+    join(bowsprit, BODY["Yard_Spritsail"], hinges["Yard_Spritsail"], 1e-7, 1e-6)
+    for name in ("Gaff_Spanker", "Boom_Spanker"):
+        join(BODY["Mast_Mizzen_Lower"], BODY[name], hinges[name], 1e-7, 1e-6)
+
+    out, passes = bytearray(), []
+    first = 0
+    for members in order_passes([(a, b) for a, b, *_ in joints]):
+        passes.append((0, 0, first, len(members)))
+        first += len(members)
+        for a, b, point, bend, twist in (joints[i] for i in members):
+            out += point_words(*ship.on_body(a, point)) + point_words(*ship.on_body(b, point))
+            axes = np.eye(3) if a == HULL else spars[a].axes
+            axis = axes.T @ [0.0, 1.0, 0.0]
+            rest = quaternion(axes.T @ spars[b].axes)
+            out += struct.pack("<4f", *axis, 1e-9) + struct.pack("<4f", *rest)
+            out += struct.pack("<5f", 0.0, 0.0, 0.0, bend, twist) + bytes(12)
+    pack.add("joints", out, 96)
+    return passes
+
+
+def pack_tethers(pack, ship):
+    """Pack the ropes that hold up the masts. The other ropes are only drawn."""
+    ropes = []
+    for rope in ship.data["ropes"]:
+        ends = [rope["start"]] + rope["via"] + [rope["end"]]
+        points = [np.array(end["position"]) - ship.origin for end in ends]
+        mounts = [ship.mount(end["object"], point) for end, point in zip(ends, points)]
+        if rope["kind"] == "standing" and len({body for _, body in mounts}) > 1 and "Slings" not in rope["object"]:
+            ropes.append((mounts, points, rope["radius"]))
+
+    out, passes = bytearray(), []
+    first = 0
+    for members in order_passes([[body for _, body in mounts] for mounts, _, _ in ropes]):
+        passes.append((first, len(members), 0, 0))
+        first += len(members)
+        for mounts, points, radius in (ropes[i] for i in members):
+            for point, body in mounts + [(np.zeros(3), HULL)] * (5 - len(mounts)):
+                out += point_words(point, body)
+            length = sum(np.linalg.norm(b - a) for a, b in zip(points, points[1:]))
+            out += struct.pack("<I2fI", len(mounts), 0.999 * length, length / (ROPE_STIFFNESS * np.pi * radius**2), 0)
+    pack.add("tethers", out, 96)
+    return passes
+
+
+def pack_sheets(pack, ship):
+    """Pack the sails and flags, their starting points and what holds them."""
+    sheets, starts, pins = bytearray(), bytearray(), bytearray()
+    pin_count = 0
+    for index, sheet in enumerate(ship.sheets):
+        columns, rows = sheet["grid"]
+        points = ship.sheet_points[index]
+        cut = ship.reorder(sheet, sheet["as_cut"])
+        corners = [cut[0], cut[columns - 1], cut[(rows - 1) * columns], cut[-1]]
+        bulge = np.zeros(2)
+        if sheet["kind"] == "square":
+            bulge = cut[(rows - 1) * columns + columns // 2] - 0.5 * (corners[2] + corners[3])
+        origin = points.mean(0)
+
+        held = sorted(i + columns * j for i, j in sheet["held_points"])
+        first = pin_count
+        pin_of = {}
+        for point in held:
+            pin_of[point] = pin_count
+            pin_count += 1
+            pins += pack_pin(ship, sheet, index, point, points[point])
+        for number in range(CLOTH_POINTS):
+            place = points[number] - origin if number < len(points) else np.zeros(3)
+            starts += point_words(place, pin_of.get(number, HULL)) + bytes(16)
+
+        # Flags are light. Sails are heavy canvas.
+        weight, bend = (0.25, 3e-1) if sheet["kind"] == "flag" else (0.8, 3e-2)
+        sheets += struct.pack("<8f", *np.concatenate(corners)) + struct.pack("<8f", 0, 0, *bulge, 0, 0, 0, 0)
+        sheets += struct.pack("<3fI", *origin, columns)
+        sheets += struct.pack("<3I2f3I", rows, first, len(held), weight, bend, cloth_layer(ship, sheet), 0, 0)
+    pack.add("sheets", sheets, 112)
+    pack.add("cloth", starts, 32)
+    pack.add("pins", pins, 48)
+
+
+def pack_pin(ship, sheet, index, point, place):
+    """Say what one held point of a sail follows, and what feels its pull."""
+    columns, rows = sheet["grid"]
+    i, j = point % columns, point // columns
+    name, corners, edges = sheet["object"], sheet["corners"], sheet.get("edges", {})
+    load = 0
+    share = 0.0
+    if sheet["kind"] == "square":
+        yard = BODY[name.replace("Sail", "Yard")]
+        if j == 0:
+            ends = [ship.on_body(yard, place)] * 2
+        else:
+            # The lower corners hang below the next yard. Those of the lowest sail swing
+            # with its yard, while their ropes pull on the hull.
+            corner = corners["clew_port" if i == 0 else "clew_starboard"]["object"]
+            load = int(corner not in BODY)
+            ends = [ship.on_body(BODY.get(corner, yard), place)] * 2
+    elif sheet["kind"] == "triangular":
+        if i == 0:
+            stay = ship.ropes[edges["luff"]["object"]]
+            high, low = (np.array(stay[end]["position"]) - ship.origin for end in ("start", "end"))
+            line = low - high
+            share = float(np.clip((place - high) @ line / (line @ line), 0, 1))
+            ends = []
+            for end in ("start", "end"):
+                body = ship.body_of(stay[end]["object"], place)
+                ends.append(ship.on_body(body, place))
+        else:
+            # The sheet moves to the other side when the wind does.
+            ends = [(place, HULL_MIRRORED)] * 2
+    elif sheet["kind"] == "gaff":
+        body = "Boom_Spanker" if (i, j) == (columns - 1, 0) else "Gaff_Spanker" if j == rows - 1 else "Mast_Mizzen_Lower"
+        ends = [ship.on_body(BODY[body], place)] * 2
+    elif name == "Flag_Ensign":
+        peak, boom = BODY["Gaff_Spanker"], BODY["Boom_Spanker"]
+        rope = ship.ropes["Rope_Halyard_Ensign"]
+        high, low = (rope[end]["position"][1] - ship.origin[1] for end in ("start", "end"))
+        share = (high - place[1]) / (high - low)
+        ends = [ship.on_body(peak, place), ship.on_body(boom, place)]
+    else:
+        ends = [ship.on_body(BODY[corners["hoist_top"]["object"]], place)] * 2
+    return point_words(*ends[0]) + point_words(*ends[1]) + struct.pack("<f3I", share, point, load, index)
+
+
+# ---- Ropes to draw ----
+
+def pack_ropes(pack, ship):
+    """Pack every rope as points that follow whatever holds their ends."""
+    points, segments = bytearray(), bytearray()
+    count = 0
+
+    def add(ends, share, deviation):
+        nonlocal points, count
+        points += point_words(*ends[0]) + point_words(*ends[1]) + struct.pack("<4f", *deviation, share)
+        count += 1
+
+    def link(radius, colour):
+        nonlocal segments
+        segments += struct.pack("<2IfI", count - 2, count - 1, radius, colour)
+
+    for rope in ship.data["ropes"]:
+        line = np.array(rope["points"], float) - ship.origin
+        fixed = [(0, rope["start"])] + [(via["point"], via) for via in rope["via"]] + [(len(line) - 1, rope["end"])]
+        colour = int(rope["kind"] == "standing")
+        for (first, start), (last, end) in zip(fixed, fixed[1:]):
+            span = line[first:last + 1]
+            ends = [ship.mount(start["object"], span[0]), ship.mount(end["object"], span[-1])]
+            if "Sheet" in rope["object"] and rope["object"].endswith("Staysail_Starboard") or "Jib_Starboard" in rope["object"]:
+                ends = [(point, HULL_MIRRORED if body == HULL else body) for point, body in ends]
+            travelled = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(span, axis=0), axis=1))])
+            for number, (point, share) in enumerate(zip(span, travelled / travelled[-1])):
+                deviation = point - (span[0] + share * (span[-1] - span[0]))
+                # Ropes that gather in a sail lie on it.
+                if "Buntline" in rope["object"] and point[1] < span[-1][1] - 0.4:
+                    on_sail = ship.mount(start["object"], point)
+                    add([on_sail, on_sail], 0.0, np.zeros(3))
+                else:
+                    add(ends, share, deviation)
+                if number:
+                    link(rope["radius"], colour)
+
+    # The steps of a rope ladder move with the ropes that carry it, from the hull or the lower
+    # mast at the bottom to the mast above at the top.
+    for ladder in ship.data["ratlines"]:
+        _, mast, part, _ = ladder["object"].split("_")
+        upper = BODY[f"Mast_{mast}_{part}"]
+        lower = HULL if part == "Lower" else BODY[f"Mast_{mast}_Lower"]
+        lines = [np.array(line, float) - ship.origin for line in ladder["lines"]]
+        low, high = lines[0][:, 1].min(), lines[-1][:, 1].max()
+        for line in lines:
+            for number, point in enumerate(line):
+                share = float(np.clip((point[1] - low) / (high - low), 0, 1))
+                add([ship.on_body(lower, point), ship.on_body(upper, point)], share, np.zeros(3))
+                if number:
+                    link(ladder["radius"], 1)
+    pack.add("rope_points", points, 48)
+    pack.add("rope_segments", segments, 16)
+
+
+# ---- Hull ----
+
+def hull_widths(ship):
+    """Return half the width of the hull at each height and distance along it."""
+    vertices = np.array(ship.data["buoyancy_hull"]["vertices"]) - ship.origin
+    stations = np.unique(vertices[:, 2].round(1))
+    # The stern slopes, so its points do not share one station.
+    sections = []
+    for z in stations:
+        section = vertices[abs(vertices[:, 2] - z) < 0.05]
+        if len(section) >= 12:
+            sections.append((z, section[section[:, 0] > 0]))
+    zs = np.linspace(-26.0, 26.0, 128)
+    ys = np.linspace(-5.0, 9.0, 64)
+    table = np.zeros((len(sections), len(ys)))
+    for row, (_, section) in enumerate(sections):
+        section = section[np.argsort(section[:, 1])]
+        table[row] = np.interp(ys, section[:, 1], section[:, 0], left=0.0)
+    places = [z for z, _ in sections]
+    widths = np.array([np.interp(zs, places, table[:, j], left=0.0, right=0.0) for j in range(len(ys))])
+    return zs, ys, widths
+
+
+def pack_hull(pack, ship):
+    zs, ys, widths = hull_widths(ship)
+    pack.add("hull_widths", widths.astype("<f4").tobytes(), 4)
+
+    # Split the hull into slices along its length, each with two layers on both sides. The
+    # upper layer reaches above the water, so the ship floats up when she sinks deeper.
+    water = -ship.origin[1]
+    edges = np.linspace(zs[0], zs[-1], 13)
+    layers = [(ys[0], water - 1.8), (water - 1.8, water + 2.6)]
+    boxes = []
+    for low_z, high_z in zip(edges, edges[1:]):
+        inside = (zs >= low_z) & (zs < high_z)
+        for low, high in layers:
+            under = (ys >= low) & (ys <= min(high, water))
+            width = widths[np.ix_(under, inside)].mean()
+            if width > 0.05:
+                boxes.append([width, low, high, low_z, high_z])
+    boxes = np.array(boxes)
+
+    # Widen the boxes until they carry the ship at her waterline.
+    under = np.minimum(boxes[:, 2], water) - boxes[:, 1]
+    lengths = boxes[:, 4] - boxes[:, 3]
+    boxes[:, 0] *= ship.data["hull"]["displaced_volume"] / (2 * boxes[:, 0] * under * lengths).sum()
+
+    out = bytearray()
+    for width, low, high, low_z, high_z in boxes:
+        for side in (-1, 1):
+            centre = [0.5 * side * width, 0.5 * (low + high), 0.5 * (low_z + high_z)]
+            out += struct.pack("<4f4f", *centre, 0.0, width, high - low, high_z - low_z, 0.0)
+    pack.add("hull_parts", out, 32)
+
+    # Report how well the boxes stand in for the hull.
+    volumes = 2 * boxes[:, 0] * under * lengths
+    heights = (volumes * (boxes[:, 1] + 0.5 * under)).sum() / volumes.sum()
+    along = (volumes * 0.5 * (boxes[:, 3] + boxes[:, 4])).sum() / volumes.sum()
+    surface = boxes[:, 2] > water
+    second = (2 * boxes[surface, 0] ** 3 * lengths[surface] / 3).sum()
+    print(f"boxes: centre of lift {along:+.2f} m along, metacentric height {second / volumes.sum() + heights:.2f} m")
+    return {"first": [float(zs[0]), float(ys[0])], "last": [float(zs[-1]), float(ys[-1])], "size": [len(zs), len(ys)]}
+
+
+# ---- Meshes ----
+
+SMALL = [
+    "oak", "tarred_rope", "dark", "black_paint", "hemp_rope", "red_paint", "iron", "pine", "bronze", "gilt",
+    "cream_paint", "blue_paint", "glass", "hammocks", "deck", "grating", "lantern_glass", "yellow_paint", "copper",
+]
+HULL_LAYER = 255
+CLOTHS = [
+    "sail_course", "sail_topsail", "sail_topgallant", "sail_stay", "sail_spanker",
+    "flag_ensign", "flag_blue", "flag_pennant", "flag_checks",
+]
+
+
+def cloth_layer(ship, sheet):
+    mesh = ship.model.json["meshes"][ship.model.nodes[sheet["object"]]["mesh"]]
+    return CLOTHS.index(ship.model.materials[mesh["primitives"][0]["material"]])
+
+
+def pack_vertices(positions, normals, uvs, shade, layer, body, scale):
+    vertices = np.zeros(len(positions), [("place", "<i2", 4), ("normal", "i1", 4), ("look", "u1", 4), ("uv", "<f4", 2)])
+    vertices["place"][:, :3] = np.round(positions / scale * 32767)
+    vertices["normal"][:, :3] = np.round(normals * 127)
+    vertices["look"][:, 0] = layer
+    vertices["look"][:, 1] = np.round(np.clip(shade, 0, 1) * 255)
+    vertices["look"][:, 2] = body
+    vertices["uv"] = uvs
+    return vertices
+
+
+def pack_meshes(pack, ship):
+    """Pack the ship's parts. Fixed parts and spars form one mesh, and the rest repeat."""
+    model = ship.model
+    vertices, indices, instances, draws = [], [], bytearray(), []
+    vertex_count = index_count = 0
+    uses = {}
+    for name, node in model.nodes.items():
+        if name.startswith(("Rope_", "Ratlines_", "Sail_", "Flag_", "Pennant_")):
+            continue
+        uses.setdefault(node["mesh"], []).append(name)
+
+    def add_mesh(mesh, place, scale, body):
+        nonlocal vertex_count, index_count
+        for positions, normals, uvs, shade, triangles, material in model.parts(mesh):
+            layer = HULL_LAYER if material == "hull" else SMALL.index(material)
+            positions, normals = place(positions, normals)
+            vertices.append(pack_vertices(positions, normals, uvs, shade, layer, body, scale))
+            indices.append(triangles + vertex_count)
+            vertex_count += len(positions)
+            index_count += triangles.size
+
+    # Give parts that appear once the axes of the body that carries them.
+    scale = 50.0
+    for mesh, names in uses.items():
+        if len(names) > 1:
+            continue
+        name = names[0]
+        turn, move = model.matrix(name)
+        body = {"Rudder": RUDDER, "Wheel": WHEEL}.get(name)
+        if body is None:
+            body = ship.body_of(name, None)
+
+        def place(positions, normals, turn=turn, move=move, body=body):
+            facing = normals @ np.linalg.inv(turn)
+            facing /= np.maximum(np.linalg.norm(facing, axis=1, keepdims=True), 1e-9)
+            points = positions @ turn.T + move - ship.origin
+            if body < RUDDER:
+                axes = ship.spars[body].axes
+                return (points - ship.spars[body].centre) @ axes, facing @ axes
+            if body in (RUDDER, WHEEL):
+                return points - (move - ship.origin), facing
+            return points, facing
+
+        add_mesh(mesh, place, scale, 255 if body == HULL else body)
+    draws.append([0, index_count, 0, 1])
+    instances += np.array([[scale, 0, 0, 0], [0, scale, 0, 0], [0, 0, scale, 0]], "<f4").tobytes()
+    instances += struct.pack("<4I", HULL, 0, 0, 0)
+
+    # Small rigging parts move with the end of the rope that they sit on.
+    rope_ends = []
+    for rope in ship.data["ropes"]:
+        for end in [rope["start"]] + rope["via"] + [rope["end"]]:
+            rope_ends.append((np.array(end["position"]) - ship.origin, end["object"]))
+    end_places = np.array([place for place, _ in rope_ends])
+
+    def carrier(name, point):
+        if name in ship.deadeye_bodies:
+            return ship.on_body(ship.deadeye_bodies[name], point)
+        if name.startswith("Block"):
+            gaps = np.linalg.norm(end_places - point, axis=1)
+            if gaps.min() < 0.8:
+                return ship.mount(rope_ends[int(gaps.argmin())][1], point)
+        return point, HULL
+
+    instance_count = 1
+    for mesh, names in uses.items():
+        if len(names) == 1:
+            continue
+        reach = max(np.abs(positions).max() for positions, *_ in model.parts(mesh))
+        start = index_count
+        add_mesh(mesh, lambda positions, normals: (positions, normals), reach, 255)
+        draws.append([start, index_count - start, instance_count, len(names)])
+        instance_count += len(names)
+        for name in names:
+            turn, move = model.matrix(name)
+            place, body = carrier(name, move - ship.origin)
+            if body < RUDDER:
+                turn = ship.spars[body].axes.T @ turn
+            instances += np.column_stack([turn * reach, place]).astype("<f4").tobytes()
+            instances += struct.pack("<4I", body, 0, 0, 0)
+
+    pack.add("vertices", np.concatenate(vertices).tobytes(), 24)
+    pack.add("indices", np.concatenate(indices).astype("<u4").tobytes(), 4)
+    pack.add("instances", instances, 64)
+    return draws
+
+
+# ---- Textures ----
+
+def write_textures(model):
+    materials = {material["name"]: material for material in model.json["materials"]}
+
+    def linear_to_srgb(value):
+        return 12.92 * value if value < 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
+
+    # Return a material's colour, normal and roughness pictures at one size.
+    def pictures(name, size):
+        material = materials[name]
+        surface = material["pbrMetallicRoughness"]
+        if "baseColorTexture" in surface:
+            colour = model.image(surface["baseColorTexture"]).resize(size, Image.LANCZOS)
+        else:
+            flat = [round(255 * linear_to_srgb(channel)) for channel in surface["baseColorFactor"][:3]]
+            colour = Image.new("RGB", size, tuple(flat))
+        normal = Image.new("RGB", size, (128, 128, 255))
+        if "normalTexture" in material:
+            normal = model.image(material["normalTexture"]).resize(size, Image.LANCZOS)
+        if "metallicRoughnessTexture" in surface:
+            rough = model.image(surface["metallicRoughnessTexture"]).resize(size, Image.LANCZOS)
+        else:
+            rough = Image.new("RGB", size, (255, round(255 * surface.get("roughnessFactor", 1)), round(255 * surface.get("metallicFactor", 1))))
+        return colour, normal, rough
+
+    # Lay the small textures out on one sheet per kind.
+    cell, columns = 512, 5
+    rows = -(-len(SMALL) // columns)
+    sheets = [Image.new("RGB", (columns * cell, rows * cell)) for _ in range(3)]
+    for i, name in enumerate(SMALL):
+        for sheet, picture in zip(sheets, pictures(name, (cell, cell))):
+            sheet.paste(picture, (i % columns * cell, i // columns * cell))
+    for sheet, name in zip(sheets, ("colour", "normal", "rough")):
+        sheet.save(OUT / f"small_{name}.webp", quality=82, method=6)
+    colour, _, rough = pictures("hull", (4096, 2048))
+    colour.save(OUT / "hull_colour.webp", quality=80, method=6)
+    _, normal, _ = pictures("hull", (2048, 1024))
+    normal.save(OUT / "hull_normal.webp", quality=85, method=6)
+    rough.resize((2048, 1024), Image.LANCZOS).save(OUT / "hull_rough.webp", quality=75, method=6)
+    cell, columns = 1024, 3
+    sheet = Image.new("RGB", (columns * cell, columns * cell))
+    for i, name in enumerate(CLOTHS):
+        sheet.paste(pictures(name, (cell, cell))[0], (i % columns * cell, i // columns * cell))
+    sheet.save(OUT / "cloth_colour.webp", quality=82, method=6)
+    return {"small": len(SMALL), "cloth": len(CLOTHS)}
+
+
+def sail_uvs(ship):
+    """Return each sheet's texture coordinates row by row, padded to a full sheet."""
+    out = np.zeros((len(ship.sheets), CLOTH_POINTS, 2), "<f4")
+    for index, sheet in enumerate(ship.sheets):
+        mesh = ship.model.nodes[sheet["object"]]["mesh"]
+        uvs = np.concatenate([part[2] for part in ship.model.parts(mesh)])
+        columns, rows = sheet["grid"]
+        uvs = uvs[:columns * rows].reshape(columns, rows, 2).transpose(1, 0, 2).reshape(-1, 2)
+        out[index, :len(uvs)] = uvs
+    return out
+
+
+def main():
+    folders = [Path(name) for name in sys.argv[1:] if not name.startswith("--")]
+    source = folders[0] if folders else HERE
+    model = Model(source / "gale.glb")
+    ship = Ship(model, json.loads((source / "ship.json").read_text()))
+    OUT.mkdir(parents=True, exist_ok=True)
+    pack = Pack()
+    pack_bodies(pack, ship)
+    passes = pack_tethers(pack, ship) + pack_joints(pack, ship)
+    pack.add("passes", b"".join(struct.pack("<4I", *entry) for entry in passes), 16)
+    pack_sheets(pack, ship)
+    pack.add("cloth_uvs", sail_uvs(ship).tobytes(), 8)
+    pack_ropes(pack, ship)
+    table = pack_hull(pack, ship)
+    draws = pack_meshes(pack, ship)
+    textures = write_textures(model) if "--no-textures" not in sys.argv else {"small": len(SMALL), "cloth": len(CLOTHS)}
+
+    (OUT / "ship.bin.gz").write_bytes(gzip.compress(bytes(pack.data), 9, mtime=0))
+    info = {"sections": pack.sections, "draws": draws, "hull_table": table, "layers": textures}
+    (OUT / "ship.json").write_text(json.dumps(info, indent=1) + "\n")
+    for name, section in pack.sections.items():
+        print(f"{name:14} {section['count']:7} {section['size'] / 1024:8.0f} KB")
+    for file in sorted(OUT.iterdir()):
+        print(f"{file.name:20} {file.stat().st_size / 1024:8.0f} KB")
+    for name, spar in zip(BODIES, ship.spars):
+        print(f"{name:24} {spar.mass:7.0f} kg  {spar.length:5.1f} m  radius {spar.radius:.3f}  inertia {spar.inertia.round(1)}")
+    print("passes", len(passes), "hull table", table)
+
+
+if __name__ == "__main__":
+    main()

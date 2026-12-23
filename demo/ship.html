@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gale ship demo</title>
+<link rel="stylesheet" href="page.css">
+<script>
+  if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embed');
+</script>
+</head>
+<body>
+<canvas id="view" tabindex="0" role="application" aria-label="A tall ship under full sail on open sea. Change the direction and strength of the wind and watch how she sails. Drag to look around."></canvas>
+<div id="loading" role="status"><span>Loading</span></div>
+<form id="controls">
+  <h1>Gale ship</h1>
+  <p id="message" role="alert"></p>
+  <p id="notice"></p>
+  <label>Wind <input type="range" name="wind" min="0" max="25" step="1" value="10"><output name="speed">10 m/s</output></label>
+  <label>Direction <input type="range" name="direction" min="0" max="355" step="5" value="250"><output name="bearing">250°</output></label>
+  <button type="button" name="restart">Start again</button>
+  <dl>
+    <dt>Frames per second</dt><dd id="fps">–</dd>
+    <dt>Physics on the GPU</dt><dd id="physics">–</dd>
+    <dt>Drawing on the GPU</dt><dd id="drawing">–</dd>
+  </dl>
+  <p>The crew trims the sails and steers around the wind. Drag to look around.<span class="wide"> Scroll to move closer or further away.</span></p>
+</form>
+<script type="module" src="ship.js"></script>
+</body>
+</html>

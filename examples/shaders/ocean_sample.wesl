@@ -1,5 +1,6 @@
 //! Sample the repeating ocean tiles at positions on the flat, undisturbed sea.
 
+import gale_physics::effects::floating::FloatingWater;
 import gale_physics::effects::ocean::OceanSurface;
 import nibe_gpu::math::interpolation::bilinear_vec3f;
 import package::ocean_scene::{points, tiles};
@@ -44,6 +45,30 @@ public fn displacement_at(displacement: texture_2d_array<f32>, rest: vec2f, spac
         }
     }
     return total;
+}
+
+/// Returns the height and velocity of the water at a fixed `place` in metres. `share` runs from
+/// 0 for the sea in `before` to 1 for the sea in `now`, `dt` seconds later. Waves shorter than
+/// about twice `spacing` metres are smoothed out.
+@must_use
+public fn water_between(
+    before: texture_2d_array<f32>,
+    now: texture_2d_array<f32>,
+    place: vec2f,
+    spacing: f32,
+    share: f32,
+    dt: f32,
+) -> FloatingWater {
+    // Work backwards from the target position to find where the water started.
+    var rest = place;
+    var first = vec3f(0.0);
+    var last = vec3f(0.0);
+    for (var i = 0u; i < 5u; i++) {
+        last = displacement_at(now, rest, spacing);
+        first = displacement_at(before, rest, spacing);
+        rest = place - mix(first, last, share).xz;
+    }
+    return FloatingWater(mix(first.y, last.y, share), (last - first) / dt);
 }
 
 /// Returns texture coordinates for `rest` in metres, with grid points aligned to texel

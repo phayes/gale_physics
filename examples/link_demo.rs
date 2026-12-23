@@ -10,7 +10,7 @@ use workgroup::config::WorkgroupConfig;
 // Build the simulation shaders for each effect. The main demo runs `bake_rock` once at
 // startup, draws the scene with `draw` and adds flames with `volume`. The benchmark alone
 // uses `benchmark_water` and `benchmark_ground`. The ocean page uses the `ocean_` shaders.
-const SHADERS: [&str; 26] = [
+const SHADERS: [&str; 36] = [
     "meadow",
     "grass",
     "step_campfire",
@@ -37,6 +37,16 @@ const SHADERS: [&str; 26] = [
     "ocean_foam",
     "ocean_draw",
     "ocean_objects",
+    "ship_textures",
+    "ship_float",
+    "ship_sails",
+    "ship_rig",
+    "ship_ropes",
+    "ship_foam",
+    "ship_sea",
+    "ship_mesh",
+    "ship_cloth",
+    "ship_lines",
 ];
 
 // Each entry gives the shader name, invocations per workgroup and shared memory in 32-bit
@@ -45,11 +55,16 @@ const SHADERS: [&str; 26] = [
 // Reserve 7 words per tree point, 3 per rope point and 6 per flag point. Flags need one more
 // word per 32 points to mark those pinned to the pole. Nibe's Fourier transform uses 4 words
 // per invocation.
-const WORKGROUPS: [(&str, u32, u32); 4] = [
+//
+// The largest of the ship's sails has 506 points, 45 of them held. Its forces take 3 words per
+// held point. The rigging takes 17 words for each of the 26 spars.
+const WORKGROUPS: [(&str, u32, u32); 6] = [
     ("tree", 64, 7 * 64),
     ("swing", 32, 3 * 32),
     ("flag", 128, 6 * 512 + 16),
     ("ocean_waves", 64, 4 * 64),
+    ("ship_sails", 256, 6 * 512 + 2 * 16 + 3 * 45 + 1),
+    ("ship_rig", 64, 17 * 26 + 4 * 64),
 ];
 
 // Resolve imports from the example directory and Gale's packages. Write one WGSL
