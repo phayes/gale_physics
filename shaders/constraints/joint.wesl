@@ -164,7 +164,8 @@ public fn joint_angles_3d(a: vec4f, b: vec4f, settings: JointSettings_3d) -> Joi
 /// joints need these two, even a fixed joint, for which any axis will do.
 ///
 /// - A joint stops the bodies at a limit but doesn't pull them there.
-/// - A twist outside the limits goes back the shorter way round.
+/// - A twist outside the limits goes back the shorter way round. With only one limit, the
+///   twist may go from there to half a turn on the open side.
 /// - Within about 0.045 radians of a bend of half a turn, the twist is left alone.
 ///
 /// `dt` is the length of the step in seconds and must

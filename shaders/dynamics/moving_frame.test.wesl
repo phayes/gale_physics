@@ -27,18 +27,22 @@ const quarter = vec4f(0.0, 0.0, 0.70710678, 0.70710678);
 const uneven = RigidBody_3d(vec3f(1.0, 0.25, 0.5), 0.5);
 
 // The velocity changes by (1, 0, 0) in 0.5 s, which is an acceleration of (2, 0, 0). Gravity
-// minus that is (-2, -10, 0) in the scene. The carrier's x axis points along the scene's +y and
-// its y axis along −x, so on board this is (-10, 2, 0). In the same way, the spin (0, 3, 0)
-// becomes (3, 0, 0) and its change of (0, 1, 2) / 0.5 becomes (2, 0, 4).
+// minus that is (-2, -10, 0) in the scene. At the end, the carrier is turned by half a turn
+// about z, which reverses x and y, so on board this is (2, 10, 0).
+//
+// At the start, the carrier's x axis points along the scene's y axis, so the spin (0, 3, 0) is
+// (3, 0, 0) on board. The spin (0, 4, 2) at the end is (0, -4, 2) on board. It has changed by
+// (-3, -4, 2) in 0.5 s.
 @expects(vec3(true))
 fn test_moving_frame_from_states() -> vec3<bool> {
+    let half = vec4f(0.0, 0.0, 1.0, 0.0);
     let before = RigidState_3d(RigidPose_3d(vec3f(5.0), quarter), vec3f(4.0, 1.0, 0.0), vec3f(0.0, 3.0, 0.0));
-    let after = RigidState_3d(RigidPose_3d(vec3f(7.0), quarter), vec3f(5.0, 1.0, 0.0), vec3f(0.0, 4.0, 2.0));
+    let after = RigidState_3d(RigidPose_3d(vec3f(7.0), half), vec3f(5.0, 1.0, 0.0), vec3f(0.0, 4.0, 2.0));
     let frame = moving_frame_3d(before, after, vec3f(0.0, -10.0, 0.0), 0.5);
     return vec3(
-        approx_eq_abs_vec3f(frame.gravity, vec3f(-10.0, 2.0, 0.0), 1e-5),
+        approx_eq_abs_vec3f(frame.gravity, vec3f(2.0, 10.0, 0.0), 1e-5),
         approx_eq_abs_vec3f(frame.spin, vec3f(3.0, 0.0, 0.0), 1e-5),
-        approx_eq_abs_vec3f(frame.spin_rate, vec3f(2.0, 0.0, 4.0), 1e-5),
+        approx_eq_abs_vec3f(frame.spin_rate, vec3f(-6.0, -8.0, 4.0), 1e-5),
     );
 }
 

@@ -58,9 +58,10 @@ How a carrier moves, as felt on board. Give all vectors along the carrier's own 
 For a carrier at rest, set `gravity` and leave the rest zero.
 
 - `gravity` Gravity minus the acceleration of the frame's origin, in length units per second
-  squared. In free fall it is zero.
+  squared. In free fall it is zero. Use the direction of the carrier's axes at the end of
+  its step.
 
-- `spin` The carrier's spin in radians per second. It points along the rotation axis, as in
+- `spin` The carrier's spin at the start of its step, in radians per second. It points along the rotation axis, as in
   `gale_physics::dynamics::rigid_body::RigidState_3d`.
 
 - `spin_rate` How fast `spin` changes, in radians per second squared.

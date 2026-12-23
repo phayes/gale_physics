@@ -18,8 +18,9 @@ Drag in the scene to move the capsule, or
 
 Most functions take plain values and return plain values. A step takes a state
 and a time step, and returns the new state. You decide how to store it. Ropes,
-cloth, rigged trees and rigging also use memory shared by a workgroup, as
-[Ropes, cloth and plants](connected_objects.md) explains.
+cloth and rigged trees also use memory shared by a workgroup, as
+[Ropes, cloth and plants](connected_objects.md) explains. So does
+[rigging](reference/effects/rigging.md).
 
 ## Make a ball bounce
 
