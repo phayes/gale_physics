@@ -1,4 +1,4 @@
-//! Fill the garden's wind texture before the first frame, one texel per invocation.
+//! Fill the wind texture for the garden or the ship before the first frame, one texel per invocation.
 
 import gale_physics::fields::wind::wind_tile_texel;
 import package::breeze::{wind_cells, wind_seed, wind_side};

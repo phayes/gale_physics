@@ -87,6 +87,10 @@
 //! - Read the wind the same way for everything in a scene. The texture and
 //!   `wind_velocity` give different patterns unless both counts equal the tile's cells.
 //!
+//! - Don't estimate slopes, such as the spin of the air, by comparing nearby readings.
+//!   Samplers round the blend to about 256 steps between texels, which spoils small
+//!   differences. Use `wind_velocity` for that.
+//!
 //! Blending between texels smooths the swirls. This table compares the result with the
 //! exact pattern. Errors are root mean square values, as a share of the root mean square
 //! eddy speed and of `gust_strength`.

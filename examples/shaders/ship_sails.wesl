@@ -26,7 +26,7 @@ import gale_physics::effects::cloth::{
     cloth_solved,
     cloth_store
 };
-import gale_physics::fields::wind::{Wind, wind_velocity};
+import gale_physics::fields::wind::Wind;
 import gale_physics::solvers::xpbd::xpbd_multiplier_change_vec3f;
 import nibe_gpu::collectives::reduce::{reduce_max_vec3f, reduce_min_vec3f, reduce_or_u32};
 import nibe_gpu::geom::box::{Box_3d_f32, box_pad_3d, box_ray_interval_3d};
@@ -34,6 +34,7 @@ import nibe_gpu::geom::segment::{segment_closest_parameter_3d, segment_distance_
 import nibe_gpu::math::vector::cross_2d;
 import nibe_gpu::sdf::gradient::sdf_capsule_grad_3d;
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
+import package::breeze::{baked_wind, wind_seed};
 import package::ship_state::{
     Pin,
     Sheet,
@@ -96,12 +97,12 @@ fn flow_on_board(place: vec3f) -> Flow {
     let offset = quat_rotate(hull.pose.orientation, place);
     let position = hull.pose.position + offset;
 
-    // Gusts about 60 m wide and swirls about 8 m wide drift with the wind.
+    // Gusts 64 m wide and swirls 8 m wide drift with the wind.
     let mean = vec3f(scene.wind.x, 0.0, scene.wind.y);
     let speed = length(mean);
     let drift = vec3f(scene.cloud_drift.x, 0.0, scene.cloud_drift.y) / 0.0012;
     let period = vec3f(512.0);
-    let wind = Wind(mean, 0.18 * speed, drift, 0.07 * speed, period, 7u, vec3i(8), vec3i(64));
+    let wind = Wind(mean, 0.18 * speed, drift, 0.07 * speed, period, wind_seed, vec3i(8), vec3i(64));
 
     // Wind slows near the sea surface. The wind control sets the speed at 10 m.
     let height = pow(max(position.y, 1.0) / 10.0, 0.12);
@@ -109,7 +110,7 @@ fn flow_on_board(place: vec3f) -> Flow {
 
     // Ignore waves when calculating drag on submerged cloth.
     let wet = smoothstep(0.5, -0.5, position.y);
-    let velocity = (1.0 - wet) * height * wind_velocity(position, wind) - moving;
+    let velocity = (1.0 - wet) * height * baked_wind(position, wind) - moving;
     return Flow(quat_rotate(quat_conjugate(hull.pose.orientation), velocity), mix(air_density, sea_density, wet));
 }
 

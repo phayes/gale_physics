@@ -6,6 +6,7 @@ import {
   GpuTimer, SCRATCH_FEATURE, drawingTargets, fail, limit, loadConstants, loadShader, openDevice, orbit, runFrames, showFailure,
 } from './common.js';
 import { REPEAT_TIME, SCENE_BYTES, VIEW_BYTES, bindGroup, computeMaker, createSea } from './sea.js';
+import { bakeWind } from './wind.js';
 
 const canvas = document.querySelector('#view');
 const controls = document.querySelector('#controls');
@@ -117,11 +118,13 @@ async function main() {
   const sceneBuffer = buffer('scene', SCENE_BYTES, UNIFORM | COPY_DST);
   const viewBuffer = buffer('view', VIEW_BYTES, STORAGE);
   const names = [
-    'ocean_camera', 'ship_float', 'ship_sails', 'ship_press', 'ship_rig', 'ship_ropes', 'ship_foam', 'ship_sea', 'ship_mesh', 'ship_cloth', 'ship_lines',
+    'ocean_camera', 'ship_float', 'ship_sails', 'ship_press', 'ship_rig', 'ship_ropes', 'ship_foam', 'ship_sea', 'ship_mesh', 'ship_cloth', 'ship_lines', 'bake_wind',
   ];
   const [constants, ship, ...modules] = await Promise.all([loadConstants(), loadShip(), ...names.map((name) => loadShader(device, name))]);
-  const [camera, float, sails, press, rig, ropes, foam, seaDraw, mesh, cloth, lines] = modules;
-  const [sea, textures] = await Promise.all([createSea(device, constants, sceneBuffer), loadTextures(device, ship.layers)]);
+  const [camera, float, sails, press, rig, ropes, foam, seaDraw, mesh, cloth, lines, windBake] = modules;
+  const [sea, textures, windEntries] = await Promise.all([
+    createSea(device, constants, sceneBuffer), loadTextures(device, ship.layers), bakeWind(device, windBake),
+  ]);
 
   // Copy the ship's buffers to the GPU.
   const upload = (name, usage) => {
@@ -251,6 +254,7 @@ async function main() {
   ]);
   const sheetsGroup = group(moveSheets, [
     at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(5, stored.pins), at(6, pulls), at(12, missing), at(14, stored.solid_ropes),
+    ...windEntries.map(({ binding, resource }) => at(binding, resource)),
   ]);
   const pressGroup = group(pressSpars, [
     at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(12, missing), at(14, stored.solid_ropes),

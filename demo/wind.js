@@ -1,4 +1,4 @@
-// Fill the wind texture that the garden's effects read. Used by the demo and the benchmark.
+// Fill the wind texture shared by the garden, the ship and the benchmark.
 
 // Match `wind_side` in `breeze.wesl`.
 const WIND_SIDE = 64;
