@@ -22,56 +22,56 @@
   },
   "sheets": {
    "offset": 18944,
-   "size": 2688,
+   "size": 3072,
    "count": 24
   },
   "cloth": {
-   "offset": 21632,
+   "offset": 22016,
    "size": 393216,
    "count": 12288
   },
   "pins": {
-   "offset": 414848,
-   "size": 26928,
+   "offset": 415232,
+   "size": 35904,
    "count": 561
   },
   "cloth_uvs": {
-   "offset": 441776,
+   "offset": 451136,
    "size": 98304,
    "count": 12288
   },
   "rope_points": {
-   "offset": 540080,
+   "offset": 549440,
    "size": 245952,
    "count": 5124
   },
   "rope_segments": {
-   "offset": 786032,
+   "offset": 795392,
    "size": 70128,
    "count": 4383
   },
   "hull_widths": {
-   "offset": 856160,
+   "offset": 865520,
    "size": 32768,
    "count": 8192
   },
   "hull_parts": {
-   "offset": 888928,
+   "offset": 898288,
    "size": 1280,
    "count": 40
   },
   "vertices": {
-   "offset": 890208,
+   "offset": 899568,
    "size": 3853032,
    "count": 160543
   },
   "indices": {
-   "offset": 4743240,
+   "offset": 4752600,
    "size": 1762848,
    "count": 440712
   },
   "instances": {
-   "offset": 6506088,
+   "offset": 6515448,
    "size": 25984,
    "count": 406
   }

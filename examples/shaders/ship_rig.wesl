@@ -17,6 +17,7 @@ import gale_physics::effects::rigging::{
 };
 import nibe_gpu::transforms::quaternion::quat_rotate;
 import package::ship_state::{
+    Pin,
     bodies,
     exchanges,
     joints,
@@ -36,29 +37,40 @@ import workgroup::scratch::{scratch_max_missing, scratch_report_exhaustion};
 
 const steps_per_second = 480.0;
 
-// Returns the load of the sails on a spar about its centre, or on the hull about hers. Use
+// Returns the load of one held point on a spar about its centre, or on the hull about hers. Use
 // `spar_count` for the hull.
+fn pin_load(pin: Pin, force: vec3f, spar: u32) -> RigidLoad_3d {
+    var load = RigidLoad_3d();
+    if pin.load_hull == 1u || pin.a >= spar_count {
+        if spar == spar_count {
+            load = rigid_force_at_3d(pin_place(pin, true), force);
+        }
+        return load;
+    }
+    if pin.a == spar {
+        let arm = quat_rotate(bodies[spar].now.pose.orientation, pin.a_point);
+        load = rigid_force_at_3d(arm, (1.0 - pin.share) * force);
+    }
+    if pin.b == spar {
+        let arm = quat_rotate(bodies[spar].now.pose.orientation, pin.b_point);
+        load = rigid_load_add_3d(load, rigid_force_at_3d(arm, pin.share * force));
+    }
+    if pin.b >= spar_count && spar == spar_count {
+        load = rigid_load_add_3d(load, rigid_force_at_3d(pin_place(pin, true), pin.share * force));
+    }
+    return load;
+}
+
+// Returns the load of all sails and flags on a spar or on the hull.
 fn sail_load(spar: u32) -> RigidLoad_3d {
     var load = RigidLoad_3d();
     for (var i = 0u; i < arrayLength(&pins); i++) {
+        // While a sail is partly taken in, its corners hang between two places.
         let pin = pins[i];
-        let force = pulls[i].xyz;
-        if pin.load_hull == 1u || pin.a >= spar_count {
-            if spar == spar_count {
-                load = rigid_load_add_3d(load, rigid_force_at_3d(pin_place(pin, true), force));
-            }
-            continue;
-        }
-        if pin.a == spar {
-            let arm = quat_rotate(bodies[spar].now.pose.orientation, pin.a_point);
-            load = rigid_load_add_3d(load, rigid_force_at_3d(arm, (1.0 - pin.share) * force));
-        }
-        if pin.b == spar {
-            let arm = quat_rotate(bodies[spar].now.pose.orientation, pin.b_point);
-            load = rigid_load_add_3d(load, rigid_force_at_3d(arm, pin.share * force));
-        }
-        if pin.b >= spar_count && spar == spar_count {
-            load = rigid_load_add_3d(load, rigid_force_at_3d(pin_place(pin, true), pin.share * force));
+        let hoisted = ship.hoisted[pin.sheet];
+        load = rigid_load_add_3d(load, pin_load(pin, hoisted * pulls[i].xyz, spar));
+        if hoisted < 1.0 {
+            load = rigid_load_add_3d(load, pin_load(pins[pin.gathers_to], (1.0 - hoisted) * pulls[i].xyz, spar));
         }
     }
     return load;

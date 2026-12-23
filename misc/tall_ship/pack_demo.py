@@ -45,6 +45,21 @@ BODIES = MASTS + ["Bowsprit", "Jibboom"] + YARDS + ["Yard_Spritsail", "Gaff_Span
 BODY = {name: i for i, name in enumerate(BODIES)}
 assert len(BODIES) == RUDDER
 
+# How the crew takes in each kind of sheet, matching `ship_state.wesl`.
+KINDS = ["flag", "square", "triangular", "gaff"]
+
+# The wind in m/s that each sail stands before the crew takes it in, and how much of it then
+# still catches the wind.
+TAKEN_IN = {
+    "Fore_Royal": (11.0, 0.08), "Main_Royal": (11.5, 0.08), "Mizzen_Royal": (11.0, 0.08),
+    "Flying_Jib": (12.0, 0.1), "Main_Topgallant_Staysail": (12.0, 0.1), "Mizzen_Topgallant_Staysail": (12.0, 0.1),
+    "Fore_Topgallant": (13.5, 0.08), "Main_Topgallant": (14.0, 0.08), "Mizzen_Topgallant": (13.0, 0.08),
+    "Mizzen_Topmast_Staysail": (15.0, 0.1), "Mizzen_Staysail": (18.0, 0.1), "Main_Topmast_Staysail": (18.5, 0.1),
+    "Jib": (16.0, 0.1), "Fore_Topmast_Staysail": (22.0, 0.75), "Spanker": (16.5, 0.12),
+    "Main_Course": (16.0, 0.08), "Fore_Course": (18.0, 0.08),
+    "Fore_Topsail": (17.0, 0.5), "Main_Topsail": (17.5, 0.5), "Mizzen_Topsail": (19.0, 0.08),
+}
+
 # Height in the ship's axes where the deck holds each lower mast.
 PARTNERS = {"Fore": 8.0, "Main": 7.0, "Mizzen": 9.0}
 
@@ -385,11 +400,14 @@ def pack_sheets(pack, ship):
 
         held = sorted(i + columns * j for i, j in sheet["held_points"])
         first = pin_count
-        pin_of = {}
+        pin_of = {point: first + number for number, point in enumerate(held)}
+        pin_count += len(held)
         for point in held:
-            pin_of[point] = pin_count
-            pin_count += 1
-            pins += pack_pin(ship, sheet, index, point, points[point])
+            # Say where this point goes when the crew takes the sail in: up to the yard, down to
+            # the lowest corner or in to the mast.
+            i, j = point % columns, point // columns
+            gathered = {"square": i, "triangular": 0, "gaff": columns * j}.get(sheet["kind"], point)
+            pins += pack_pin(ship, sheet, point, points[point]) + struct.pack("<4I", pin_of[gathered], index, 0, 0)
         for number in range(CLOTH_POINTS):
             place = points[number] - origin if number < len(points) else np.zeros(3)
             starts += point_words(place, pin_of.get(number, HULL)) + bytes(16)
@@ -398,19 +416,28 @@ def pack_sheets(pack, ship):
         weight, bend = (0.25, 3e-1) if sheet["kind"] == "flag" else (0.8, 3e-2)
         sheets += struct.pack("<8f", *np.concatenate(corners)) + struct.pack("<8f", 0, 0, *bulge, 0, 0, 0, 0)
         sheets += struct.pack("<3fI", *origin, columns)
-        sheets += struct.pack("<3I2f3I", rows, first, len(held), weight, bend, cloth_layer(ship, sheet), 0, 0)
-    pack.add("sheets", sheets, 112)
+        sheets += struct.pack("<3I2f2I", rows, first, len(held), weight, bend, cloth_layer(ship, sheet), KINDS.index(sheet["kind"]))
+        sheets += struct.pack("<5f", *TAKEN_IN.get(sheet["object"].removeprefix("Sail_"), (100.0, 1.0)), 0, 0, 0)
+    pack.add("sheets", sheets, 128)
     pack.add("cloth", starts, 32)
-    pack.add("pins", pins, 48)
+    pack.add("pins", pins, 64)
 
 
-def pack_pin(ship, sheet, index, point, place):
+def pack_pin(ship, sheet, point, place):
     """Say what one held point of a sail follows, and what feels its pull."""
     columns, rows = sheet["grid"]
     i, j = point % columns, point // columns
     name, corners, edges = sheet["object"], sheet["corners"], sheet.get("edges", {})
     load = 0
     share = 0.0
+
+    # Corners hang on ropes that give a little, up to where they are made fast on deck. Give
+    # the stretch in metres per newton. A sail is laced straight to its yard.
+    def stretch(rope_name, more=0.0):
+        rope = ship.ropes[rope_name]
+        return (rope["length"] + more) / (ROPE_STIFFNESS * np.pi * rope["radius"] ** 2)
+
+    give = 0.0
     if sheet["kind"] == "square":
         yard = BODY[name.replace("Sail", "Yard")]
         if j == 0:
@@ -420,6 +447,7 @@ def pack_pin(ship, sheet, index, point, place):
             # with its yard, while their ropes pull on the hull.
             corner = corners["clew_port" if i == 0 else "clew_starboard"]["object"]
             load = int(corner not in BODY)
+            give = stretch(name.replace("Sail", "Rope_Sheet") + ("_Port" if i == 0 else "_Starboard"))
             ends = [ship.on_body(BODY.get(corner, yard), place)] * 2
     elif sheet["kind"] == "triangular":
         if i == 0:
@@ -431,21 +459,33 @@ def pack_pin(ship, sheet, index, point, place):
             for end in ("start", "end"):
                 body = ship.body_of(stay[end]["object"], place)
                 ends.append(ship.on_body(body, place))
+
+            # The stay gives sideways like the string of a bow, with 30 kN of tension in it. All
+            # points along it share that. The halyard at the top runs down to the deck.
+            give = rows * np.linalg.norm(line) / (8 * 3e4)
+            if j == rows - 1:
+                give = stretch(name.replace("Sail", "Rope_Halyard"), more=high[1] - 6.0)
+            elif j == 0:
+                give = 2e-5
         else:
             # The sheet moves to the other side when the wind does.
             ends = [(place, HULL_MIRRORED)] * 2
+            give = stretch(name.replace("Sail", "Rope_Sheet") + "_Starboard")
     elif sheet["kind"] == "gaff":
         body = "Boom_Spanker" if (i, j) == (columns - 1, 0) else "Gaff_Spanker" if j == rows - 1 else "Mast_Mizzen_Lower"
         ends = [ship.on_body(BODY[body], place)] * 2
+        give = 3e-5
     elif name == "Flag_Ensign":
         peak, boom = BODY["Gaff_Spanker"], BODY["Boom_Spanker"]
         rope = ship.ropes["Rope_Halyard_Ensign"]
         high, low = (rope[end]["position"][1] - ship.origin[1] for end in ("start", "end"))
         share = (high - place[1]) / (high - low)
         ends = [ship.on_body(peak, place), ship.on_body(boom, place)]
+        give = 1e-3
     else:
         ends = [ship.on_body(BODY[corners["hoist_top"]["object"]], place)] * 2
-    return point_words(*ends[0]) + point_words(*ends[1]) + struct.pack("<f3I", share, point, load, index)
+        give = 1e-3
+    return point_words(*ends[0]) + point_words(*ends[1]) + struct.pack("<f2If", share, point, load, give)
 
 
 # ---- Ropes to draw ----

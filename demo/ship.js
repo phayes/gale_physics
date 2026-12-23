@@ -16,7 +16,8 @@ const SHADOW_SIZE = 2048;
 
 // Match `ship_state.wesl`. The sails and spars exchange forces this often in each frame.
 const EXCHANGES = 2;
-const SHIP_BYTES = 288;
+const SHIP_BYTES = 384;
+const FIRST_SET = 72;
 
 // Vertices for the cells of the largest sail.
 const SHEET_VERTICES = 22 * 21 * 6;
@@ -152,6 +153,7 @@ async function main() {
     start.set(state, 0);
     start.set(state, 16);
     start.set([COURSE, 0, 1, 1], 40);
+    start.fill(1, FIRST_SET);
     device.queue.writeBuffer(shipBuffer, 0, start);
   }
 
@@ -242,7 +244,7 @@ async function main() {
     at(0, sceneBuffer), at(1, shipBuffer), at(20, stored.hull_parts), at(21, waters), at(22, displacements[1 - now]), at(23, displacements[now]),
   ]));
   const shipGroup = group(stepShip, [
-    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(20, stored.hull_parts), at(21, waters),
+    at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(4, stored.sheets), at(20, stored.hull_parts), at(21, waters),
   ]);
   const sheetsGroup = group(moveSheets, [
     at(0, sceneBuffer), at(1, shipBuffer), at(2, stored.bodies), at(3, stored.cloth), at(4, stored.sheets), at(5, stored.pins), at(6, pulls), at(12, missing),

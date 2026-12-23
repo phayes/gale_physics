@@ -14,7 +14,17 @@ import gale_physics::effects::floating::{FloatingPart, FloatingWater, floating_p
 import nibe_gpu::math::consts::{pi, tau};
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_from_rotation_vector, quat_rotate};
 import package::ocean_sample::water_between;
-import package::ship_state::{bodies, body_count, earth_gravity, rudder_body, scene, ship, spar_count, wheel_body};
+import package::ship_state::{
+    bodies,
+    earth_gravity,
+    rudder_body,
+    scene,
+    sheet_count,
+    sheets,
+    ship,
+    spar_count,
+    wheel_body
+};
 
 // A box of the hull, in the ship's axes.
 struct HullPart {
@@ -49,6 +59,9 @@ const closest_to_wind = 1.2;
 
 const widest_brace = 0.663;
 const yard_speed = 0.1;
+
+// Share of a sail that the crew takes in per second.
+const furling_speed = 0.08;
 
 // Dispatch one workgroup.
 @compute @workgroup_size(64)
@@ -93,8 +106,10 @@ fn steer(heading: f32, turning: f32) {
 // Turn the yards, the gaff and the boom to suit the wind felt on board.
 fn set_sails() {
     let hull = ship.now;
-    let still = vec3f(scene.wind.x, 0.0, scene.wind.y) - hull.velocity;
-    let felt = quat_rotate(quat_conjugate(hull.pose.orientation), still);
+    // Measure the wind across the ship as if she lay upright.
+    let bow = normalize(quat_rotate(hull.pose.orientation, vec3f(0.0, 0.0, 1.0)).xz);
+    let still = scene.wind - hull.velocity.xz;
+    let felt = vec3f(still.x * bow.y - still.y * bow.x, 0.0, dot(still, bow));
     let strength = max(length(felt.xz), 0.1);
 
     // Move the staysails and the boom across once the wind has clearly changed sides.
@@ -162,11 +177,13 @@ fn step_ship() {
         // The hull slips ahead easily and resists drifting sideways, more so at speed.
         let ahead = abs(dot(hull.velocity, bow));
         let drag = vec3f(1.0, 1.0, 0.012);
-        let damping = vec3f(0.05 + 0.05 * ahead, 0.7, 0.001);
+        let damping = vec3f(0.12 + 0.05 * ahead, 1.0, 0.001);
         for (var i = 0u; i < arrayLength(&parts); i++) {
+            // The motion of a wave fades with depth.
+            let calmer = exp(0.15 * min(parts[i].centre.y, 0.0));
             let water = FloatingWater(
                 mix(waters[i].start.height, waters[i].end.height, share),
-                mix(waters[i].start.velocity, waters[i].end.velocity, share),
+                calmer * mix(waters[i].start.velocity, waters[i].end.velocity, share),
             );
             let part = FloatingPart(parts[i].centre, parts[i].size, drag, damping);
             load = rigid_load_add_3d(load, floating_part_load(hull, part, water, density, 9.81));
@@ -183,6 +200,14 @@ fn step_ship() {
         ship.before = hull;
     }
     set_sails();
+
+    // Take in the sails that this wind is too strong for, and set the others.
+    let strength = length(scene.wind);
+    for (var i = 0u; i < sheet_count; i++) {
+        let sheet = sheets[i];
+        let excess = smoothstep(sheet.strongest_wind, sheet.strongest_wind + 1.0, strength);
+        ship.hoisted[i] = approach(ship.hoisted[i], mix(1.0, sheet.least_set, excess), furling_speed * scene.dt);
+    }
 
     // Turn the rudder and the wheel that moves it. They have no weight of their own here.
     let axis = vec3f(bodies[rudder_body].turned, bodies[rudder_body].more);

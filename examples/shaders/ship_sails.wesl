@@ -4,6 +4,7 @@ public import workgroup::context::WORKGROUP_SIZE;
 import gale_physics::dynamics::moving_frame::moving_frame_acceleration_3d;
 import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d, plate_step};
 import gale_physics::effects::cloth::{
+    ClothCut,
     ClothMaterial,
     cloth_advance,
     cloth_begin_with_pull,
@@ -11,6 +12,7 @@ import gale_physics::effects::cloth::{
     cloth_end,
     cloth_finish,
     cloth_load,
+    cloth_mass,
     cloth_move_pin,
     cloth_normal,
     cloth_ok,
@@ -23,10 +25,14 @@ import gale_physics::effects::cloth::{
     cloth_store
 };
 import gale_physics::fields::wind::{Wind, wind_velocity};
+import gale_physics::solvers::xpbd::xpbd_multiplier_change_vec3f;
 import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_rotate};
 import package::ship_state::{
+    Pin,
+    Sheet,
     cloth_points,
     exchanges,
+    gaff_sail,
     hull_body,
     missing,
     on_board,
@@ -36,13 +42,18 @@ import package::ship_state::{
     scene,
     sheet_points,
     sheets,
-    ship
+    ship,
+    square_sail,
+    triangular_sail
 };
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_report_exhaustion;
 
 const steps_per_second = 1200.0;
 const air_density = 1.2;
+
+// Seconds that a stretched rope takes to recover most of its length without a load.
+const rope_resist_seconds = 0.02;
 
 // Largest number of points that one of at least 64 invocations handles.
 const own_points = 8u;
@@ -67,31 +78,75 @@ fn wind_on_board(place: vec3f) -> vec3f {
     return quat_rotate(quat_conjugate(hull.pose.orientation), height * wind_velocity(position, wind) - moving);
 }
 
+// Returns the pattern of a sail with only a share of it set. The crew folds the rest away.
+fn shortened(sheet: Sheet, hoisted: f32) -> ClothCut {
+    var cut = sheet.cut;
+    if sheet.kind == square_sail {
+        cut.last_row_start = mix(cut.first_row_start, cut.last_row_start, hoisted);
+        cut.last_row_end = mix(cut.first_row_end, cut.last_row_end, hoisted);
+        cut.last_row_bulge *= hoisted;
+    } else if sheet.kind == triangular_sail {
+        cut.first_row_end = mix(cut.first_row_start, cut.first_row_end, hoisted);
+        cut.last_row_start = mix(cut.first_row_start, cut.last_row_start, hoisted);
+        cut.last_row_end = mix(cut.first_row_start, cut.last_row_end, hoisted);
+    } else if sheet.kind == gaff_sail {
+        cut.first_row_end = mix(cut.first_row_start, cut.first_row_end, hoisted);
+        cut.last_row_end = mix(cut.last_row_start, cut.last_row_end, hoisted);
+    }
+    return cut;
+}
+
+// Returns where a held point is with a share of the sail set, measured from the sheet's origin.
+fn held_place(pin: Pin, hoisted: f32, origin: vec3f, is_now: bool) -> vec3f {
+    let place = pin_place(pin, is_now);
+    if hoisted == 1.0 {
+        return place - origin;
+    }
+    return mix(pin_place(pins[pin.gathers_to], is_now), place, hoisted) - origin;
+}
+
+// Returns the pull on a rope's far end times `dt * dt`. `offset` is how far the held point is from
+// where the rope is fixed, and `slip` is how much of that it gained in this step. The rope also
+// resists a sudden pull, which stops it from twanging.
+fn rope_pull(offset: vec3f, slip: vec3f, give: f32, mass: f32, dt: f32) -> vec3f {
+    let resist = rope_resist_seconds / dt;
+    let error = (offset + resist * slip) / (1.0 + resist);
+    return -xpbd_multiplier_change_vec3f(error, 1.0 / mass, give / (1.0 + resist), vec3f(0.0), dt);
+}
+
 // Dispatch one workgroup per sheet.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let sheet = sheets[group.x];
     let base = group.x * sheet_points;
-    let material = ClothMaterial(sheet.weight, 1e-6, 1e-4, sheet.bend);
+    // A sail keeps its weight when the crew folds it up.
+    let hoisted = ship.hoisted[group.x];
+    let area = select(hoisted, hoisted * hoisted, sheet.kind == triangular_sail);
+    let material = ClothMaterial(sheet.weight / area, 1e-6, 1e-4, sheet.bend);
     let steps = clamp(u32(ceil(scene.dt * steps_per_second / f32(exchanges))), 1u, 20u);
     let dt = scene.dt / f32(exchanges * steps);
     let frame = on_board();
 
-    // Find the wind and the path of each held point once.
-    var cloth = cloth_begin_with_pull(sheet.columns, sheet.rows, sheet.cut, sheet.pin_count, ctx);
+    // Find the wind and the path of each held point once. The yards hold their points firmly.
+    // Ropes hold the others and give a little.
+    var cloth = cloth_begin_with_pull(sheet.columns, sheet.rows, shortened(sheet, hoisted), sheet.pin_count, ctx);
     var winds = array<vec3f, own_points>();
     var starts = array<vec3f, own_points>();
     var ends = array<vec3f, own_points>();
+    var gives = array<f32, own_points>();
+    var tensions = array<vec3f, own_points>();
     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
         let own = point / WORKGROUP_SIZE;
         let stored = cloth_points[base + point];
         winds[own] = wind_on_board(sheet.origin + stored.position);
-        let is_pinned = stored.pin != hull_body;
-        if is_pinned {
-            starts[own] = pin_place(pins[stored.pin], false) - sheet.origin;
-            ends[own] = pin_place(pins[stored.pin], true) - sheet.origin;
+        let is_held = stored.pin != hull_body;
+        if is_held {
+            starts[own] = held_place(pins[stored.pin], hoisted, sheet.origin, false);
+            ends[own] = held_place(pins[stored.pin], hoisted, sheet.origin, true);
+            gives[own] = pins[stored.pin].give;
         }
-        cloth_store(cloth, point, ParticleState_3d(stored.position, stored.velocity), is_pinned);
+        let state = ParticleState_3d(stored.position, stored.velocity);
+        cloth_store(cloth, point, state, is_held && gives[own] == 0.0);
     }
     cloth_share_pins(cloth, ctx);
 
@@ -107,7 +162,7 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             let speed = length(through);
             let normal = cloth_normal(cloth, point);
             let facing = abs(dot(normal, through)) / max(speed, 1e-3);
-            let rate = 0.5 * air_density * speed / sheet.weight;
+            let rate = 0.5 * air_density * speed / material.mass_per_area;
             var moved = plate_step(state, gravity, winds[own], normal, rate * (2.2 - 0.9 * facing), 0.03 * rate, dt);
             if all(normal == vec3f(0.0)) {
                 moved = particle_step_3d(state, gravity, winds[own], rate, dt);
@@ -117,9 +172,17 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         }
         cloth_relax_xpbd(cloth, material, dt, ctx);
         for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
-            let solved = cloth_solved(cloth, point);
-            let velocity = (solved - cloth_load(cloth, point).position) / dt;
-            cloth_finish(cloth, point, ParticleState_3d(solved, velocity));
+            let own = point / WORKGROUP_SIZE;
+            let previous = cloth_load(cloth, point).position;
+            var solved = cloth_solved(cloth, point);
+            if gives[own] > 0.0 {
+                let path = (ends[own] - starts[own]) / f32(steps);
+                let pull = rope_pull(solved - starts[own] - f32(step + 1u) * path, solved - previous - path, gives[own],
+                    cloth_mass(cloth, material, point), dt);
+                solved -= pull / cloth_mass(cloth, material, point);
+                tensions[own] += pull / (dt * dt * f32(steps));
+            }
+            cloth_finish(cloth, point, ParticleState_3d(solved, (solved - previous) / dt));
         }
         cloth = cloth_advance(cloth);
     }
@@ -130,8 +193,11 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             let state = cloth_load(cloth, point);
             cloth_points[base + point].position = state.position;
             cloth_points[base + point].velocity = state.velocity;
+            let own = point / WORKGROUP_SIZE;
             if cloth_pinned(cloth, point) {
                 pulls[cloth_points[base + point].pin] = vec4f(cloth_pull(cloth, material, point), 0.0);
+            } else if gives[own] > 0.0 {
+                pulls[cloth_points[base + point].pin] = vec4f(tensions[own], 0.0);
             }
         }
     }

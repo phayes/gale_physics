@@ -26,6 +26,15 @@ public const wheel_body = 27u;
 /// Points kept for each sail or flag, used or not.
 public const sheet_points = 512u;
 
+/// Sails, followed by the flags.
+public const sheet_count = 24u;
+
+/// How the crew takes in a sheet: up to its yard, down to its lowest corner or in to the mast.
+/// Flags stay up.
+public const square_sail = 1u;
+public const triangular_sail = 2u;
+public const gaff_sail = 3u;
+
 /// Body numbers for points that sit on the hull. Points on the mirrored hull move to the other
 /// side with the lower corners of the staysails.
 public const hull_body = 0xffffffffu;
@@ -56,6 +65,8 @@ public struct Ship {
     old_side: f32,
     /// Turn of each spar from the way it was modelled, in radians.
     angles: array<f32, body_count>,
+    /// Share of each sail that is set, from nearly 0 for a furled sail to 1.
+    hoisted: array<f32, sheet_count>,
 }
 
 /// A spar, with its pose, velocity and spin in the ship's axes.
@@ -85,6 +96,12 @@ public struct Sheet {
     bend: f32,
     /// Texture layer.
     layer: u32,
+    /// `square_sail`, `triangular_sail`, `gaff_sail` or 0 for a flag.
+    kind: u32,
+    /// Wind in m/s that the full sail stands.
+    strongest_wind: f32,
+    /// Share of the sail that stays set in a stronger wind.
+    least_set: f32,
 }
 
 /// One point of a sail or flag.
@@ -106,6 +123,11 @@ public struct Pin {
     point: u32,
     /// 1 to pass the pull to the hull instead of the bodies.
     load_hull: u32,
+    /// Distance in metres that the ropes holding this point give per newton. Zero for a point
+    /// laced straight to a yard.
+    give: f32,
+    /// The pin that this point moves to when the crew takes the sail in.
+    gathers_to: u32,
     sheet: u32,
 }
 
@@ -156,7 +178,7 @@ public fn mounted(body: u32, point: vec3f, is_now: bool) -> vec3f {
     return rigid_point_position_3d(bodies[body].before.pose, point);
 }
 
-/// Returns where a held point of a sail belongs, in the ship's axes.
+/// Returns where a held point of a fully set sail belongs, in the ship's axes.
 @must_use
 public fn pin_place(pin: Pin, is_now: bool) -> vec3f {
     return mix(mounted(pin.a, pin.a_point, is_now), mounted(pin.b, pin.b_point, is_now), pin.share);
