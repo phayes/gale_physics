@@ -16,6 +16,7 @@
 - [collision](reference/collision.md)
   - [contact](reference/collision/contact.md)
   - [surface](reference/collision/surface.md)
+  - [sweep](reference/collision/sweep.md)
 - [constraints](reference/constraints.md)
   - [bend](reference/constraints/bend.md)
   - [distance](reference/constraints/distance.md)

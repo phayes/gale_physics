@@ -11,14 +11,16 @@ For a rigid object in 3D, you can test several points on the same object.
 A falling log can tip when one end hits the ground. Rigid contacts have
 friction but no bounce.
 
-Gale checks for contact only at the end of a step. A fast drop can pass
-right through a thin roof. See [Building a frame](../building_a_frame.md#step-length)
-for choosing a shorter step.
+The contact functions look only at the end of a step. A fast drop can pass
+right through a thin roof. Take shorter steps or search the whole path with
+a [sweep](collision/sweep.md). [Building a frame](../building_a_frame.md#step-length)
+helps you choose.
 
 ## Modules
 
 - surface
 - contact
+- sweep
 
 ## Push leaves aside as a character walks past
 

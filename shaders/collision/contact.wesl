@@ -27,7 +27,8 @@
 //! three common problems.
 //!
 //! - A particle can pass through a thin object if it travels farther than its diameter
-//!   plus the object's thickness in one step.
+//!   plus the object's thickness in one step. `gale_physics::collision::sweep` prevents this
+//!   without shorter steps.
 //! - Bounces can grow higher over time when restitution is close to 1.
 //! - A particle held on a slope by friction can creep downhill. `contact_project_3d`
 //!   avoids this for particles that don't need to bounce.

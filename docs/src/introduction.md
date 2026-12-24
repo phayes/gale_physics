@@ -65,6 +65,7 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Explosions, magnets, whirlwinds | [`fields::force`](reference/fields/force.md) |
 | Hot air above a fire | [`fields::plume`](reference/fields/plume.md) |
 | Collisions with shapes | [`collision::surface`](reference/collision/surface.md), then [`collision::contact`](reference/collision/contact.md) |
+| Bullets, pebbles and other fast objects that hit thin shapes | [`collision::sweep`](reference/collision/sweep.md) |
 | Grass | [`effects::grass`](reference/effects/grass.md) |
 | Ferns, flowers and bushes | [`effects::plant`](reference/effects/plant.md) |
 | Trees with branches that curve | [`effects::rigged_tree`](reference/effects/rigged_tree.md) |

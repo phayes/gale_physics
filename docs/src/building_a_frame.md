@@ -69,6 +69,10 @@ and resolve the contact in each one. If a point barely moves through a swirl of 
 and reuse that air velocity for all substeps. Recalculate drag at each substep.
 See [the cost of wind](reference/fields/wind.md#cost).
 
+If only a few fast objects pass through thin shapes, keep the long step for the rest and
+follow the path of those few with a [sweep](reference/collision/sweep.md). It also works
+with other tests, such as Nibe's sweep for boxes or a ray test.
+
 Limit `dt` as well, for example to 1/30 of a second. After a pause, such as a hidden
 browser tab, the next frame could otherwise last many seconds.
 
