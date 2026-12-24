@@ -17,7 +17,8 @@
 //!
 //! // Drop a jelly on ground at y = 0. Each invocation moves one point of 10 g and radius 2 cm.
 //! fn step_jelly(point: ParticleState_3d, rest: vec3f, dt: f32, ctx: WorkgroupContext) -> ParticleState_3d {
-//!     let moved = particle_step_3d(point, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.2, dt).position;
+//!     let falling = particle_step_3d(point, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.2, dt);
+//!     let moved = point.position + falling.velocity * dt;
 //!
 //!     // Find the pose of the whole object.
 //!     let part = shape_match_add_3d(ShapeSums_3d(), moved, rest, 0.01);
@@ -45,7 +46,7 @@
 //! These functions need the WGSL language feature `unrestricted_pointer_parameters`.
 
 import gale_physics::constraints::shape_match::ShapeSums_3d;
-import nibe_gpu::collectives::reduce::{reduce_sum_vec3f, reduce_sum_vec4f};
+import nibe_gpu::collectives::reduce::reduce_sum_vec4f;
 import workgroup::context::WorkgroupContext;
 
 /// Adds up the parts of a group from all invocations and returns the total to each of them.
@@ -58,10 +59,11 @@ import workgroup::context::WorkgroupContext;
 /// `workgroup::scratch::scratch_max_missing` is nonzero and the result is unusable.
 @must_use
 public fn soft_body_total(part: ShapeSums_3d, ctx: WorkgroupContext) -> ShapeSums_3d {
+    // Pack the 16 numbers into four sums, with one part of the rest position in each of the
+    // last three.
     let position = reduce_sum_vec4f(vec4f(part.position, part.mass), ctx);
-    let rest = reduce_sum_vec3f(part.rest, ctx);
-    let spread_x = reduce_sum_vec3f(part.spread[0], ctx);
-    let spread_y = reduce_sum_vec3f(part.spread[1], ctx);
-    let spread_z = reduce_sum_vec3f(part.spread[2], ctx);
-    return ShapeSums_3d(position.xyz, position.w, rest, mat3x3f(spread_x, spread_y, spread_z));
+    let x = reduce_sum_vec4f(vec4f(part.spread[0], part.rest.x), ctx);
+    let y = reduce_sum_vec4f(vec4f(part.spread[1], part.rest.y), ctx);
+    let z = reduce_sum_vec4f(vec4f(part.spread[2], part.rest.z), ctx);
+    return ShapeSums_3d(position.xyz, position.w, vec3f(x.w, y.w, z.w), mat3x3f(x.xyz, y.xyz, z.xyz));
 }

@@ -44,30 +44,42 @@ The work has four parts, and you can replace any of them.
    among many, combine their sums with `shape_match_merge_3d`, or use
    `gale_physics::effects::soft_body` within a workgroup.
 2. **Fit the shape.** `shape_match_rigid_3d` keeps the original shape and suits most objects.
-   `shape_match_stretchy_3d` lets the object stay partly squashed or stretched while it moves,
-   which looks softer. You can also fill in a `ShapePose_3d` yourself, for example to hold an
-   object in a character's hand.
+   `shape_match_stretchy_3d` resists squashing, stretching and shearing less than bending and
+   twisting, so the object wobbles more as a whole. You can also fill in a `ShapePose_3d`
+   yourself, for example to hold an object in a character's hand.
 3. **Find each point's place** with `shape_match_goal_3d`.
-4. **Pull the points there.** `shape_match_pull_3d` acts like a spring. You can instead pass
-   the place to any constraint as a fixed point. A distance constraint with a positive rest
-   length gives a loose fit.
+4. **Pull the points there.** `shape_match_pull_3d` acts like a spring. You can instead move
+   the points towards their places in any way you like.
 
 ### Choose the softness
 
-An object at rest on the ground sags under its own weight by roughly
-`3 * gravity * softness * softness`, whatever its size and mass. With gravity of 9.8, a
-softness of 0.02 s gives about 1 cm, which suits a jelly 10 to 20 cm tall. A firm rubber toy
-needs about 0.005 s. `shape_match_stretchy_3d` divides the sag by `1 - stretch` as well, so
-reduce the softness when you use it.
+An object at rest on the ground sinks into itself by
+`gravity * (softness * softness + dt * dt) / share`, where `share` is the part of its mass in
+the points that touch the ground. A cube of eight points with gravity of 9.8, a softness of
+0.02 s and 240 steps per second sinks by 0.8 cm. Objects with many points inside have a
+smaller share and sink further, so they need a lower softness. You can also give the points
+at the surface more of the mass.
+
+For squashing and stretching, `shape_match_stretchy_3d` acts like a softness that is
+`1 / sqrt(1 - stretch)` times as large, so reduce the softness when you use it.
 
 Keep the step no longer than the softness. Longer steps make the object softer than you
 asked for.
+
+### Hold a point
+
+To pin a point, skip its pull and give it a large mass in `shape_match_add_3d`, such as 100
+times the mass of all other points together. With an ordinary mass, the rest of the object
+hangs far below the pinned point.
 
 ### Bend long objects
 
 One shape can stretch and squash, but it can't bend. For a worm or a long cushion, make
 several overlapping groups of points. Fit each one separately. Move every point to the
 average of the positions its groups pull it to. More overlap makes the object stiffer.
+
+When you add a point to a group, divide its mass by the number of groups it belongs to.
+Otherwise the object can start to drift on its own.
 
 A group can be any selection of the object's points. To let an object break, leave the points
 that have come loose out of the sums and fit them as a group of their own.
@@ -77,8 +89,11 @@ that have come loose out of the sums and fit them as a group of their own.
 - A group needs at least three points that are not in a line. Otherwise its rotation is
   partly unknown and can change suddenly.
 - A mirrored group is pulled back to the original, not to its mirror image.
-- Measure positions from a point near the object. Rounding errors grow with the distance from
-  the origin divided by the size of the object. Keep that ratio below about 1000.
+- Measure rest positions from a point inside the object. Measure positions in the scene from
+  a point no further away than about 1000 times the object's size. Rounding errors grow with
+  both distances multiplied together, and can make an object turn or shake on its own.
+- Objects that spin fast slow down, more so with longer steps. At 10 radians per second,
+  about a quarter of the spin is lost each second with 240 steps per second, and half with 60.
 - Keep the total mass times the square of the object's size between 2^-40 and 2^40, and all
   inputs below 2^40. In kilograms and metres, ordinary objects are well within this range.
 
@@ -143,8 +158,8 @@ public fn shape_match_add_3d(
 Returns `sums` with one more point.
 
 - `position` is the point's position now.
-- `rest` is its position in the original shape, in any coordinate system that all points of
-  the group share.
+- `rest` is its position in the original shape, measured from a point inside the shape. Use
+  the same coordinate system for all points of the group.
 - `mass` is its mass. Use a nonnegative value. Heavier points hold the shape in place more
   strongly.
 
@@ -169,10 +184,10 @@ Returns the position and rotation of the original shape that best fit the group.
 the total squared distance from the points to their places as small as possible, with heavier
 points counting more.
 
-Pulling all points towards their places by the same share leaves the group's momentum and
-spin unchanged.
+Pulling all points towards their places by the same share adds no momentum or spin to the
+group.
 
-Without any mass, the result leaves rest positions where they are.
+Without any mass, the result maps every rest position to itself. Don't pull points with it.
 
 ### `shape_match_stretchy_3d`
 
@@ -185,18 +200,16 @@ public fn shape_match_stretchy_3d(
 ) -> ShapePose_3d
 ```
 
-Returns a pose that keeps part of the group's current squash, stretch and shear. Its volume
-stays close to the original, so an object that is squashed bulges at the sides.
+Returns a pose that keeps part of the group's current squash, stretch and shear.
 
 - `rest_inverse` describes the original shape. Get it from `shape_match_rest_inverse_3d`.
-- `stretch` is the share of the current deformation to keep, from 0 up to 1. Zero gives the
-  same result as `shape_match_rigid_3d`. At 1 the object never recovers from stretching. Try
-  0.5 for jelly.
+- `stretch` is the share of the current deformation to keep, from 0 up to but not including
+  1. Zero gives the same result as `shape_match_rigid_3d`. At 1 the object would never
+  recover. Try 0.5 for jelly.
 
-An object pressed below an eighth of its volume keeps less of its deformation. When it is
-flat or inside out it keeps none, so it can always recover.
+The volume can change. A squashed object does not bulge at the sides.
 
-The momentum and spin of the group stay unchanged, as with `shape_match_rigid_3d`.
+Pulls towards this pose add no momentum or spin, as with `shape_match_rigid_3d`.
 
 ### `shape_match_rest_inverse_3d`
 
@@ -245,8 +258,7 @@ point and step.
   introduction explains how to choose it.
 - `dt` is the length of the step in seconds and must be positive.
 
-The pull is the same share of the way for every point, whatever its mass. To pin a point,
-skip the call.
+The pull is the same share of the way for every point, whatever its mass.
 
 Wobbles fade over time, to about a third every `2 * softness * softness / dt` seconds.
 Shorter steps therefore make an object wobble for longer.

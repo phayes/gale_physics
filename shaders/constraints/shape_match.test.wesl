@@ -65,13 +65,13 @@ const rigid_goals = array<vec3f, 5>(
     vec3f(-0.41892952, 1.37695081, 1.26305771),
 );
 
-// The same program kept a share of 0.6 of the best linear transform, scaled to volume 1.
+// The same program kept a share of 0.6 of the best linear transform.
 const stretchy_goals = array<vec3f, 5>(
-    vec3f(0.49488212, 0.31239145, 0.26295872),
-    vec3f(0.66945621, 1.38438140, 0.26219574),
-    vec3f(-0.96330595, 0.54883917, 0.29422228),
-    vec3f(0.26560618, 0.06691117, 2.14767679),
-    vec3f(-0.41730713, 1.41927307, 1.22539715),
+    vec3f(0.51245103, 0.29458984, 0.22435365),
+    vec3f(0.69558851, 1.42242798, 0.21912282),
+    vec3f(-1.01694348, 0.54136947, 0.26092280),
+    vec3f(0.26958536, 0.03700912, 2.19861499),
+    vec3f(-0.44544066, 1.45815737, 1.23063292),
 );
 
 @expects(vec3(true))
@@ -146,41 +146,30 @@ fn moved_shape(scale: vec3f) -> array<vec3f, 5> {
 }
 
 // A shape that only turned and moved is already in place. Stretched to twice its length and half
-// its width, its volume is still 1. With a share of 1 it is in place too. At twice the size in
-// every direction, the fit scales back to volume 1 around the centre, which moves from
-// (1.375, 2.3125, 3.875) to twice that, turned and moved. The first point is at -0.375, -0.3125
-// and -0.875 from the centre.
-@expects(vec3(true))
-fn test_shape_match_known_shapes() -> vec3<bool> {
+// its width, it is in place with a share of 1.
+@expects(vec2(true))
+fn test_shape_match_known_shapes() -> vec2<bool> {
     let rest_inverse = shape_match_rest_inverse_3d(sum_up(rests));
     let same = moved_shape(vec3f(1.0));
     let long = moved_shape(vec3f(2.0, 1.0, 0.5));
-    let doubled = shape_match_stretchy_3d(sum_up(moved_shape(vec3f(2.0))), rest_inverse, 1.0);
-    let first = turned(vec3f(2.75, 4.625, 7.75) + vec3f(-0.375, -0.3125, -0.875)) + vec3f(4.0, -5.0, 6.0);
-    return vec3(
+    return vec2(
         worst_goal(shape_match_rigid_3d(sum_up(same)), same) < 3e-5,
         worst_goal(shape_match_stretchy_3d(sum_up(long), rest_inverse, 1.0), long) < 3e-5,
-        approx_eq_abs_vec3f(shape_match_goal_3d(doubled, rests[0]), first, 3e-5),
     );
 }
 
-// A mirrored or flattened shape must be matched by a rotation, never by a reflection or a
-// collapse. A rotation has determinant 1. The sheared group shows that other deformations
-// are kept: its transform differs from the rotation.
-@expects(vec4(true))
-fn test_shape_match_mirrored_and_flat() -> vec4<bool> {
-    let rest_inverse = shape_match_rest_inverse_3d(sum_up(rests));
-    let mirrored = sum_up(moved_shape(vec3f(-1.0, 1.0, 1.0)));
-    let flat = sum_up(moved_shape(vec3f(1.0, 0.0, 1.0)));
-    let long = sum_up(moved_shape(vec3f(2.0, 1.0, 0.5)));
-    let pressed = shape_match_stretchy_3d(flat, rest_inverse, 0.9);
-    let stretched = shape_match_stretchy_3d(long, rest_inverse, 0.9);
-    return vec4(
-        approx_eq_abs_f32(determinant(shape_match_rigid_3d(mirrored).axes), 1.0, 1e-5),
-        approx_eq_abs_f32(determinant(shape_match_stretchy_3d(mirrored, rest_inverse, 0.9).axes), 1.0, 1e-5),
-        approx_eq_abs_f32(determinant(pressed.axes), 1.0, 1e-4),
-        approx_eq_abs_f32(length(stretched.axes[0]), 1.9, 0.05),
-    );
+// Without softness, a single pull must move every point all the way to its place.
+@expects(true)
+fn test_shape_match_pull_without_softness() -> bool {
+    var points = deformed;
+    var rest = rests;
+    var goals = rigid_goals;
+    let pose = shape_match_rigid_3d(sum_up(deformed));
+    var worst = 0.0;
+    for (var i = 0u; i < point_count; i++) {
+        worst = max(worst, distance(shape_match_pull_3d(points[i], pose, rest[i], 0.0, 0.01), goals[i]));
+    }
+    return worst < 2e-5;
 }
 
 // The volume spanned by the first four points. It is 1.5 x 2 x 1 = 3 at rest and changes sign
@@ -192,11 +181,12 @@ fn spanned_volume(positions: array<vec3f, 5>) -> f32 {
 
 // Repeated soft pulls must bring a flattened and a mirrored shape back to the original. With
 // equal times for softness and step, each pull covers half the way.
-fn recover(start: array<vec3f, 5>) -> array<vec3f, 5> {
+fn recover(start: array<vec3f, 5>, stretch: f32) -> array<vec3f, 5> {
     var points = start;
     var rest = rests;
+    let rest_inverse = shape_match_rest_inverse_3d(sum_up(rests));
     for (var step = 0u; step < 100u; step++) {
-        let pose = shape_match_rigid_3d(sum_up(points));
+        let pose = shape_match_stretchy_3d(sum_up(points), rest_inverse, stretch);
         for (var i = 0u; i < point_count; i++) {
             points[i] = shape_match_pull_3d(points[i], pose, rest[i], 0.01, 0.01);
         }
@@ -211,18 +201,23 @@ fn test_shape_match_recovers() -> vec4<bool> {
     return vec4(
         abs(spanned_volume(flat)) < 1e-4,
         approx_eq_abs_f32(spanned_volume(mirrored), -3.0, 1e-4),
-        approx_eq_abs_f32(spanned_volume(recover(flat)), 3.0, 1e-3),
-        approx_eq_abs_f32(spanned_volume(recover(mirrored)), 3.0, 1e-3),
+        approx_eq_abs_f32(spanned_volume(recover(flat, 0.0)), 3.0, 1e-3),
+        approx_eq_abs_f32(spanned_volume(recover(mirrored, 0.0)), 3.0, 1e-3),
     );
 }
 
-// Start 10% too large and at rest. Sizes then swing about the original with a period of
-// 2 pi x 0.05 s = 0.31416 s. At 2000 steps per second, half a period is 314 steps. Damping
-// leaves exp(-pi x 0.0005 / (2 x 0.05)) = 0.9844 of the swing, so the shape is then at
-// 1 - 0.09844 = 0.9016 of its size. After a quarter period it passes 1.
+// The stretchy fit keeps half of the deformation, so each pull covers a quarter of the way.
 @expects(vec2(true))
-fn test_shape_match_wobble_period() -> vec2<bool> {
-    const wobble_dt = 0.0005;
+fn test_shape_match_stretchy_recovers() -> vec2<bool> {
+    return vec2(
+        approx_eq_abs_f32(spanned_volume(recover(moved_shape(vec3f(1.0, 0.0, 1.0)), 0.5)), 3.0, 1e-3),
+        approx_eq_abs_f32(spanned_volume(recover(moved_shape(vec3f(-1.0, 1.0, 1.0)), 0.5)), 3.0, 1e-3),
+    );
+}
+
+// Moves the shape for `steps` steps of `wobble_dt` seconds with a softness of 0.05 s. It starts
+// at rest and 10% too large. Returns its size compared to the original.
+fn wobble(wobble_dt: f32, steps: u32) -> f32 {
     var rest = rests;
     var points = array<vec3f, 5>();
     var velocities = array<vec3f, 5>();
@@ -230,8 +225,7 @@ fn test_shape_match_wobble_period() -> vec2<bool> {
         points[i] = 1.1 * (rest[i] - vec3f(1.375, 2.3125, 3.875));
     }
 
-    var quarter = 0.0;
-    for (var step = 0u; step < 314u; step++) {
+    for (var step = 0u; step < steps; step++) {
         var moved = points;
         for (var i = 0u; i < point_count; i++) {
             moved[i] += wobble_dt * velocities[i];
@@ -242,13 +236,95 @@ fn test_shape_match_wobble_period() -> vec2<bool> {
             velocities[i] = (pulled - points[i]) / wobble_dt;
             points[i] = pulled;
         }
-        if step == 156u {
-            quarter = distance(points[0], points[3]) / 2.0;
-        }
     }
-    return vec2(
-        approx_eq_abs_f32(quarter, 1.0, 0.002),
-        approx_eq_abs_f32(distance(points[0], points[3]) / 2.0, 0.9016, 0.002),
+    return distance(points[0], points[3]) / 2.0;
+}
+
+// The size swings about the original with a period of 2 pi x 0.05 s = 0.31416 s. At 2000 steps
+// per second it passes 1 after a quarter period, 157 steps, and is smallest after half, 314
+// steps. With h = dt / softness, n steps leave (1 + h h)^(-n / 2) cos(n atan(h)) of the
+// swing: -0.98442 here. At 200 steps per second, 63 steps make a full period and leave 0.73093.
+@expects(vec3(true))
+fn test_shape_match_wobble() -> vec3<bool> {
+    return vec3(
+        approx_eq_abs_f32(wobble(0.0005, 157u), 1.0, 0.0005),
+        approx_eq_abs_f32(wobble(0.0005, 314u), 0.901556, 0.0005),
+        approx_eq_abs_f32(wobble(0.005, 63u), 1.073093, 0.0005),
+    );
+}
+
+struct Landing {
+    // Largest energy during the simulation, compared to the energy at the start.
+    peak: f32,
+    // Smallest and final height of the cube in metres.
+    lowest: f32,
+    height: f32,
+}
+
+// Lands a 10 cm cube of eight points flat on the ground at 2.4 m/s, with a softness of 0.02 s
+// and 240 steps per second. Contact without friction or bounce only takes energy away.
+fn land(stretch: f32, steps: u32) -> Landing {
+    const land_dt = 1.0 / 240.0;
+    var rest = array<vec3f, 8>();
+    var points = array<vec3f, 8>();
+    var velocities = array<vec3f, 8>();
+    var rest_sums = ShapeSums_3d();
+    for (var i = 0u; i < 8u; i++) {
+        rest[i] = 0.1 * (vec3f(vec3u(i, i >> 1u, i >> 2u) & vec3u(1u)) - 0.5);
+        points[i] = rest[i] + vec3f(0.0, 0.05, 0.0);
+        velocities[i] = vec3f(0.0, -2.4, 0.0);
+        rest_sums = shape_match_add_3d(rest_sums, rest[i], rest[i], 0.01);
+    }
+    let rest_inverse = shape_match_rest_inverse_3d(rest_sums);
+
+    var result = Landing(0.0, 1.0, 0.0);
+    for (var step = 0u; step < steps; step++) {
+        var moved = points;
+        var sums = ShapeSums_3d();
+        for (var i = 0u; i < 8u; i++) {
+            moved[i] += land_dt * (velocities[i] + land_dt * vec3f(0.0, -9.8, 0.0));
+            sums = shape_match_add_3d(sums, moved[i], rest[i], 0.01);
+        }
+
+        // Pull, then stop at the ground.
+        let pose = shape_match_stretchy_3d(sums, rest_inverse, stretch);
+        var energy = 0.0;
+        result.height = 0.0;
+        for (var i = 0u; i < 8u; i++) {
+            var pulled = shape_match_pull_3d(moved[i], pose, rest[i], 0.02, land_dt);
+            pulled.y = max(pulled.y, 0.0);
+            velocities[i] = (pulled - points[i]) / land_dt;
+            points[i] = pulled;
+            energy += 0.5 * dot(velocities[i], velocities[i]) + 9.8 * pulled.y;
+            result.height = max(result.height, pulled.y);
+        }
+        result.peak = max(result.peak, energy / (8.0 * (0.5 * 2.4 * 2.4 + 9.8 * 0.05)));
+        result.lowest = min(result.lowest, result.height);
+    }
+    return result;
+}
+
+// A hard landing must squash the cube, but never leave it with more energy than it had. It then
+// sinks into itself by 9.8 x (0.02 x 0.02 + 1/240 x 1/240) / 0.5 = 0.0082 m, because half its
+// mass touches the ground.
+@expects(vec3(true))
+fn test_shape_match_rigid_landing() -> vec3<bool> {
+    let landing = land(0.0, 480u);
+    return vec3(
+        landing.peak < 1.0,
+        landing.lowest < 0.05,
+        approx_eq_abs_f32(landing.height, 0.1 - 0.00818, 0.0003),
+    );
+}
+
+// Keeping half the squash doubles the depth. It must still not add any energy.
+@expects(vec3(true))
+fn test_shape_match_stretchy_landing() -> vec3<bool> {
+    let landing = land(0.5, 960u);
+    return vec3(
+        landing.peak < 1.0,
+        landing.lowest < 0.05,
+        approx_eq_abs_f32(landing.height, 0.1 - 0.01636, 0.0005),
     );
 }
 

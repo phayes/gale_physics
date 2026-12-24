@@ -129,8 +129,9 @@ fn workgroup_bytes(name: &str, lanes: u32, words: u32) -> u32 {
 fn effects_use_the_documented_workgroup_memory() {
     // WebGPU rounds the scratch array up to 16-byte blocks. The allocator adds
     // 32 bytes. Any excess means the shader uses extra workgroup memory. Shader
-    // tests check that 3 words per rope point and 7 per tree point suffice.
-    for (name, words) in [("rope", 3), ("rigged_tree", 7)] {
+    // tests check that 3 words per rope point, 7 per tree point and 4 per soft
+    // body invocation suffice.
+    for (name, words) in [("rope", 3), ("rigged_tree", 7), ("soft_body", 4)] {
         for lanes in [7, 64, 256] {
             assert_eq!(
                 workgroup_bytes(name, lanes, words * lanes),

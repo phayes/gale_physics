@@ -23,7 +23,8 @@ import workgroup::context::WorkgroupContext;
 
 // Drop a jelly on ground at y = 0. Each invocation moves one point of 10 g and radius 2 cm.
 fn step_jelly(point: ParticleState_3d, rest: vec3f, dt: f32, ctx: WorkgroupContext) -> ParticleState_3d {
-    let moved = particle_step_3d(point, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.2, dt).position;
+    let falling = particle_step_3d(point, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.2, dt);
+    let moved = point.position + falling.velocity * dt;
 
     // Find the pose of the whole object.
     let part = shape_match_add_3d(ShapeSums_3d(), moved, rest, 0.01);

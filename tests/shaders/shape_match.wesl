@@ -41,7 +41,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var halves = array<ShapeSums_3d, 2>();
     var rest_sums = ShapeSums_3d();
     for (var i = 0u; i < corner_count; i++) {
-        moved[i] = particle_step_3d(cubes[id.x].corners[i], vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.2, dt).position;
+        let point = cubes[id.x].corners[i];
+        let falling = particle_step_3d(point, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.2, dt);
+        moved[i] = point.position + falling.velocity * dt;
         halves[i / 4u] = shape_match_add_3d(halves[i / 4u], moved[i], corner(i), 0.01);
         rest_sums = shape_match_add_3d(rest_sums, corner(i), corner(i), 0.01);
     }
