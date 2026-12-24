@@ -71,6 +71,7 @@ fn step_balls(@builtin(global_invocation_id) id: vec3u) {
 | Trees with branches that curve | [`effects::rigged_tree`](reference/effects/rigged_tree.md) |
 | Ropes, cables and vines | [`effects::rope`](reference/effects/rope.md) |
 | Flags and curtains | [`effects::cloth`](reference/effects/cloth.md) |
+| Jelly, cushions and other soft objects | [`constraints::shape_match`](reference/constraints/shape_match.md) |
 | Ripples and wakes on water | [`effects::ripples`](reference/effects/ripples.md) |
 | Open sea with wind waves and foam | [`effects::ocean`](reference/effects/ocean.md) |
 | Boats and barrels that float | [`effects::floating`](reference/effects/floating.md) |

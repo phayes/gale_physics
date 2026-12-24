@@ -13,6 +13,8 @@ Gale's functions for connected objects, and set them up.
 | Trees whose branches curve | [`effects::rigged_tree`](reference/effects/rigged_tree.md) | One tree of up to 256 points |
 | Ropes, cables, vines, tails | [`effects::rope`](reference/effects/rope.md) | One rope |
 | Flags, curtains, capes, sails | [`effects::cloth`](reference/effects/cloth.md) | One sheet |
+| Jelly, cushions, fruit, rubber toys | [`constraints::shape_match`](reference/constraints/shape_match.md) | Many small objects |
+| The same with too many points for one invocation | [`effects::soft_body`](reference/effects/soft_body.md) | One object |
 
 `grass` and `plant` treat each stem as one spring. They are the cheapest, and need
 no special browser or device features.

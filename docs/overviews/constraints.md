@@ -12,11 +12,16 @@ Gale's constraints work in 3D. One invocation can handle a short strand.
 For a whole rope or sheet of cloth, Gale also has
 [effects](../connected_objects.md) that share the work across a workgroup.
 
+Soft objects such as jelly need no links between their points.
+[Shape matching](constraints/shape_match.md) pulls the whole group back
+into its original shape at once.
+
 ## Modules
 
 - distance
 - bend
 - shape
+- shape_match
 - joint
 - tether
 

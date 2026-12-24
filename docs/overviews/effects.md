@@ -29,6 +29,7 @@ fit in one workgroup.
 - floating
 - rope
 - cloth
+- soft_body
 - rigging
 - flame
 - ember

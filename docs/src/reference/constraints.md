@@ -14,6 +14,10 @@ Gale's constraints work in 3D. One invocation can handle a short strand.
 For a whole rope or sheet of cloth, Gale also has
 [effects](../connected_objects.md) that share the work across a workgroup.
 
+Soft objects such as jelly need no links between their points.
+[Shape matching](constraints/shape_match.md) pulls the whole group back
+into its original shape at once.
+
 ## Modules
 
 | Module | What it does |
@@ -21,6 +25,7 @@ For a whole rope or sheet of cloth, Gale also has
 | [`distance`](constraints/distance.md) | Keep two points a set distance apart, as in a rope, a hair or the threads of cloth. |
 | [`bend`](constraints/bend.md) | Make a rope, hair or stem resist bending. |
 | [`shape`](constraints/shape.md) | Make a plant or branch spring back to its original shape. |
+| [`shape_match`](constraints/shape_match.md) | Pull a loose group of points back into its original shape, wherever it has moved or turned. |
 | [`joint`](constraints/joint.md) | Join two rigid bodies at a point and choose how freely they can turn. |
 | [`tether`](constraints/tether.md) | Tie rigid bodies together with a rope that pulls when stretched and never pushes. |
 

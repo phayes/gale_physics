@@ -33,6 +33,7 @@ fit in one workgroup.
 | [`floating`](effects/floating.md) | Make boats, barrels and driftwood float, bob and tilt on moving water. |
 | [`rope`](effects/rope.md) | Simulate a rope, cable or long strand with one workgroup per rope. |
 | [`cloth`](effects/cloth.md) | Simulate a flag, curtain or sail with one workgroup per sheet. |
+| [`soft_body`](effects/soft_body.md) | Simulate a soft object, such as a jelly or a cushion, with one workgroup per object. |
 | [`rigging`](effects/rigging.md) | Simulate rigid bodies connected by joints and taut ropes. |
 | [`flame`](effects/flame.md) | Draw flickering flames that lean with the wind and part around objects. |
 | [`ember`](effects/ember.md) | Make embers cool, glow and burst out of a crackling fire. |

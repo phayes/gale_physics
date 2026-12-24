@@ -84,8 +84,10 @@ Breaking waves and splashes may follow, using a small 3D region of water around 
 
 ## 7. Soft objects
 
-Soft decorative objects, using shape matching, which pulls a group of points
-back towards its original shape.
+Done: shape matching, which pulls a group of points back towards its original shape, for soft
+decorative objects of any size.
+
+Next, add a demo.
 
 ## Across all stages: level of detail
 
