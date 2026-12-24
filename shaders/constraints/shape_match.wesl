@@ -47,12 +47,15 @@
 //!
 //! ### Choose the softness
 //!
-//! An object at rest on the ground sinks into itself by
+//! An object with a flat base sinks into itself by
 //! `gravity * (softness * softness + dt * dt) / share`, where `share` is the part of its mass in
 //! the points that touch the ground. A cube of eight points with gravity of 9.8, a softness of
 //! 0.02 s and 240 steps per second sinks by 0.8 cm. Objects with many points inside have a
 //! smaller share and sink further, so they need a lower softness. You can also give the points
 //! at the surface more of the mass.
+//!
+//! Round objects flatten two to three times as much as this rule gives. Soft objects can also
+//! roll down slopes that friction would hold a firm object on.
 //!
 //! For squashing and stretching, `shape_match_stretchy_3d` acts like a softness that is
 //! `1 / sqrt(1 - stretch)` times as large, so reduce the softness when you use it.
@@ -62,9 +65,9 @@
 //!
 //! ### Hold a point
 //!
-//! To pin a point, skip its pull and give it a large mass in `shape_match_add_3d`, such as 100
-//! times the mass of all other points together. With an ordinary mass, the rest of the object
-//! hangs far below the pinned point.
+//! To pin a point, skip its pull and give it about 100 times the mass of all other points
+//! together in `shape_match_add_3d`. With an ordinary mass, the rest of the object hangs far
+//! below the pinned point. With much more, rounding errors can stop the object from swinging.
 //!
 //! ### Bend long objects
 //!
@@ -167,9 +170,9 @@ public fn shape_match_rigid_3d(sums: ShapeSums_3d) -> ShapePose_3d {
 /// Returns a pose that keeps part of the group's current squash, stretch and shear.
 ///
 /// - `rest_inverse` describes the original shape. Get it from `shape_match_rest_inverse_3d`.
-/// - `stretch` is the share of the current deformation to keep, from 0 up to but not including
-///   1. Zero gives the same result as `shape_match_rigid_3d`. At 1 the object would never
-///   recover. Try 0.5 for jelly.
+/// - `stretch` is the share of the current deformation to keep, from 0 to 1. Zero gives the same
+///   result as `shape_match_rigid_3d`. At 1 the object never recovers from being squashed or
+///   stretched. Try 0.5 for jelly.
 ///
 /// The volume can change. A squashed object does not bulge at the sides.
 ///

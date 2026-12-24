@@ -304,27 +304,28 @@ fn land(stretch: f32, steps: u32) -> Landing {
     return result;
 }
 
-// A hard landing must squash the cube, but never leave it with more energy than it had. It then
-// sinks into itself by 9.8 x (0.02 x 0.02 + 1/240 x 1/240) / 0.5 = 0.0082 m, because half its
-// mass touches the ground.
+// The ground stops the lower half of the cube in the first step, which leaves 0.5726 of the
+// energy. The upper half then squashes the cube, and the energy must never rise again. At rest
+// the cube sinks into itself by 9.8 x (0.02 x 0.02 + 1/240 x 1/240) / 0.5 = 0.00818 m, because
+// half its mass touches the ground.
 @expects(vec3(true))
 fn test_shape_match_rigid_landing() -> vec3<bool> {
-    let landing = land(0.0, 480u);
+    let landing = land(0.0, 720u);
     return vec3(
-        landing.peak < 1.0,
+        landing.peak < 0.575,
         landing.lowest < 0.05,
-        approx_eq_abs_f32(landing.height, 0.1 - 0.00818, 0.0003),
+        approx_eq_abs_f32(landing.height, 0.1 - 0.00818, 0.0001),
     );
 }
 
 // Keeping half the squash doubles the depth. It must still not add any energy.
 @expects(vec3(true))
 fn test_shape_match_stretchy_landing() -> vec3<bool> {
-    let landing = land(0.5, 960u);
+    let landing = land(0.5, 1200u);
     return vec3(
-        landing.peak < 1.0,
+        landing.peak < 0.575,
         landing.lowest < 0.05,
-        approx_eq_abs_f32(landing.height, 0.1 - 0.01636, 0.0005),
+        approx_eq_abs_f32(landing.height, 0.1 - 0.01636, 0.0002),
     );
 }
 
