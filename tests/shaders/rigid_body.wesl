@@ -20,7 +20,7 @@ import gale_physics::dynamics::rigid_body::{
 import gale_physics::solvers::xpbd::xpbd_multiplier_change_f32;
 import nibe_gpu::linalg::matrix::positive_definite_solve_3x3;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
-import nibe_gpu::transforms::quaternion::{quat_conjugate, quat_mul, quat_rotate, quat_to_rotation_vector};
+import nibe_gpu::transforms::quaternion::{quat_rotate, quat_rotation_vector_between};
 
 struct Street {
     wind: vec3f,
@@ -66,7 +66,7 @@ fn step_signs(@builtin(global_invocation_id) id: vec3u) {
     }
 
     // A soft spring reduces the angle between the sign and the beam.
-    let turned = quat_to_rotation_vector(quat_mul(pose.orientation, quat_conjugate(support.orientation)));
+    let turned = quat_rotation_vector_between(support.orientation, pose.orientation);
     let axis = normalize_or_zero_vec3f(turned);
     let twist_weight = rigid_inverse_inertia_3d(pose, board, axis) + rigid_inverse_inertia_3d(support, beam, axis);
     let twist = xpbd_multiplier_change_f32(length(turned), twist_weight, 1.0, 0.0, street.dt);

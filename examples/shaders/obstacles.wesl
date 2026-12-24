@@ -10,7 +10,7 @@ import gale_physics::effects::soft_ground::{GroundCell, ground_open};
 import nibe_gpu::math::interpolation::bilinear_f32;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import nibe_gpu::memory::moving_grid::{moving_grid_contains_2d, moving_grid_slot_2d};
-import nibe_gpu::sdf::gradient::{sdf_rounded_box_grad_2d, sdf_rounded_box_grad_3d};
+import nibe_gpu::sdf::gradient::{sdf_box_grad_2d, sdf_box_grad_3d};
 import package::pond::{pond_covers, pond_wall, pond_wall_thickness};
 import package::rock::rock_surface;
 import package::scene::{Scene, past_scene_surface};
@@ -79,7 +79,7 @@ fn snow_surface(scene: Scene, point: vec3f) -> SurfaceSample_3d {
     // Check the vertical sides too, so a particle near the edge can slide out sideways.
     let half_size = 0.5 * snow_spacing * vec2f(snow_size);
     let from_centre = point.xz - snow_spacing * vec2f(snow_first) - half_size;
-    let side = sdf_rounded_box_grad_2d(from_centre, half_size, 0.0);
+    let side = sdf_box_grad_2d(from_centre, half_size);
     let side_normal = vec3f(side.y, 0.0, side.z);
 
     // Above and outside the patch, combine the distances to the top and side at the edge.
@@ -112,7 +112,7 @@ public fn obstacle_surface(scene: Scene, point: vec3f, seconds_ago: f32) -> Surf
     if pond_covers(scene, point.xz, pond_wall_thickness + 0.1) {
         for (var side = 0u; side < 4u; side++) {
             let wall = pond_wall(side);
-            let grad = sdf_rounded_box_grad_3d(point - wall.centre, wall.half_size, 0.0);
+            let grad = sdf_box_grad_3d(point - wall.centre, wall.half_size);
             surface = surface_nearest_3d(surface, surface_from_grad_3d(grad, vec3f(0.0)));
         }
     }

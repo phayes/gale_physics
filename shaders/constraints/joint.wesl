@@ -78,6 +78,7 @@
 
 import gale_physics::dynamics::rigid_body::{RigidBody_3d, RigidPose_3d, rigid_inverse_mass_matrix_3d};
 import nibe_gpu::linalg::matrix::positive_definite_solve_3x3;
+import nibe_gpu::linalg::solve::positive_definite_solve_2x2;
 import nibe_gpu::math::consts::{pi, tau};
 import nibe_gpu::math::float::periodic::wrap_to_period_centred_f32;
 import nibe_gpu::transforms::frame::orthonormal_basis;
@@ -219,9 +220,9 @@ public fn joint_twist_3d(a: JointEnd_3d, b: JointEnd_3d, settings: JointSettings
 
     // Check whether correcting the bend alone would leave the twist in range.
     let coupling = vec3f(response[0].z, response[1].z, 0.0);
-    let bend_response = mat3x3f(vec3f(response[0].xy, 0.0), vec3f(response[1].xy, 0.0), vec3f(0.0, 0.0, 1.0));
-    let bend_excess = select(excess, max(excess, vec3f(0.0)), has_stop);
-    let bend_only = positive_definite_solve_3x3(bend_response, bend_excess);
+    let bend_response = vec3f(response[0].xy, response[1].y);
+    let bend_excess = select(excess, max(excess, vec3f(0.0)), has_stop).xy;
+    let bend_only = vec3f(positive_definite_solve_2x2(bend_response, bend_excess), 0.0);
     let twist_change = dot(coupling, bend_only);
     let twist_excess = twist_past_limits(angles.twist - twist_change, settings);
     if !has_twist || twist_excess == 0.0 {
