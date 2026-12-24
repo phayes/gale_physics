@@ -2,7 +2,7 @@
 
 # `gale_physics::fields::force`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/fields/force.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/fields/force.wesl)
 
 Push particles away from an explosion, pull them towards a point or carry them
 around an axis in a whirlwind.

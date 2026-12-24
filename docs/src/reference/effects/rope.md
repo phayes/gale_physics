@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::rope`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/rope.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/rope.wesl)
 
 Simulate a rope, cable or long strand with one workgroup per rope.
 

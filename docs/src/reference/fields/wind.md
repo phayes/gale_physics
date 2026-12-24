@@ -2,7 +2,7 @@
 
 # `gale_physics::fields::wind`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/fields/wind.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/fields/wind.wesl)
 
 Sample the same moving wind across a scene so grass, leaves and dust respond to each
 passing gust together.

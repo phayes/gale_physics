@@ -2,7 +2,7 @@
 
 # `gale_physics::constraints::shape`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/constraints/shape.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/constraints/shape.wesl)
 
 Make a plant or branch spring back to its original shape.
 

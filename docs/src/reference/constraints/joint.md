@@ -2,7 +2,7 @@
 
 # `gale_physics::constraints::joint`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/constraints/joint.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/constraints/joint.wesl)
 
 Join two rigid bodies at a point and choose how freely they can turn.
 

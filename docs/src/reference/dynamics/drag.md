@@ -2,7 +2,7 @@
 
 # `gale_physics::dynamics::drag`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/dynamics/drag.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/dynamics/drag.wesl)
 
 Estimate drag for fast objects such as sparks, raindrops and balls.
 

@@ -2,7 +2,7 @@
 
 # `gale_physics::dynamics::spring`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/dynamics/spring.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/dynamics/spring.wesl)
 
 Simulate a point that springs back to a fixed rest position.
 

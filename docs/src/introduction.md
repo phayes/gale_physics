@@ -86,7 +86,7 @@ a frame, and what limits the length of a step.
 [Open sea](open_sea.md) shows how to float a boat on waves,
 [Tall ship](tall_ship.md) how to give her masts and sails, and
 [Smoke and fire](smoke_and_fire.md) how to build a campfire.
-The [example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders)
+The [example shaders](https://github.com/phayes/gale/tree/master/examples/shaders)
 put everything together: grass, leaves, rain, hair, ferns, a tree with a rope swing, a flag,
 a pond, snow, a rock and a campfire that share a scene with one moving shape.
 

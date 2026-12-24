@@ -2,7 +2,7 @@
 
 # `gale_physics::constraints::tether`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/constraints/tether.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/constraints/tether.wesl)
 
 Tie rigid bodies together with a rope that pulls when stretched and never pushes.
 

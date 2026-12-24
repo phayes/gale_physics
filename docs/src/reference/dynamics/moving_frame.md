@@ -2,7 +2,7 @@
 
 # `gale_physics::dynamics::moving_frame`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/dynamics/moving_frame.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/dynamics/moving_frame.wesl)
 
 Simulate objects relative to a moving, turning carrier, such as a ship carrying rigging.
 

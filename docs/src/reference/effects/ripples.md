@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::ripples`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/ripples.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/ripples.wesl)
 
 Simulate water ripples and wakes on ponds and puddles with the damped 2D wave equation.
 

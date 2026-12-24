@@ -19,7 +19,7 @@ no special browser or device features.
 
 For short hair or many small strands, one invocation can simulate a whole strand
 with the functions in [`constraints`](reference/constraints.md). The
-[hair example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/hair.wesl)
+[hair example](https://github.com/phayes/gale/tree/master/examples/shaders/hair.wesl)
 shows how.
 
 ## Two ways to stay in shape

@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::vegetation`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/vegetation.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/vegetation.wesl)
 
 Bend a field of grass, crops or undergrowth by simulating one plant per grid cell.
 

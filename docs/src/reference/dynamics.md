@@ -44,5 +44,5 @@ fn fall(drop: ParticleState_3d, wind: vec3f, dt: f32) -> ParticleState_3d {
 ```
 
 The rate holds for one step. The
-[rain example](https://github.com/phayes/gale_physics/blob/master/examples/shaders/rain.wesl)
+[rain example](https://github.com/phayes/gale/blob/master/examples/shaders/rain.wesl)
 takes four steps per frame and checks for contact after each one.

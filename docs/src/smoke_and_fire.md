@@ -61,7 +61,7 @@ Draw solid objects first so you know which parts of the flame they hide.
 To save work, try drawing the flames at half resolution. When enlarging the result,
 give more weight to nearby samples that stopped at a similar depth. This helps avoid
 bright rims around objects. See the
-[volume example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/volume.wesl)
+[volume example](https://github.com/phayes/gale/tree/master/examples/shaders/volume.wesl)
 for both passes.
 
 Draw smoke puffs as soft ovals facing the camera and fast embers as short streaks.
@@ -138,7 +138,7 @@ fn fire_visibility(point: vec3f, fire: vec3f, light: FlameLight) -> f32 {
 Grass, leaves and other things without a distance function receive shadows but don't cast
 them. If thin walls cast faint shadows, try shorter steps. A step longer than the wall
 is thick can skip it entirely. The
-[shadow example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/shadow.wesl)
+[shadow example](https://github.com/phayes/gale/tree/master/examples/shaders/shadow.wesl)
 uses a stored distance field for the rock and computes distances to the pond walls
 and capsule directly.
 

@@ -101,7 +101,7 @@ python3 -m http.server 4181 --bind 127.0.0.1 --directory target/book
 Then open <http://localhost:4181>.
 
 When a change to the book, the shaders or the demo reaches `master`, GitHub publishes
-[the book](https://phayes.github.io/gale_physics/) and the demo. Publishing fails if
+[the book](https://phayes.github.io/gale/) and the demo. Publishing fails if
 the committed reference is out of date.
 
 `niffer test` needs a GPU. To run one module's tests, pass its path, such as

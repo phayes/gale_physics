@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::ocean`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/ocean.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/ocean.wesl)
 
 Create a deep ocean with wind-driven waves, sharp crests and foam.
 

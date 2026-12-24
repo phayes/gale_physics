@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::ember`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/ember.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/ember.wesl)
 
 Make embers cool, glow and burst out of a crackling fire.
 

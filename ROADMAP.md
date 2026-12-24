@@ -6,7 +6,7 @@ react to a few moving shapes.
 
 This page describes planned work, in order. It has no dates, and plans can
 change. For what works today, read
-[the book](https://phayes.github.io/gale_physics/) and the source.
+[the book](https://phayes.github.io/gale/) and the source.
 
 ## What Gale is
 
@@ -61,7 +61,7 @@ Done, without a fluid solver:
 
 Next, add a 3D grid solver for billowing smoke and for ground mist that swirls behind
 moving objects, and extend it to fireballs and large fires. See
-[issue 1](https://github.com/phayes/gale_physics/issues/1) for smoke and [issue 2](https://github.com/phayes/gale_physics/issues/2) for fire.
+[issue 1](https://github.com/phayes/gale/issues/1) for smoke and [issue 2](https://github.com/phayes/gale/issues/2) for fire.
 
 ## 5. Open sea
 

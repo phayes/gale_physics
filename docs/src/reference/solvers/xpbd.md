@@ -2,7 +2,7 @@
 
 # `gale_physics::solvers::xpbd`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/solvers/xpbd.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/solvers/xpbd.wesl)
 
 Solve constraints such as fixed lengths by moving points directly.
 

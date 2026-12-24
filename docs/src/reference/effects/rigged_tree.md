@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::rigged_tree`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/rigged_tree.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/rigged_tree.wesl)
 
 Animate trees and large plants with several joints per branch. Use one workgroup
 per tree.

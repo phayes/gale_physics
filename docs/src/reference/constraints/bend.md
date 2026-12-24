@@ -2,7 +2,7 @@
 
 # `gale_physics::constraints::bend`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/constraints/bend.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/constraints/bend.wesl)
 
 Make a rope, hair or stem resist bending.
 

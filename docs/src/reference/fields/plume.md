@@ -2,7 +2,7 @@
 
 # `gale_physics::fields::plume`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/fields/plume.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/fields/plume.wesl)
 
 Lift smoke, embers and leaves in the column of hot air above a fire.
 

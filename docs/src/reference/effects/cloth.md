@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::cloth`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/cloth.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/cloth.wesl)
 
 Simulate a flag, curtain or sail with one workgroup per sheet. You can cut the cloth
 into a rectangle, a tapered shape or a triangle, and curve any edge.

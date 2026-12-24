@@ -42,5 +42,5 @@ fn first_link(root: vec3f, direction: vec3f, tip: vec3f, dt: f32) -> vec3f {
 
 Pass a unit direction and the predicted tip position for one short step
 of `dt` seconds. An inverse mass of zero holds a point fixed.
-The [hair example](https://github.com/phayes/gale_physics/blob/master/examples/shaders/hair.wesl)
+The [hair example](https://github.com/phayes/gale/blob/master/examples/shaders/hair.wesl)
 continues along the strand to the last point.

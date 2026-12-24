@@ -14,35 +14,35 @@ application keeps control of the buffers, dispatches and rendering.
 Effects react to gameplay objects, but never push back on them. If you need
 gameplay physics, use an engine such as Rapier or Jolt.
 
-**[Explore a windy meadow](https://phayes.github.io/gale_physics/demo/)**,
-**[steer a boat through a storm](https://phayes.github.io/gale_physics/demo/ocean.html)** or
-**[sail a tall ship, or wreck her](https://phayes.github.io/gale_physics/demo/ship.html)** in a
+**[Explore a windy meadow](https://phayes.github.io/gale/demo/)**,
+**[steer a boat through a storm](https://phayes.github.io/gale/demo/ocean.html)** or
+**[sail a tall ship, or wreck her](https://phayes.github.io/gale/demo/ship.html)** in a
 browser with WebGPU.
 
 **Status:** early development. Expect breaking changes.
 
 ## Read the book
 
-- [The Gale book](https://phayes.github.io/gale_physics/): what Gale does, and
+- [The Gale book](https://phayes.github.io/gale/): what Gale does, and
   a first shader.
-- [Building a frame](https://phayes.github.io/gale_physics/building_a_frame.html):
+- [Building a frame](https://phayes.github.io/gale/building_a_frame.html):
   units, the order of the steps, and limits on the time step.
-- [Ropes, cloth and plants](https://phayes.github.io/gale_physics/connected_objects.html):
+- [Ropes, cloth and plants](https://phayes.github.io/gale/connected_objects.html):
   which effect to choose, and how to set it up.
-- [Water, tracks and fields of grass](https://phayes.github.io/gale_physics/grids.html):
+- [Water, tracks and fields of grass](https://phayes.github.io/gale/grids.html):
   effects that belong to a place, and grids that follow the player.
-- [Open sea](https://phayes.github.io/gale_physics/open_sea.html):
+- [Open sea](https://phayes.github.io/gale/open_sea.html):
   waves to the horizon, and boats that float on them.
-- [Tall ship](https://phayes.github.io/gale_physics/tall_ship.html):
+- [Tall ship](https://phayes.github.io/gale/tall_ship.html):
   masts, ropes and sails that drive a ship through the waves.
-- [Smoke and fire](https://phayes.github.io/gale_physics/smoke_and_fire.html):
+- [Smoke and fire](https://phayes.github.io/gale/smoke_and_fire.html):
   how to build and draw a campfire.
-- Reference: [collision](https://phayes.github.io/gale_physics/reference/collision.html),
-  [constraints](https://phayes.github.io/gale_physics/reference/constraints.html),
-  [dynamics](https://phayes.github.io/gale_physics/reference/dynamics.html),
-  [effects](https://phayes.github.io/gale_physics/reference/effects.html),
-  [fields](https://phayes.github.io/gale_physics/reference/fields.html) and
-  [solvers](https://phayes.github.io/gale_physics/reference/solvers.html).
+- Reference: [collision](https://phayes.github.io/gale/reference/collision.html),
+  [constraints](https://phayes.github.io/gale/reference/constraints.html),
+  [dynamics](https://phayes.github.io/gale/reference/dynamics.html),
+  [effects](https://phayes.github.io/gale/reference/effects.html),
+  [fields](https://phayes.github.io/gale/reference/fields.html) and
+  [solvers](https://phayes.github.io/gale/reference/solvers.html).
 
 ## Use Gale
 
@@ -73,9 +73,9 @@ not tested.
 leaves, rain, hair, ferns, a tree with a rope swing, a flag, a pond, snow, a rock and a
 campfire that share a scene with one moving shape. Another set, whose names start with
 `ocean_`, makes open sea with a boat and barrels. Those that start with `ship_` sail a tall
-ship on the same sea. The [meadow](https://phayes.github.io/gale_physics/demo/),
-[ocean](https://phayes.github.io/gale_physics/demo/ocean.html) and
-[tall ship](https://phayes.github.io/gale_physics/demo/ship.html) demos run them in a browser
+ship on the same sea. The [meadow](https://phayes.github.io/gale/demo/),
+[ocean](https://phayes.github.io/gale/demo/ocean.html) and
+[tall ship](https://phayes.github.io/gale/demo/ship.html) demos run them in a browser
 that supports WebGPU. To run them from your own checkout:
 
 ```sh

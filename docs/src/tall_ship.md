@@ -63,7 +63,7 @@ together by joints and taut ropes. One workgroup simulates the rigging of one sh
   and the mast leans. The highest masts are thin, so give them ropes to the ship's sides too.
 - **Work out the order once.** Ropes and joints on the same pole must be solved one after another.
   The example
-  [`build_rigging.rs`](https://github.com/phayes/gale_physics/tree/master/examples/build_rigging.rs)
+  [`build_rigging.rs`](https://github.com/phayes/gale/tree/master/examples/build_rigging.rs)
   sorts them for a mast with four yards and 61 ropes, and fills the buffers.
 - **Replace neighbouring ropes with one.** Ropes side by side between the same two parts each add
   a turn to that order. Simulate one as strong as all of them together, and draw them all.
@@ -134,6 +134,6 @@ The demo simulates the hull, 26 masts, yards and other poles, 109 ropes, 20 sail
 other ropes follow the parts they are tied to and are only drawn. The bow wave and the wake are
 drawn onto the water, so they do not rock the ship.
 
-The [example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders) whose
+The [example shaders](https://github.com/phayes/gale/tree/master/examples/shaders) whose
 names start with `ship_` hold the whole demo. The ship herself is
-[in the repository](https://github.com/phayes/gale_physics/tree/master/misc/tall_ship) too.
+[in the repository](https://github.com/phayes/gale/tree/master/misc/tall_ship) too.

@@ -106,7 +106,7 @@ To find the cell at a position, divide the position by the cell size and round d
 Move the window only in frames that run a step, because the first step carries the marks
 from the old window into the new one.
 
-The [snow example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/snow.wesl)
+The [snow example](https://github.com/phayes/gale/tree/master/examples/shaders/snow.wesl)
 puts this together.
 
 ## Let other effects use the surface
@@ -115,5 +115,5 @@ Leaves can land on snow and float on water. Blend the heights of the four cells 
 leaf, find the slope from their differences, and pass both to
 [`surface_from_height_3d`](reference/collision/surface.md#surface_from_height_3d). The
 result works with every contact function. The
-[leaves example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/leaves.wesl)
+[leaves example](https://github.com/phayes/gale/tree/master/examples/shaders/leaves.wesl)
 does this for both.

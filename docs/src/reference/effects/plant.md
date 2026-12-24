@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::plant`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/plant.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/plant.wesl)
 
 Sway bushes, ferns, flowers and distant trees, with one spring for each stem.
 

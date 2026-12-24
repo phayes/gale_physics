@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::floating`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/floating.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/floating.wesl)
 
 Make boats, barrels and driftwood float, bob and tilt on moving water.
 

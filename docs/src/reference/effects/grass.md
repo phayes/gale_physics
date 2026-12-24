@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::grass`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/grass.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/grass.wesl)
 
 Bend grass and other short strands in the wind while keeping their roots fixed.
 

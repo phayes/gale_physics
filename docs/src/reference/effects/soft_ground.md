@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::soft_ground`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/soft_ground.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/soft_ground.wesl)
 
 Leave footprints, wheel tracks and other marks in snow, sand or mud.
 

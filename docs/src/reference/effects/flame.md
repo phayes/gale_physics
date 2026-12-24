@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::flame`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/flame.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/flame.wesl)
 
 Draw flickering flames that lean with the wind and part around objects.
 

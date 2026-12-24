@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::smoke`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/smoke.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/smoke.wesl)
 
 Draw thin trails of smoke that widen, stretch and fade as the wind carries them away.
 

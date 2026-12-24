@@ -2,7 +2,7 @@
 
 # `gale_physics::effects::rigging`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/effects/rigging.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/effects/rigging.wesl)
 
 Simulate rigid bodies connected by joints and taut ropes. Use one workgroup per structure,
 such as a ship's masts and yards, a crane or a suspension bridge.

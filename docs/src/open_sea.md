@@ -70,5 +70,5 @@ deck.
 
 To give a boat masts and sails, continue with [Tall ship](tall_ship.md).
 
-The [example shaders](https://github.com/phayes/gale_physics/tree/master/examples/shaders) whose
+The [example shaders](https://github.com/phayes/gale/tree/master/examples/shaders) whose
 names start with `ocean_` hold the whole demo.

@@ -2,7 +2,7 @@
 
 # `gale_physics::constraints::distance`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/constraints/distance.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/constraints/distance.wesl)
 
 Keep two points a set distance apart, as in a rope, a hair or the threads of cloth.
 

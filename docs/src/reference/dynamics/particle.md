@@ -2,7 +2,7 @@
 
 # `gale_physics::dynamics::particle`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/dynamics/particle.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/dynamics/particle.wesl)
 
 Move particles through air or water under acceleration and drag.
 

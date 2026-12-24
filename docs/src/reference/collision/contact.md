@@ -2,7 +2,7 @@
 
 # `gale_physics::collision::contact`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/collision/contact.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/collision/contact.wesl)
 
 Let round particles bounce off surfaces and use friction to slow their slide.
 For objects that can also turn, such as a rolling ball or a tipping crate, use

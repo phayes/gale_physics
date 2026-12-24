@@ -46,7 +46,7 @@ with Nibe's `trilinear_grad`. For points outside the grid, sample the nearest pl
 inside and pass the result to `sdf_extend_grad_3d`. The grid must contain the whole
 shape, with a margin wider than the contact radius of the largest object that touches
 it. Outside the grid, directions are only rough. The
-[rock example](https://github.com/phayes/gale_physics/tree/master/examples/shaders/rock.wesl)
+[rock example](https://github.com/phayes/gale/tree/master/examples/shaders/rock.wesl)
 shows both steps.
 
 Give moving shapes their velocity. Without it a shape still pushes objects out of the

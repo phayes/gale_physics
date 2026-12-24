@@ -2,7 +2,7 @@
 
 # `gale_physics::dynamics::rigid_body`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/dynamics/rigid_body.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/dynamics/rigid_body.wesl)
 
 Simulate objects that keep their shape as they move and turn, such as planks and signs.
 

@@ -2,7 +2,7 @@
 
 # `gale_physics::collision::surface`
 
-[Source](https://github.com/phayes/gale_physics/blob/master/shaders/collision/surface.wesl)
+[Source](https://github.com/phayes/gale/blob/master/shaders/collision/surface.wesl)
 
 Describe a surface at the point where you want to test for contact.
 
