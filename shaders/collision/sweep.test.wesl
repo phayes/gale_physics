@@ -16,7 +16,7 @@ import gale_physics::collision::sweep::{
     sweep_step_2d,
     sweep_step_3d
 };
-import gale_physics::dynamics::particle::ParticleState_3d;
+import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
 import nibe_gpu::hash::float::hash_to_unit_vec3f;
 import nibe_gpu::hash::integer::pcg3d;
 import nibe_gpu::math::float::comparison::{approx_eq_abs_f32, approx_eq_abs_vec3f};
@@ -298,21 +298,31 @@ fn sample_scene(scene: u32, point: vec3f) -> SurfaceSample_3d {
     return ground;
 }
 
-fn fly(start: ParticleState_3d, size: f32, material: ContactMaterial, scene: u32, flight_dt: f32) -> Flight {
+fn fly(
+    start: ParticleState_3d,
+    size: f32,
+    material: ContactMaterial,
+    scene: u32,
+    gravity: vec3f,
+    flight_dt: f32,
+) -> Flight {
     var flight = Flight(start, 0u);
     var time = flight_dt;
-    var sweep = sweep_begin_3d(start.position, time * start.velocity, size, 0.5 * size);
+    let motion = particle_step_3d(start, gravity, vec3f(0.0), 0.0, time).position - start.position;
+    var sweep = sweep_begin_3d(start.position, motion, size, 0.5 * size);
     for (var i = 0u; i < 200u && !sweep_done_3d(sweep); i++) {
         let surface = sample_scene(scene, sweep_point_3d(sweep));
         sweep = sweep_step_3d(sweep, surface);
         if sweep.hit {
             flight.hits += 1u;
-            time *= 1.0 - sweep.t;
+            flight.ball.velocity += sweep.t * time * gravity;
             flight.ball.position = sweep_point_3d(sweep);
             flight.ball = contact_resolve_3d(flight.ball, size, surface, material);
+            time *= 1.0 - sweep.t;
             sweep = sweep_begin_3d(flight.ball.position, time * flight.ball.velocity, size, 0.5 * size);
         }
     }
+    flight.ball.velocity += time * gravity;
     flight.ball.position = sweep_point_3d(sweep);
     let surface = sample_scene(scene, flight.ball.position);
     flight.ball = contact_resolve_3d(flight.ball, size, surface, material);
@@ -330,12 +340,38 @@ fn test_sweep_keeps_small_ball_sliding() -> vec2<bool> {
     var ball = ParticleState_3d(vec3f(0.0, small, 0.0), vec3f(1.0, 0.0, 0.0));
     var hits = 0u;
     for (var step = 0u; step < 60u; step++) {
-        ball.velocity.y -= 9.8 * step_dt;
-        let flight = fly(ball, small, ice, 0u, step_dt);
+        let flight = fly(ball, small, ice, 0u, vec3f(0.0, -9.8, 0.0), step_dt);
         ball = flight.ball;
         hits += flight.hits;
     }
     return vec2(hits >= 50u, approx_eq_abs_vec3f(ball.position, vec3f(1.0, small, 0.0), 1e-4));
+}
+
+// A ball falls 0.5 m and keeps 0.9 of its speed at each bounce, so it should rise to 0.81 of
+// the height: 0.405 m. Then bounces must keep getting lower. After 15 s they are below 0.06 m.
+@expects(vec3(true))
+fn test_sweep_bounce_height() -> vec3<bool> {
+    const size = 0.01;
+    let rubber = ContactMaterial(0.9, 0.0, 0.3, size);
+    var ball = ParticleState_3d(vec3f(0.0, 0.5 + size, 0.0), vec3f(0.0));
+    var hits = 0u;
+    var first = 0.0;
+    var last = 0.0;
+    for (var step = 0u; step < 1080u; step++) {
+        let flight = fly(ball, size, rubber, 0u, vec3f(0.0, -9.8, 0.0), 1.0 / 60.0);
+        ball = flight.ball;
+        hits += flight.hits;
+
+        // The first bounce comes after 0.32 s and the second after 0.9 s.
+        let height = ball.position.y - size;
+        if step > 25u && step < 50u {
+            first = max(first, height);
+        }
+        if step >= 900u {
+            last = max(last, height);
+        }
+    }
+    return vec3(hits >= 5u, approx_eq_abs_f32(first, 0.405, 0.015), last < 0.06);
 }
 
 // A ball without bounce flies into the corner between ground and a wall. Each stops one part of
@@ -345,8 +381,8 @@ fn test_sweep_keeps_small_ball_sliding() -> vec2<bool> {
 @expects(vec4(true))
 fn test_sweep_corner() -> vec4<bool> {
     let start = ParticleState_3d(vec3f(0.5, 0.7, 0.0), vec3f(-3.0, -3.0, 1.0));
-    let dull = fly(start, radius, ContactMaterial(0.0, 0.0, 0.1, 1.0), 1u, 1.0).ball;
-    let bouncy = fly(start, radius, ContactMaterial(1.0, 0.0, 0.1, 1.0), 1u, 1.0).ball;
+    let dull = fly(start, radius, ContactMaterial(0.0, 0.0, 0.1, 1.0), 1u, vec3f(0.0), 1.0).ball;
+    let bouncy = fly(start, radius, ContactMaterial(1.0, 0.0, 0.1, 1.0), 1u, vec3f(0.0), 1.0).ball;
     return vec4(
         approx_eq_abs_vec3f(dull.position, vec3f(radius, radius, 1.0), 1e-4),
         approx_eq_abs_vec3f(dull.velocity, vec3f(0.0, 0.0, 1.0), 1e-5),
@@ -364,7 +400,7 @@ fn test_sweep_never_slips_round_post() -> vec2<bool> {
     for (var i = 0u; i < 9u; i++) {
         let across = 0.01 * (f32(i) - 4.0);
         let start = ParticleState_3d(vec3f(across - 0.1, 0.0, -0.1 - 0.05 - 0.01), vec3f(21.0, 0.0, 21.0));
-        let flight = fly(start, 0.01, rubber, 2u, 1.0 / 60.0);
+        let flight = fly(start, 0.01, rubber, 2u, vec3f(0.0), 1.0 / 60.0);
         result &= vec2(flight.hits == 1u, flight.ball.position.z < -0.05 && flight.ball.velocity.z < 0.0);
     }
     return result;

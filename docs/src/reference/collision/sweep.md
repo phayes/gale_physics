@@ -22,30 +22,41 @@ fn fence(point: vec3f) -> SurfaceSample_3d {
     return surface_from_grad_3d(sdf_box_grad_3d(point, vec3f(2.0, 1.0, 0.015)), vec3f(0.0));
 }
 
+// Move a pebble through the air, as if nothing were in the way.
+fn fly(pebble: ParticleState_3d, time: f32) -> ParticleState_3d {
+    return particle_step_3d(pebble, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.1, time);
+}
+
 // Move a pebble with a radius of 1 cm, however fast it flies.
-fn throw_pebble(pebble: ParticleState_3d, dt: f32) -> ParticleState_3d {
+fn throw_pebble(start: ParticleState_3d, dt: f32) -> ParticleState_3d {
     let stone = ContactMaterial(0.4, 0.5, 0.3, 0.01);
-    var moved = particle_step_3d(pebble, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.1, dt);
+    var pebble = start;
+    var time = dt;
 
     // Follow the path. At each hit, bounce and carry on for the time that is left.
-    var time = dt;
-    var sweep = sweep_begin_3d(pebble.position, moved.position - pebble.position, 0.01, 0.01);
+    var sweep = sweep_begin_3d(pebble.position, fly(pebble, time).position - pebble.position, 0.01, 0.01);
     for (var i = 0u; i < 24u && !sweep_done_3d(sweep); i++) {
         let surface = fence(sweep_point_3d(sweep));
         sweep = sweep_step_3d(sweep, surface);
         if sweep.hit {
+            pebble.velocity = fly(pebble, sweep.t * time).velocity;
+            pebble.position = sweep_point_3d(sweep);
+            pebble = contact_resolve_3d(pebble, 0.01, surface, stone);
             time *= 1.0 - sweep.t;
-            moved.position = sweep_point_3d(sweep);
-            moved = contact_resolve_3d(moved, 0.01, surface, stone);
-            sweep = sweep_begin_3d(moved.position, time * moved.velocity, 0.01, 0.01);
+            sweep = sweep_begin_3d(pebble.position, time * pebble.velocity, 0.01, 0.01);
         }
     }
 
-    // Resolve a light touch at the end of the path, which the sweep doesn't report.
-    moved.position = sweep_point_3d(sweep);
-    return contact_resolve_3d(moved, 0.01, fence(moved.position), stone);
+    // Finish the last path. Resolve a light touch at its end, which the sweep doesn't report.
+    pebble.velocity = fly(pebble, time).velocity;
+    pebble.position = sweep_point_3d(sweep);
+    return contact_resolve_3d(pebble, 0.01, fence(pebble.position), stone);
 }
 ```
+
+Resolve each hit with the velocity the particle has when it gets there, as above. The velocity
+at the end of the step already includes more gravity and makes bounces too high. A particle
+with a restitution of exactly 1 can still bounce slightly higher over time.
 
 To react to the hit in another way, for example to make a spark vanish, use `sweep.hit` and
 stop there.
