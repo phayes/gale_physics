@@ -115,8 +115,8 @@ import nibe_gpu::transforms::quaternion::{
     quat_mul,
     quat_normalize,
     quat_rotate,
-    quat_to_mat3,
-    quat_to_rotation_vector
+    quat_rotation_vector_between,
+    quat_to_mat3
 };
 
 /// A body's position and orientation in the scene.
@@ -419,17 +419,11 @@ public fn rigid_shift_3d(
 /// `dt`. If the poses are equal, velocity and spin stay exactly the same.
 @must_use
 public fn rigid_correct_3d(predicted: RigidState_3d, corrected: RigidPose_3d, dt: f32) -> RigidState_3d {
-    // Both signs describe the same orientation. Choose the one that gives the shorter turn.
-    let before = predicted.pose.orientation;
-    let after = select(corrected.orientation, -corrected.orientation, dot(corrected.orientation, before) < 0.0);
-
-    // Subtract first so identical orientations give exactly zero spin change.
-    // Dividing by a short step would magnify any rounding error.
-    let turn = quat_mul(after - before, quat_conjugate(before)) + vec4f(0.0, 0.0, 0.0, 1.0);
+    let turn = quat_rotation_vector_between(predicted.pose.orientation, corrected.orientation);
     return RigidState_3d(
         corrected,
         predicted.velocity + (corrected.position - predicted.pose.position) / dt,
-        predicted.spin + quat_to_rotation_vector(turn) / dt,
+        predicted.spin + turn / dt,
     );
 }
 
