@@ -14,8 +14,6 @@ import gale_physics::collision::sweep::{
     sweep_done_3d,
     sweep_point_2d,
     sweep_point_3d,
-    sweep_slide_2d,
-    sweep_slide_3d,
     sweep_step_2d,
     sweep_step_3d
 };
@@ -44,12 +42,16 @@ fn fence_3d(point: vec3f) -> SurfaceSample_3d {
 
 fn throw_disc(disc: ParticleState_2d) -> ParticleState_2d {
     var moved = particle_step_2d(disc, vec2f(-9.8, 0.0), vec2f(0.0), 0.1, dt);
+    var time = dt;
     var sweep = sweep_begin_2d(disc.position, moved.position - disc.position, pebble_radius, pebble_margin);
     for (var i = 0u; i < 24u && !sweep_done_2d(sweep); i++) {
         let surface = fence_2d(sweep_point_2d(sweep));
         sweep = sweep_step_2d(sweep, surface);
         if sweep.hit {
-            sweep = sweep_slide_2d(sweep, surface);
+            time *= 1.0 - sweep.t;
+            moved.position = sweep_point_2d(sweep);
+            moved = contact_resolve_2d(moved, pebble_radius, surface, stone);
+            sweep = sweep_begin_2d(moved.position, time * moved.velocity, pebble_radius, pebble_margin);
         }
     }
     moved.position = sweep_point_2d(sweep);
@@ -58,12 +60,16 @@ fn throw_disc(disc: ParticleState_2d) -> ParticleState_2d {
 
 fn throw_pebble(pebble: ParticleState_3d) -> ParticleState_3d {
     var moved = particle_step_3d(pebble, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.1, dt);
+    var time = dt;
     var sweep = sweep_begin_3d(pebble.position, moved.position - pebble.position, pebble_radius, pebble_margin);
     for (var i = 0u; i < 24u && !sweep_done_3d(sweep); i++) {
         let surface = fence_3d(sweep_point_3d(sweep));
         sweep = sweep_step_3d(sweep, surface);
         if sweep.hit {
-            sweep = sweep_slide_3d(sweep, surface);
+            time *= 1.0 - sweep.t;
+            moved.position = sweep_point_3d(sweep);
+            moved = contact_resolve_3d(moved, pebble_radius, surface, stone);
+            sweep = sweep_begin_3d(moved.position, time * moved.velocity, pebble_radius, pebble_margin);
         }
     }
     moved.position = sweep_point_3d(sweep);
@@ -73,24 +79,23 @@ fn throw_pebble(pebble: ParticleState_3d) -> ParticleState_3d {
 // Find the hits with a box test instead, then use the same contact function.
 fn throw_parcel(parcel: ParticleState_3d) -> ParticleState_3d {
     var moved = particle_step_3d(parcel, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.1, dt);
-    var rest = moved.position - parcel.position;
+    var motion = moved.position - parcel.position;
+    var time = dt;
     moved.position = parcel.position;
-
-    // After a hit, follow the surface with what is left of the motion.
-    for (var i = 0u; i < 2u; i++) {
+    for (var i = 0u; i < 3u; i++) {
         let shape = box_from_centre_half_extents_3d(moved.position, vec3f(parcel_size));
-        let hit = box_sweep_3d(shape, rest, Box_3d_f32(-fence_size, fence_size));
+        let hit = box_sweep_3d(shape, motion, Box_3d_f32(-fence_size, fence_size));
         if all(hit.normal == vec3f(0.0)) {
-            moved.position += rest;
+            moved.position += motion;
             break;
         }
 
         // Stop 0.1 mm short so rounding can't make the boxes overlap.
-        let reached = max(hit.t - 1e-4 / abs(dot(rest, hit.normal)), 0.0);
-        moved.position += reached * rest;
-        rest *= 1.0 - reached;
-        rest -= hit.normal * dot(rest, hit.normal);
+        let reached = max(hit.t - 1e-4 / abs(dot(motion, hit.normal)), 0.0);
+        moved.position += reached * motion;
         moved = contact_resolve_3d(moved, parcel_size, SurfaceSample_3d(parcel_size, hit.normal, vec3f(0.0)), stone);
+        time *= 1.0 - reached;
+        motion = time * moved.velocity;
     }
     return moved;
 }

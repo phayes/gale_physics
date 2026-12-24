@@ -13,15 +13,14 @@ import gale_physics::collision::sweep::{
     sweep_done_3d,
     sweep_point_2d,
     sweep_point_3d,
-    sweep_slide_2d,
-    sweep_slide_3d,
     sweep_step_2d,
     sweep_step_3d
 };
 import gale_physics::dynamics::particle::ParticleState_3d;
 import nibe_gpu::hash::float::hash_to_unit_vec3f;
 import nibe_gpu::hash::integer::pcg3d;
-import nibe_gpu::math::float::comparison::{approx_eq_abs_f32, approx_eq_abs_vec2f, approx_eq_abs_vec3f};
+import nibe_gpu::math::float::comparison::{approx_eq_abs_f32, approx_eq_abs_vec3f};
+import nibe_gpu::sdf::gradient::sdf_box_grad_3d;
 
 const radius = 0.05;
 const margin = 0.02;
@@ -257,92 +256,118 @@ fn test_sweep_against_sphere() -> vec4<bool> {
     return result;
 }
 
-// The ball rests at x = 3 while the wall moves by -4, from x = 5 to x = 1. Seen from the wall,
-// the ball moves by 4. After adding the wall's movement back, the ball must be on the near side
-// of the wall, touching it: contact starts at 0.94, and the slide leaves half a margin.
-@expects(vec2(true))
-fn test_sweep_moving_wall() -> vec2<bool> {
-    let wall_movement = vec3f(-4.0, 0.0, 0.0);
-    let hit = sweep_wall_3d(vec3f(3.0, 0.0, 0.0), -wall_movement, 32u).sweep;
-    let near_side = SurfaceSample_3d(wall_distance(sweep_point_3d(hit).x), vec3f(-1.0, 0.0, 0.0), vec3f(0.0));
-    let slid = sweep_wall_3d(sweep_point_3d(hit), sweep_slide_3d(hit, near_side).motion, 32u).sweep;
-    let x = sweep_point_3d(slid).x + wall_movement.x;
-    return vec2(hit.hit && !slid.hit && slid.t == 1.0, approx_eq_abs_f32(x, 0.94 + 0.5 * margin, 1e-5));
+// The ball rests at x = 3 while the wall moves by -4 in one second, from x = 5 to x = 1. Seen
+// from the wall, the ball moves by 4. The wall hits it and, without a bounce, carries it along.
+// With the wall's movement added back, the ball ends on the near side at x = 1 - 0.01 - 0.05.
+@expects(vec3(true))
+fn test_sweep_moving_wall() -> vec3<bool> {
+    let wall_velocity = vec3f(-4.0, 0.0, 0.0);
+    let first = sweep_wall_3d(vec3f(3.0, 0.0, 0.0), -wall_velocity, 32u).sweep;
+    var ball = ParticleState_3d(sweep_point_3d(first), vec3f(0.0));
+    let face = SurfaceSample_3d(wall_distance(ball.position.x), vec3f(-1.0, 0.0, 0.0), wall_velocity);
+    ball = contact_resolve_3d(ball, radius, face, ContactMaterial(0.0, 0.0, 0.1, 1.0));
+
+    let rest = (1.0 - first.t) * (ball.velocity - wall_velocity);
+    let second = sweep_wall_3d(ball.position, rest, 32u).sweep;
+    let x = sweep_point_3d(second).x + wall_velocity.x;
+    return vec3(
+        first.hit && !second.hit,
+        ball.velocity.x == -4.0,
+        approx_eq_abs_f32(x, 0.94, 1e-5),
+    );
 }
 
-// Half of the motion (2, -2) is left. A ball that only touches keeps its unit of motion along
-// the ground and may sink half a margin, 0.01. A ball 0.05 deep is pushed out by 0.01 instead.
-@expects(vec4(true))
-fn test_sweep_slide() -> vec4<bool> {
-    const up = vec3f(0.0, 1.0, 0.0);
-    const up_2d = vec2f(0.0, 1.0);
-    let hit = Sweep_3d(vec3f(0.0, 1.0, 0.0), vec3f(2.0, -2.0, 0.0), radius, margin, 0.5, true);
-    let hit_2d = Sweep_2d(vec2f(0.0, 1.0), vec2f(2.0, -2.0), radius, margin, 0.5, true);
-    let touching = sweep_slide_3d(hit, SurfaceSample_3d(radius, up, vec3f(0.0)));
-    let deep = sweep_slide_3d(hit, SurfaceSample_3d(0.0, up, vec3f(0.0)));
-    let touching_2d = sweep_slide_2d(hit_2d, SurfaceSample_2d(radius, up_2d, vec2f(0.0)));
-    let deep_2d = sweep_slide_2d(hit_2d, SurfaceSample_2d(0.0, up_2d, vec2f(0.0)));
-    return vec4(
-        approx_eq_abs_vec3f(touching.motion, vec3f(1.0, -0.01, 0.0), 1e-6)
-            && all(touching.start == vec3f(1.0, 0.0, 0.0)) && touching.t == 0.0 && !touching.hit,
-        approx_eq_abs_vec3f(deep.motion, vec3f(1.0, 0.01, 0.0), 1e-6),
-        approx_eq_abs_vec2f(touching_2d.motion, vec2f(1.0, -0.01), 1e-6)
-            && all(touching_2d.start == vec2f(1.0, 0.0)) && touching_2d.t == 0.0 && !touching_2d.hit,
-        approx_eq_abs_vec2f(deep_2d.motion, vec2f(1.0, 0.01), 1e-6),
-    );
+struct Flight {
+    ball: ParticleState_3d,
+    hits: u32,
+}
+
+// Moves the ball for `flight_dt` through an obstacle chosen by `scene`, responding at each hit as
+// the module's introduction shows. Scene 0 is ground at y = 0. Scene 1 adds a wall at x = 0.
+// Scene 2 is a post 0.1 wide along the y axis.
+fn sample_scene(scene: u32, point: vec3f) -> SurfaceSample_3d {
+    if scene == 2u {
+        let grad = sdf_box_grad_3d(point, vec3f(0.05, 5.0, 0.05));
+        return SurfaceSample_3d(grad.x, grad.yzw, vec3f(0.0));
+    }
+    let ground = SurfaceSample_3d(point.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
+    let wall = SurfaceSample_3d(point.x, vec3f(1.0, 0.0, 0.0), vec3f(0.0));
+    if scene == 1u {
+        return surface_nearest_3d(ground, wall);
+    }
+    return ground;
+}
+
+fn fly(start: ParticleState_3d, size: f32, material: ContactMaterial, scene: u32, flight_dt: f32) -> Flight {
+    var flight = Flight(start, 0u);
+    var time = flight_dt;
+    var sweep = sweep_begin_3d(start.position, time * start.velocity, size, 0.5 * size);
+    for (var i = 0u; i < 200u && !sweep_done_3d(sweep); i++) {
+        let surface = sample_scene(scene, sweep_point_3d(sweep));
+        sweep = sweep_step_3d(sweep, surface);
+        if sweep.hit {
+            flight.hits += 1u;
+            time *= 1.0 - sweep.t;
+            flight.ball.position = sweep_point_3d(sweep);
+            flight.ball = contact_resolve_3d(flight.ball, size, surface, material);
+            sweep = sweep_begin_3d(flight.ball.position, time * flight.ball.velocity, size, 0.5 * size);
+        }
+    }
+    flight.ball.position = sweep_point_3d(sweep);
+    let surface = sample_scene(scene, flight.ball.position);
+    flight.ball = contact_resolve_3d(flight.ball, size, surface, material);
+    return flight;
 }
 
 // A tiny ball slides on ice at 1 per second for 1 s. Gravity pulls it 0.0027 down in each step
 // of 1/60 s, more than its margin, so every step hits the ground at once. It must still cover
 // the full distance and stay on the ground.
 @expects(vec2(true))
-fn test_sweep_slide_keeps_small_ball_moving() -> vec2<bool> {
+fn test_sweep_keeps_small_ball_sliding() -> vec2<bool> {
     const small = 0.002;
-    const ball_dt = 1.0 / 60.0;
+    const step_dt = 1.0 / 60.0;
     let ice = ContactMaterial(0.0, 0.0, 0.5, small);
     var ball = ParticleState_3d(vec3f(0.0, small, 0.0), vec3f(1.0, 0.0, 0.0));
     var hits = 0u;
     for (var step = 0u; step < 60u; step++) {
-        ball.velocity.y -= 9.8 * ball_dt;
-        var sweep = sweep_begin_3d(ball.position, ball.velocity * ball_dt, small, 0.5 * small);
-        for (var i = 0u; i < 24u && !sweep_done_3d(sweep); i++) {
-            let ground = SurfaceSample_3d(sweep_point_3d(sweep).y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
-            sweep = sweep_step_3d(sweep, ground);
-            if sweep.hit {
-                hits += 1u;
-                sweep = sweep_slide_3d(sweep, ground);
-            }
-        }
-        ball.position = sweep_point_3d(sweep);
-        let ground = SurfaceSample_3d(ball.position.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
-        ball = contact_resolve_3d(ball, small, ground, ice);
+        ball.velocity.y -= 9.8 * step_dt;
+        let flight = fly(ball, small, ice, 0u, step_dt);
+        ball = flight.ball;
+        hits += flight.hits;
     }
-    return vec2(
-        hits >= 50u,
-        approx_eq_abs_vec3f(ball.position, vec3f(1.0, small, 0.0), 1e-4),
+    return vec2(hits >= 50u, approx_eq_abs_vec3f(ball.position, vec3f(1.0, small, 0.0), 1e-4));
+}
+
+// A ball without bounce flies into the corner between ground and a wall. Each stops one part of
+// its velocity. It ends touching both and keeps its full speed along the corner. A ball that
+// bounces perfectly reverses both parts: it falls 0.65 to the ground and 0.45 to the wall, and
+// spends the rest of its 3 units along each axis on the way back.
+@expects(vec4(true))
+fn test_sweep_corner() -> vec4<bool> {
+    let start = ParticleState_3d(vec3f(0.5, 0.7, 0.0), vec3f(-3.0, -3.0, 1.0));
+    let dull = fly(start, radius, ContactMaterial(0.0, 0.0, 0.1, 1.0), 1u, 1.0).ball;
+    let bouncy = fly(start, radius, ContactMaterial(1.0, 0.0, 0.1, 1.0), 1u, 1.0).ball;
+    return vec4(
+        approx_eq_abs_vec3f(dull.position, vec3f(radius, radius, 1.0), 1e-4),
+        approx_eq_abs_vec3f(dull.velocity, vec3f(0.0, 0.0, 1.0), 1e-5),
+        approx_eq_abs_vec3f(bouncy.position, vec3f(2.6, 2.4, 1.0), 0.06),
+        approx_eq_abs_vec3f(bouncy.velocity, vec3f(3.0, 3.0, 1.0), 1e-5),
     );
 }
 
-// A ball flies into the corner between a floor and a wall, both sampled through the nearer one.
-// It must end up touching both and sink into neither by more than twice the margin.
+// Balls fly at 30 per second at a post 0.1 wide, far narrower than their path of 0.5. They cross
+// its front plane between x = -0.04 and 0.04. All must bounce back, never carry on behind it.
 @expects(vec2(true))
-fn test_sweep_slides_into_corner() -> vec2<bool> {
-    var sweep = sweep_begin_3d(vec3f(0.5, 0.7, 0.0), vec3f(-3.0, -3.0, 1.0), radius, margin);
-    for (var i = 0u; i < 100u && !sweep_done_3d(sweep); i++) {
-        let point = sweep_point_3d(sweep);
-        let floor_below = SurfaceSample_3d(point.y, vec3f(0.0, 1.0, 0.0), vec3f(0.0));
-        let wall = SurfaceSample_3d(point.x, vec3f(1.0, 0.0, 0.0), vec3f(0.0));
-        let nearest = surface_nearest_3d(floor_below, wall);
-        sweep = sweep_step_3d(sweep, nearest);
-        if sweep.hit {
-            sweep = sweep_slide_3d(sweep, nearest);
-        }
+fn test_sweep_never_slips_round_post() -> vec2<bool> {
+    let rubber = ContactMaterial(0.5, 0.0, 0.1, 1.0);
+    var result = vec2(true);
+    for (var i = 0u; i < 9u; i++) {
+        let across = 0.01 * (f32(i) - 4.0);
+        let start = ParticleState_3d(vec3f(across - 0.1, 0.0, -0.1 - 0.05 - 0.01), vec3f(21.0, 0.0, 21.0));
+        let flight = fly(start, 0.01, rubber, 2u, 1.0 / 60.0);
+        result &= vec2(flight.hits == 1u, flight.ball.position.z < -0.05 && flight.ball.velocity.z < 0.0);
     }
-    let end = sweep_point_3d(sweep);
-    return vec2(
-        end.x >= radius - 2.0 * margin && end.x <= radius + 1e-5,
-        end.y >= radius - 2.0 * margin && end.y <= radius + 1e-5 && end.z > 0.2,
-    );
+    return result;
 }
 
 // The ball flies at 600 per second for 1/60 s, 10 units in all. The sweep puts it at the wall,
