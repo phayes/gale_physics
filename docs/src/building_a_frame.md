@@ -58,7 +58,7 @@ The step functions follow springs and drag exactly, so they stay stable at any
 ordinary frame rate. Contact is different: it is only noticed where a step ends.
 
 - **Fast objects can pass through thin shapes.** An object must not travel further
-  in one step than its own size plus the thickness of the shape. At 60 frames per
+  in one step than its radius plus half the thickness of the shape. At 60 frames per
   second, rain at 8 metres per second moves 13 centimetres per frame.
 - **Objects sink in a little before they are pushed out.** The faster they are, the
   deeper.

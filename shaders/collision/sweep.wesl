@@ -1,13 +1,15 @@
 //! Stop fast particles from passing through thin objects.
 //!
 //! The contact functions only look at where a particle ends its step. A sweep follows the
-//! straight path of the whole step and stops at the first surface that blocks it. Use the
-//! usual contact function there.
+//! straight path of the whole step and finds the first surface in the way. Use the usual
+//! contact function at the end.
 //!
 //! ```wesl
 //! import gale_physics::collision::contact::{ContactMaterial, contact_resolve_3d};
 //! import gale_physics::collision::surface::{SurfaceSample_3d, surface_from_grad_3d};
-//! import gale_physics::collision::sweep::{sweep_begin_3d, sweep_done_3d, sweep_point_3d, sweep_step_3d};
+//! import gale_physics::collision::sweep::{
+//!     sweep_begin_3d, sweep_done_3d, sweep_point_3d, sweep_slide_3d, sweep_step_3d
+//! };
 //! import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d};
 //! import nibe_gpu::sdf::gradient::sdf_box_grad_3d;
 //!
@@ -16,70 +18,69 @@
 //!     return surface_from_grad_3d(sdf_box_grad_3d(point, vec3f(2.0, 1.0, 0.015)), vec3f(0.0));
 //! }
 //!
-//! // Move a pebble 2 cm across, however fast it flies.
+//! // Move a pebble with a radius of 1 cm, however fast it flies.
 //! fn throw_pebble(pebble: ParticleState_3d, dt: f32) -> ParticleState_3d {
-//!     const radius = 0.01;
 //!     var moved = particle_step_3d(pebble, vec3f(0.0, -9.8, 0.0), vec3f(0.0), 0.1, dt);
 //!
-//!     // Look for the fence along the way.
-//!     var sweep = sweep_begin_3d(pebble.position, moved.position - pebble.position, radius, 0.5 * radius);
+//!     // Look for the fence along the way. After a hit, slide along it for the rest of the step.
+//!     var sweep = sweep_begin_3d(pebble.position, moved.position - pebble.position, 0.01, 0.01);
 //!     for (var i = 0u; i < 24u && !sweep_done_3d(sweep); i++) {
-//!         sweep = sweep_step_3d(sweep, fence(sweep_point_3d(sweep)));
+//!         let surface = fence(sweep_point_3d(sweep));
+//!         sweep = sweep_step_3d(sweep, surface);
+//!         if sweep.hit {
+//!             sweep = sweep_slide_3d(sweep, surface);
+//!         }
 //!     }
-//!     if sweep.t < 1.0 {
-//!         moved.position = sweep_point_3d(sweep);
-//!     }
-//!     return contact_resolve_3d(moved, radius, fence(moved.position), ContactMaterial(0.4, 0.5, 0.3, radius));
+//!     moved.position = sweep_point_3d(sweep);
+//!     return contact_resolve_3d(moved, 0.01, fence(moved.position), ContactMaterial(0.4, 0.5, 0.3, 0.01));
 //! }
 //! ```
 //!
-//! A particle that hits something waits there until the next step. If the loop runs out of
-//! samples, the particle also stops early, at a place it can reach safely. It carries on in
-//! the next step. In both cases it loses a little time but never goes through.
+//! To stop at the hit instead, for example to make a spark vanish, leave out `sweep_slide_3d`.
+//! Then `sweep.t` tells how much of the step was completed.
 //!
-//! ### Other ways to find the hit
+//! ### Choose the margin and the number of samples
 //!
-//! A sweep needs a signed distance and takes several samples. You can replace it with anything
-//! that gives the fraction of the step completed at first contact and a normal. Move the
-//! particle to that point and pass `SurfaceSample_3d(radius, normal, velocity)` to the contact
-//! function.
+//! `margin` is how far the particle may sink into a surface before the sweep notices. Take the
+//! particle's radius plus half the thickness of the thinnest object, and use at most half of
+//! that. With a larger margin a particle can end up on the wrong side or skip the object.
 //!
-//! - **Shorter steps** also handle curved paths and objects that turn quickly. Prefer them if
-//!   two or three are enough.
-//! - **`nibe_gpu::geom::box::box_sweep_3d`** finds the exact hit between two boxes whose sides
-//!   follow the axes, without a loop. Use it for walls, floors and crates. Discard its hits with
-//!   a zero normal. Stop a little short of the surface, as its documentation shows. Otherwise
-//!   rounding can make the boxes overlap, and the next step goes through.
-//! - **A ray test** suits particles much smaller than anything they hit, such as sparks.
+//! A path needs at most `length(motion) / margin + 2` samples, and far fewer across open space.
+//! If the loop runs out, the particle stops early at a safe place and loses the rest of that
+//! step's motion. This mostly affects fast particles that skim along a surface, which move by
+//! only one `margin` per sample.
 //!
-//! You can mix them. Find a hit with each and keep the one with the smallest fraction.
-//!
-//! ### Choose the margin
-//!
-//! `margin` is how far the particle may sink into a surface before the sweep stops it. A larger
-//! margin needs fewer samples.
-//!
-//! - Use up to half the radius. The particle's centre then stays outside the object, so the
-//!   normal still points back the way it came.
-//! - A sweep takes at most `length(motion) / margin + 1` samples, and far fewer across open
-//!   space. Paths that run close along a surface take the most.
-//!
-//! ### Save samples
-//!
-//! - Skip the sweep if the motion is shorter than the particle's diameter plus the thickness of
-//!   the thinnest object. The contact at the end of the step can't miss it.
-//! - Leave the ground and other thick objects out of the sweep. Handle them only at the end of
-//!   the step.
+//! You can skip the sweep if the motion is shorter than the radius plus half the thickness. Flat
+//! ground doesn't need one either, because nothing can come out on its other side.
 //!
 //! ### Moving objects
 //!
-//! Follow the particle as seen from the object. If the object moves without turning, subtract
-//! its movement during the step from `motion` and sample it where it was at the start of the
-//! step. `sweep.t` is then also the fraction of the particle's own motion. For an object that
-//! turns, convert the particle's start and end positions to the object's own axes at those two
-//! times. Sweep between them. The path should turn by only a small angle.
+//! Follow the particle as seen from the object. For an object that moves without turning:
 //!
-//! Sweep once for each object that moves differently and keep the smallest `t`.
+//! 1. Subtract the object's movement during the step from `motion`.
+//! 2. Sample the object where it was at the start of the step.
+//! 3. Add the object's whole movement to the final `sweep_point_3d`.
+//! 4. Resolve the contact with the object where it is at the end of the step.
+//!
+//! For an object that turns, convert the start and end of the particle's path to the object's
+//! own axes at those two times. Convert the final point back with the axes at the end. Use
+//! shorter steps if it turns far in one step, or if objects that move differently are close
+//! together.
+//!
+//! ### Other ways to find the hit
+//!
+//! A sweep needs a signed distance and takes several samples. Other tests can take its place.
+//! Move the particle to the hit and pass `SurfaceSample_3d(radius, normal, velocity)` to the
+//! contact function.
+//!
+//! - **Shorter steps** also handle curved paths and objects that turn quickly. Prefer them if
+//!   two or three are enough.
+//! - **`nibe_gpu::geom::box::box_sweep_3d`** finds the hit between two boxes whose sides follow
+//!   the axes, without a loop. Its documentation explains how to stop a little short of the
+//!   surface and sweep again along it. Do both. Otherwise boxes slip through or stick when they
+//!   rest on something.
+//! - **A ray test**, such as `nibe_gpu::geom::triangle::triangle_segment_intersection`, suits
+//!   particles much smaller than anything they hit. Stop a little short here too.
 
 import gale_physics::collision::surface::{SurfaceSample_2d, SurfaceSample_3d};
 
@@ -180,9 +181,10 @@ public fn sweep_point_3d(sweep: Sweep_3d) -> vec3f {
 ///   `margin` deep, as if the surface were flat. A disc that rests, slides or moves away
 ///   carries on. So does one that touches a surface with a zero normal.
 ///
-/// If the sweep starts no more than `margin` deep, the disc never sinks deeper than twice
-/// `margin` into convex objects, such as boxes and capsules. It can cut through a corner by
-/// less than that without a hit. Dents and bumps smaller than `margin` can let it sink deeper.
+/// A disc that starts no more than `margin` deep sinks no deeper than that into a box, capsule
+/// or other shape without dents. Where two such shapes meet, it can sink twice as deep. It can
+/// cut across a corner by less than this without a hit. Details thinner than `margin` may be
+/// missed.
 @must_use
 public fn sweep_step_2d(sweep: Sweep_2d, surface: SurfaceSample_2d) -> Sweep_2d {
     var next = sweep;
@@ -217,9 +219,10 @@ public fn sweep_step_2d(sweep: Sweep_2d, surface: SurfaceSample_2d) -> Sweep_2d 
 ///   `margin` deep, as if the surface were flat. A sphere that rests, slides or moves away
 ///   carries on. So does one that touches a surface with a zero normal.
 ///
-/// If the sweep starts no more than `margin` deep, the sphere never sinks deeper than twice
-/// `margin` into convex objects, such as boxes and capsules. It can cut through a corner by
-/// less than that without a hit. Dents and bumps smaller than `margin` can let it sink deeper.
+/// A sphere that starts no more than `margin` deep sinks no deeper than that into a box, capsule
+/// or other shape without dents. Where two such shapes meet, it can sink twice as deep. It can
+/// cut across a corner by less than this without a hit. Details thinner than `margin` may be
+/// missed.
 @must_use
 public fn sweep_step_3d(sweep: Sweep_3d, surface: SurfaceSample_3d) -> Sweep_3d {
     var next = sweep;
@@ -239,4 +242,48 @@ public fn sweep_step_3d(sweep: Sweep_3d, surface: SurfaceSample_3d) -> Sweep_3d 
     let free = max(-overlap, 0.0) + sweep.margin;
     next.t = min(sweep.t + free / length(sweep.motion), 1.0);
     return next;
+}
+
+/// Returns a new sweep that starts at the hit and follows the surface for the rest of the
+/// motion. Call it after `sweep_step_2d` sets `hit`, with the same `surface`.
+///
+/// Motion along the surface is kept. Motion into it is replaced by a small push that leaves the
+/// disc half a `margin` deep if it has room to get there, so the contact at the end of the step
+/// still finds the surface. A disc deeper than one `margin` comes out by half a `margin` per
+/// call. Friction is left to the contact function.
+///
+/// `t` starts again from 0 and now measures the remaining motion. With a zero normal the rest
+/// of the motion doesn't change.
+@must_use
+public fn sweep_slide_2d(sweep: Sweep_2d, surface: SurfaceSample_2d) -> Sweep_2d {
+    let rest = (1.0 - sweep.t) * sweep.motion;
+    let sinking = -dot(rest, surface.normal);
+    let overlap = sweep.radius - surface.distance;
+
+    // Aim for half a margin, but never push out further than that in one go.
+    let wanted = max(0.5 * sweep.margin - overlap, -0.5 * sweep.margin);
+    let removed = max(sinking - wanted, 0.0);
+    return sweep_begin_2d(sweep_point_2d(sweep), rest + removed * surface.normal, sweep.radius, sweep.margin);
+}
+
+/// Returns a new sweep that starts at the hit and follows the surface for the rest of the
+/// motion. Call it after `sweep_step_3d` sets `hit`, with the same `surface`.
+///
+/// Motion along the surface is kept. Motion into it is replaced by a small push that leaves the
+/// sphere half a `margin` deep if it has room to get there, so the contact at the end of the
+/// step still finds the surface. A sphere deeper than one `margin` comes out by half a `margin`
+/// per call. Friction is left to the contact function.
+///
+/// `t` starts again from 0 and now measures the remaining motion. With a zero normal the rest
+/// of the motion doesn't change.
+@must_use
+public fn sweep_slide_3d(sweep: Sweep_3d, surface: SurfaceSample_3d) -> Sweep_3d {
+    let rest = (1.0 - sweep.t) * sweep.motion;
+    let sinking = -dot(rest, surface.normal);
+    let overlap = sweep.radius - surface.distance;
+
+    // Aim for half a margin, but never push out further than that in one go.
+    let wanted = max(0.5 * sweep.margin - overlap, -0.5 * sweep.margin);
+    let removed = max(sinking - wanted, 0.0);
+    return sweep_begin_3d(sweep_point_3d(sweep), rest + removed * surface.normal, sweep.radius, sweep.margin);
 }
