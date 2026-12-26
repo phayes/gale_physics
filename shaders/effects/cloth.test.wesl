@@ -5,9 +5,10 @@ import gale_physics::effects::cloth::{
     Cloth,
     ClothCut,
     ClothMaterial,
+    ClothOptions,
     cloth_advance,
     cloth_begin,
-    cloth_begin_with_pull,
+    cloth_begin_with,
     cloth_count,
     cloth_cut,
     cloth_end,
@@ -94,7 +95,19 @@ fn crumpled_reference(point: u32) -> vec3f {
 @expects(vec4(true))
 @pipeline_override(SCRATCH_SIZE, 121u)
 fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool> {
-    let cloth = cloth_begin(5u, 4u, cloth_rectangle(vec2f(1.0, 0.6)), ctx);
+    return crumpled_solves(false, ctx);
+}
+
+// With no breaks, enabling tears should give the same positions as the sequential
+// solve. The 5 by 4 grid needs 20 extra words, one per point for cuts.
+@expects(vec4(true))
+@pipeline_override(SCRATCH_SIZE, 141u)
+fn test_cloth_relax_of_a_strong_sheet_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool> {
+    return crumpled_solves(true, ctx);
+}
+
+fn crumpled_solves(tears: bool, ctx: WorkgroupContext) -> vec4<bool> {
+    let cloth = cloth_begin_with(5u, 4u, cloth_rectangle(vec2f(1.0, 0.6)), ClothOptions(0u, tears), ctx);
     let start = vec3f(0.5, 0.25, 0.125);
     for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(start, vec3f(1.0)), p == 0u || p == 4u);
@@ -103,7 +116,11 @@ fn test_cloth_relax_matches_sequential_solve(ctx: WorkgroupContext) -> vec4<bool
     for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
         place(cloth, p, crumpled(p), 0.5);
     }
-    cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0), 0.5, ctx);
+
+    // Use high strength to keep every link intact. With tearing off, even zero
+    // strength should leave the solution unchanged.
+    let strength = select(0.0, 1e6, tears);
+    cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0, strength), 0.5, ctx);
 
     var matches = true;
     var moves = true;
@@ -175,7 +192,7 @@ fn test_cloth_relax_follows_the_cut(ctx: WorkgroupContext) -> vec2<bool> {
     for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
         place(cloth, p, crumpled(p), 0.5);
     }
-    cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0), 0.5, ctx);
+    cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0, 0.0), 0.5, ctx);
 
     var matches = true;
     for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
@@ -201,7 +218,7 @@ fn test_cloth_relax_slanted_sheet(ctx: WorkgroupContext) -> vec2<bool> {
     for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
         place(cloth, p, crumpled(p), 0.5);
     }
-    cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0), 0.5, ctx);
+    cloth_relax_xpbd(cloth, ClothMaterial(10.0, 0.1, 0.5, 1.0, 0.0), 0.5, ctx);
     let matches = approx_eq_abs_vec3f(cloth_solved(cloth, 1u), vec3f(0.31921622, 0.02449683, 0.10684157), 3e-6)
         && approx_eq_abs_vec3f(cloth_solved(cloth, 7u), vec3f(0.61669505, 0.05901936, 0.33855896), 3e-6)
         && approx_eq_abs_vec3f(cloth_solved(cloth, 13u), vec3f(0.91381271, 0.13408114, 0.49085117), 3e-6)
@@ -223,7 +240,7 @@ fn test_cloth_relax_slanted_sheet(ctx: WorkgroupContext) -> vec2<bool> {
 @pipeline_override(SCRATCH_SIZE, 13u)
 fn test_cloth_strips(ctx: WorkgroupContext) -> vec3<bool> {
     let taper = cloth_cut(vec2f(0.0), vec2f(2.0, 0.0), vec2f(0.0, 1.0), vec2f(4.0, 1.0));
-    let material = ClothMaterial(1.0, 0.0, 0.0, 0.0);
+    let material = ClothMaterial(1.0, 0.0, 0.0, 0.0, 0.0);
     let row = cloth_begin(2u, 1u, taper, ctx);
     let row_mass = cloth_mass(row, material, 1u);
     cloth_end(row, ctx);
@@ -241,7 +258,7 @@ fn test_cloth_strips(ctx: WorkgroupContext) -> vec3<bool> {
 // endpoints after one correction.
 fn strip_solves(columns: u32, rows: u32, size: vec2f, end: vec2f, ctx: WorkgroupContext) -> bool {
     let cloth = cloth_begin(columns, rows, cloth_rectangle(size), ctx);
-    let material = ClothMaterial(2.0, 1.0, 0.0, 0.0);
+    let material = ClothMaterial(2.0, 1.0, 0.0, 0.0, 0.0);
     let shaped = all(cloth_flat_position(cloth, 0u) == vec2f(0.0)) && all(cloth_flat_position(cloth, 1u) == end)
         && approx_eq_abs_f32(cloth_mass(cloth, material, 0u), 1.0, 1e-6)
         && approx_eq_abs_f32(cloth_mass(cloth, material, 1u), 1.0, 1e-6);
@@ -330,7 +347,7 @@ fn largest_correction(laid: ClothCut, cut: ClothCut, ctx: WorkgroupContext) -> f
     for (var p = ctx.index; p < 20u; p += WORKGROUP_SIZE) {
         place(cloth, p, places[p], 0.1);
     }
-    cloth_relax_xpbd(cloth, ClothMaterial(1.0, 0.0, 0.0, 0.0), 0.1, ctx);
+    cloth_relax_xpbd(cloth, ClothMaterial(1.0, 0.0, 0.0, 0.0, 0.0), 0.1, ctx);
     var largest = 0.0;
     for (var p = 0u; p < 20u; p++) {
         largest = max(largest, distance(cloth_solved(cloth, p), places[p]));
@@ -355,7 +372,7 @@ fn largest_correction(laid: ClothCut, cut: ClothCut, ctx: WorkgroupContext) -> f
 fn test_cloth_mass_of_a_triangle(ctx: WorkgroupContext) -> vec3<bool> {
     let cut = cloth_cut(vec2f(0.0), vec2f(3.0, 0.0), vec2f(0.0, 4.0), vec2f(1.5, 2.0));
     let cloth = cloth_begin(3u, 3u, cut, ctx);
-    let material = ClothMaterial(2.0, 0.0, 0.0, 0.0);
+    let material = ClothMaterial(2.0, 0.0, 0.0, 0.0, 0.0);
     let expected = array<f32, 9>(4.5, 3.75, 3.0, 3.75, 3.0, 2.25, 3.0, 2.25, 1.5);
     var matches = true;
     for (var p = 0u; p < 9u; p++) {
@@ -366,7 +383,7 @@ fn test_cloth_mass_of_a_triangle(ctx: WorkgroupContext) -> vec3<bool> {
 
     // For the curved sheet, multiply cell areas from numerical derivatives by 10.
     let curved = cloth_begin(5u, 4u, lopsided(), ctx);
-    let heavy = ClothMaterial(10.0, 0.0, 0.0, 0.0);
+    let heavy = ClothMaterial(10.0, 0.0, 0.0, 0.0, 0.0);
     let bulging = approx_eq_abs_f32(cloth_mass(curved, heavy, 0u), 0.56274851, 1e-5)
         && approx_eq_abs_f32(cloth_mass(curved, heavy, 8u), 0.69109581, 1e-5)
         && approx_eq_abs_f32(cloth_mass(curved, heavy, 11u), 0.77895255, 1e-5)
@@ -446,7 +463,7 @@ fn test_cloth_stays_in_its_memory(ctx: WorkgroupContext) -> vec2<bool> {
         for (var p = ctx.index; p < 32u; p += WORKGROUP_SIZE) {
             place(cloth, p, vec3f(f32(p), 0.0, 1.0), 0.1);
         }
-        cloth_relax_xpbd(cloth, ClothMaterial(100.0, 0.0, 0.0, 0.0), 0.1, ctx);
+        cloth_relax_xpbd(cloth, ClothMaterial(100.0, 0.0, 0.0, 0.0, 0.0), 0.1, ctx);
         for (var p = ctx.index; p < 32u; p += WORKGROUP_SIZE) {
             cloth_finish(cloth, p, state);
         }
@@ -478,11 +495,11 @@ fn test_cloth_rejects_bad_sizes(ctx: WorkgroupContext) -> vec3<bool> {
     cloth_share_pins(empty, ctx);
     cloth_predict(empty, ctx.index, vec3f(1.0), 0.1);
     cloth_move_pin(empty, ctx.index, vec3f(1.0), 0.1);
-    cloth_relax_xpbd(empty, ClothMaterial(100.0, 0.0, 0.0, 0.0), 0.1, ctx);
+    cloth_relax_xpbd(empty, ClothMaterial(100.0, 0.0, 0.0, 0.0, 0.0), 0.1, ctx);
     cloth_finish(empty, ctx.index, state);
     empty = cloth_advance(empty);
     cloth_restart_pull(empty, ctx);
-    let loaded = cloth_load(empty, 0u).position + cloth_pull(empty, ClothMaterial(100.0, 0.0, 0.0, 0.0), 0u);
+    let loaded = cloth_load(empty, 0u).position + cloth_pull(empty, ClothMaterial(100.0, 0.0, 0.0, 0.0, 0.0), 0u);
     cloth_end(empty, ctx);
 
     let wide = cloth_begin(4097u, 1u, cut, ctx);
@@ -596,7 +613,7 @@ fn hang_sheet(steps: u32, dt: f32, ctx: WorkgroupContext) -> Hanging {
 
     // Each point has mass 0.1 × 0.1 × 1 = 0.01 from the cell dimensions and mass per unit
     // area.
-    let material = ClothMaterial(1.0, 1e-3, 1e3, 1e3);
+    let material = ClothMaterial(1.0, 1e-3, 1e3, 1e3, 0.0);
     var furthest = 1.0;
     for (var i = 0u; i < steps; i++) {
         for (var p = ctx.index; p < 24u; p += WORKGROUP_SIZE) {
@@ -690,14 +707,14 @@ fn fill_sail(
     max_pins: u32,
     ctx: WorkgroupContext,
 ) -> Sail {
-    var cloth = cloth_begin_with_pull(23u, 22u, cut, max_pins, ctx);
+    var cloth = cloth_begin_with(23u, 22u, cut, ClothOptions(max_pins, false), ctx);
     for (var p = ctx.index; p < sail_points; p += WORKGROUP_SIZE) {
         let start = vec3f(0.97 * cloth_flat_position(cloth, p), 0.0);
         cloth_store(cloth, p, ParticleState_3d(start, vec3f(0.0)), sail_held(p, edge));
     }
     cloth_share_pins(cloth, ctx);
 
-    let material = ClothMaterial(0.8, 1e-6, 1e-4, 3e-2);
+    let material = ClothMaterial(0.8, 1e-6, 1e-4, 3e-2, 0.0);
     for (var i = 0u; i < steps; i++) {
         for (var p = ctx.index; p < sail_points; p += WORKGROUP_SIZE) {
             let state = cloth_load(cloth, p);

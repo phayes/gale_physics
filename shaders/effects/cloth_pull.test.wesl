@@ -4,9 +4,10 @@
 import gale_physics::dynamics::particle::ParticleState_3d;
 import gale_physics::effects::cloth::{
     ClothMaterial,
+    ClothOptions,
     cloth_advance,
     cloth_begin,
-    cloth_begin_with_pull,
+    cloth_begin_with,
     cloth_end,
     cloth_finish,
     cloth_load,
@@ -49,8 +50,8 @@ fn level(point: u32) -> vec3f {
 // the pin towards the free point along `side` × z with force 0.2 / dt² = 0.8.
 // The free point moves back by 0.2, leaving a separation of 2.8.
 fn one_step_pull(held: u32, side: f32, ctx: WorkgroupContext) -> vec3<bool> {
-    let cloth = cloth_begin_with_pull(2u, 1u, cloth_rectangle(vec2f(2.0, 0.25)), 1u, ctx);
-    let material = ClothMaterial(2.0, 1.0, 0.0, 0.0);
+    let cloth = cloth_begin_with(2u, 1u, cloth_rectangle(vec2f(2.0, 0.25)), ClothOptions(1u, false), ctx);
+    let material = ClothMaterial(2.0, 1.0, 0.0, 0.0, 0.0);
     for (var p = ctx.index; p < 2u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(vec3f(0.0), vec3f(0.0)), p == held);
     }
@@ -100,8 +101,8 @@ fn test_cloth_pull_of_one_link_from_its_far_end(ctx: WorkgroupContext) -> vec3<b
 @expects(vec3(true))
 @pipeline_override(SCRATCH_SIZE, 320u)
 fn test_cloth_pull_averages_over_time(ctx: WorkgroupContext) -> vec3<bool> {
-    var cloth = cloth_begin_with_pull(7u, 5u, cloth_rectangle(vec2f(1.0)), 35u, ctx);
-    let material = ClothMaterial(24.0, 0.0, 0.0, 0.0);
+    var cloth = cloth_begin_with(7u, 5u, cloth_rectangle(vec2f(1.0)), ClothOptions(35u, false), ctx);
+    let material = ClothMaterial(24.0, 0.0, 0.0, 0.0, 0.0);
     for (var p = ctx.index; p < 35u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(vec3f(f32(p)), vec3f(0.0)), true);
     }
@@ -145,7 +146,7 @@ fn test_cloth_pull_averages_over_time(ctx: WorkgroupContext) -> vec3<bool> {
 @pipeline_override(SCRATCH_SIZE, 68u)
 fn test_cloth_pull_without_enough_room(ctx: WorkgroupContext) -> vec4<bool> {
     let before = scratch_acquire(3u, ctx);
-    var cloth = cloth_begin_with_pull(3u, 3u, cloth_rectangle(vec2f(0.2)), 2u, ctx);
+    var cloth = cloth_begin_with(3u, 3u, cloth_rectangle(vec2f(0.2)), ClothOptions(2u, false), ctx);
     let after = scratch_acquire(2u, ctx);
     let created = allocation_ok(before) && cloth_ok(cloth) && allocation_ok(after);
     if created && ctx.index == 0u {
@@ -156,7 +157,7 @@ fn test_cloth_pull_without_enough_room(ctx: WorkgroupContext) -> vec4<bool> {
         scratch[after.first + 1u] = 15u;
     }
 
-    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0);
+    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0, 0.0);
     for (var p = ctx.index; p < 32u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(vec3f(0.1 * f32(p)), vec3f(0.0)), true);
     }
@@ -189,7 +190,7 @@ fn test_cloth_pull_without_enough_room(ctx: WorkgroupContext) -> vec4<bool> {
 @pipeline_override(SCRATCH_SIZE, 60u)
 fn test_cloth_pull_needs_memory(ctx: WorkgroupContext) -> vec3<bool> {
     let cut = cloth_rectangle(vec2f(0.2));
-    let cloth = cloth_begin_with_pull(3u, 3u, cut, 2u, ctx);
+    let cloth = cloth_begin_with(3u, 3u, cut, ClothOptions(2u, false), ctx);
     let failed = !cloth_ok(cloth) && !cloth_pull_ok(cloth);
     let missing = scratch_max_missing(ctx);
     cloth_end(cloth, ctx);
@@ -202,7 +203,7 @@ fn test_cloth_pull_needs_memory(ctx: WorkgroupContext) -> vec3<bool> {
     for (var p = ctx.index; p < 9u; p += WORKGROUP_SIZE) {
         cloth_predict(plain, p, vec3f(1.0), 0.1);
     }
-    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0);
+    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0, 0.0);
     cloth_relax_xpbd(plain, material, 0.1, ctx);
     let silent = cloth_ok(plain) && !cloth_pull_ok(plain) && all(cloth_pull(plain, material, 0u) == vec3f(0.0));
     cloth_end(plain, ctx);
@@ -225,8 +226,8 @@ fn test_cloth_pull_starts_from_zero(ctx: WorkgroupContext) -> vec3<bool> {
     }
     _ = scratch_release(used, ctx);
 
-    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0);
-    let cloth = cloth_begin_with_pull(3u, 3u, cloth_rectangle(vec2f(0.2)), 0xffffffffu, ctx);
+    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0, 0.0);
+    let cloth = cloth_begin_with(3u, 3u, cloth_rectangle(vec2f(0.2)), ClothOptions(0xffffffffu, false), ctx);
     for (var p = ctx.index; p < 9u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(vec3f(0.0), vec3f(0.0)), true);
     }
@@ -259,8 +260,8 @@ fn test_cloth_pull_failed_sheet_writes_nothing(ctx: WorkgroupContext) -> vec2<bo
     for (var word = ctx.index; word < taken.length; word += WORKGROUP_SIZE) {
         scratch[taken.first + word] = 7u;
     }
-    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0);
-    var cloth = cloth_begin_with_pull(3u, 3u, cloth_rectangle(vec2f(0.2)), 9u, ctx);
+    let material = ClothMaterial(100.0, 0.0, 0.0, 0.0, 0.0);
+    var cloth = cloth_begin_with(3u, 3u, cloth_rectangle(vec2f(0.2)), ClothOptions(9u, false), ctx);
     let failed = !cloth_ok(cloth) && !cloth_pull_ok(cloth);
     let state = ParticleState_3d(vec3f(1.0), vec3f(1.0));
     cloth_store(cloth, ctx.index, state, true);
@@ -295,9 +296,9 @@ fn test_cloth_pull_failed_sheet_writes_nothing(ctx: WorkgroupContext) -> vec2<bo
 @pipeline_override(SCRATCH_SIZE, 27u)
 fn test_cloth_pull_of_unequal_pins(ctx: WorkgroupContext) -> vec4<bool> {
     let dt = 1.0 / 480.0;
-    let material = ClothMaterial(1.0, 0.0, 0.0, 0.0);
+    let material = ClothMaterial(1.0, 0.0, 0.0, 0.0, 0.0);
     let places = array<vec3f, 3>(vec3f(0.0), vec3f(0.35, 0.1, 0.05), vec3f(0.7, -0.1, 0.0));
-    var cloth = cloth_begin_with_pull(3u, 1u, cloth_rectangle(vec2f(1.0, 2.0)), 2u, ctx);
+    var cloth = cloth_begin_with(3u, 1u, cloth_rectangle(vec2f(1.0, 2.0)), ClothOptions(2u, false), ctx);
     for (var p = ctx.index; p < 3u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(places[p], vec3f(0.0)), p != 1u);
     }
@@ -346,8 +347,8 @@ struct Dragged {
 // distance above it. Average the force over the last quarter of the 4 seconds.
 fn drag_sheet(lift: f32, weight: f32, ctx: WorkgroupContext) -> Dragged {
     let dt = 1.0 / 240.0;
-    let material = ClothMaterial(1.0, 1e-4, 1e3, 1e3);
-    var cloth = cloth_begin_with_pull(4u, 6u, cloth_rectangle(vec2f(0.3, 0.5)), 4u, ctx);
+    let material = ClothMaterial(1.0, 1e-4, 1e3, 1e3, 0.0);
+    var cloth = cloth_begin_with(4u, 6u, cloth_rectangle(vec2f(0.3, 0.5)), ClothOptions(4u, false), ctx);
     for (var p = ctx.index; p < 24u; p += WORKGROUP_SIZE) {
         let start = vec3f(0.1 * f32(p % 4u), -4.0 * lift - 0.1 * f32(p / 4u), 0.0);
         cloth_store(cloth, p, ParticleState_3d(start, vec3f(0.0)), p < 4u);
@@ -417,9 +418,9 @@ fn test_cloth_pull_of_a_sheet_that_speeds_up(ctx: WorkgroupContext) -> vec3<bool
 @pipeline_override(SCRATCH_SIZE, 159u)
 fn test_cloth_pull_of_a_drifting_sheet(ctx: WorkgroupContext) -> vec2<bool> {
     let dt = 1.0 / 64.0;
-    let material = ClothMaterial(1.0, 0.0, 0.0, 0.0);
+    let material = ClothMaterial(1.0, 0.0, 0.0, 0.0, 0.0);
     let drift = vec3f(2.0, 0.5, -1.0);
-    var cloth = cloth_begin_with_pull(4u, 6u, cloth_rectangle(vec2f(0.3, 0.5)), 4u, ctx);
+    var cloth = cloth_begin_with(4u, 6u, cloth_rectangle(vec2f(0.3, 0.5)), ClothOptions(4u, false), ctx);
     for (var p = ctx.index; p < 24u; p += WORKGROUP_SIZE) {
         cloth_store(cloth, p, ParticleState_3d(level(p), drift), p < 4u);
     }

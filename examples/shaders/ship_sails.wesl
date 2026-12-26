@@ -8,8 +8,9 @@ import gale_physics::dynamics::particle::{ParticleState_3d, particle_step_3d, pl
 import gale_physics::effects::cloth::{
     ClothCut,
     ClothMaterial,
+    ClothOptions,
     cloth_advance,
-    cloth_begin_with_pull,
+    cloth_begin_with,
     cloth_count,
     cloth_end,
     cloth_finish,
@@ -301,7 +302,7 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     // Folding a sail reduces its exposed area but keeps its mass.
     let hoisted = hoisted_at(group.x, true);
     let cut = shortened(sheet, hoisted);
-    let material = ClothMaterial(sheet.weight * cut_area(sheet.cut) / cut_area(cut), 1e-6, 1e-4, sheet.bend);
+    let material = ClothMaterial(sheet.weight * cut_area(sheet.cut) / cut_area(cut), 1e-6, 1e-4, sheet.bend, 0.0);
     let steps = clamp(u32(ceil(scene.dt * steps_per_second / f32(exchanges))), 1u, 20u);
     let dt = scene.dt / f32(exchanges * steps);
     let frame = on_board();
@@ -310,7 +311,7 @@ fn move_sheet(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 
     // Sample the wind and each attachment's path once per exchange. Points tied directly to a
     // yard follow it exactly. Ropes can stretch.
-    var cloth = cloth_begin_with_pull(sheet.columns, sheet.rows, cut, sheet.pin_count, ctx);
+    var cloth = cloth_begin_with(sheet.columns, sheet.rows, cut, ClothOptions(sheet.pin_count, false), ctx);
     var flows = array<Flow, own_points>();
     var rods = array<array<NearRod, near_rods>, own_points>();
     var rod_counts = array<u32, own_points>();

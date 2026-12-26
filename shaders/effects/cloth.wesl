@@ -106,8 +106,9 @@
 //!
 //! ### Let the sheet push what holds it
 //!
-//! A sail can push the crossbar it hangs from, called the yard. Create the sail with
-//! `cloth_begin_with_pull`. After the last step of the frame, call `cloth_pull` for each
+//! A sail can push the crossbar it hangs from, called the yard. Use `cloth_begin_with`
+//! and reserve one force record per attachment point by setting `max_pins` to the
+//! number of pins. After the last step of the frame, call `cloth_pull` for each
 //! pinned point to get the average force the sail exerted there over the frame.
 //!
 //! ```wesl
@@ -217,6 +218,95 @@
 //! the yard and averaging over several frames cannot replace more frequent exchanges.
 //! Averaging across frames adds delay and can make the shaking worse.
 //!
+//! ### Let the sheet tear
+//!
+//! Pass `ClothOptions(0u, true)` to `cloth_begin_with` to let the sheet tear without
+//! recording forces at pins. Set `ClothMaterial.strength` to the pulling force each
+//! unit of cloth width can withstand. For example, at 60 N/m a strip 0.1 m wide
+//! can carry 6 N. A stronger pull breaks the link that holds that strip together.
+//!
+//! Save one `u32` per point alongside its position and velocity. Start with zeros
+//! for intact cloth. Each frame, restore the cuts after `cloth_store`, which clears
+//! them. To start a rip yourself, set the bits described in `cloth_store_tears`.
+//!
+//! ```wesl
+//! import gale_physics::dynamics::particle::ParticleState_3d;
+//! import gale_physics::effects::cloth::{
+//!     Cloth, ClothOptions, cloth_begin_with, cloth_count, cloth_load, cloth_rectangle, cloth_share_pins,
+//!     cloth_store, cloth_store_tears, cloth_tears
+//! };
+//! import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+//!
+//! @group(0) @binding(0) var<storage, read_write> states: array<ParticleState_3d>;
+//! @group(0) @binding(1) var<storage, read_write> tears: array<u32>;
+//!
+//! // Restore the cuts in a 1.5 by 1 flag and pin its first column.
+//! fn load_flag(ctx: WorkgroupContext) -> Cloth {
+//!     let cloth = cloth_begin_with(24u, 16u, cloth_rectangle(vec2f(1.5, 1.0)), ClothOptions(0u, true), ctx);
+//!     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
+//!         cloth_store(cloth, point, states[point], point % 24u == 0u);
+//!         cloth_store_tears(cloth, point, tears[point]);
+//!     }
+//!     cloth_share_pins(cloth, ctx);
+//!     return cloth;
+//! }
+//!
+//! // Save the motion and cuts together after the last step of the frame.
+//! fn save_flag(cloth: Cloth, ctx: WorkgroupContext) {
+//!     for (var point = ctx.index; point < cloth_count(cloth); point += WORKGROUP_SIZE) {
+//!         states[point] = cloth_load(cloth, point);
+//!         tears[point] = cloth_tears(cloth, point);
+//!     }
+//! }
+//! ```
+//!
+//! Rips follow the rows and columns of the grid. They often start near pins,
+//! where a few links carry much of the load. When a link breaks, its neighbours
+//! can take on enough extra load to spread the rip. Squeezing a link cannot
+//! break it. A link between two pins never breaks under load.
+//!
+//! - To protect a pinned edge or make a strong seam, use `cloth_tears_reinforced`.
+//!   A rip can turn and follow the edge of the seam.
+//! - To cut a hole along the path of a moving object, use `cloth_puncture`.
+//! - To draw the rip, use `cloth_cell_cuts` to find the open sides of each grid cell.
+//!
+//! A cut also releases both diagonal links in each cell that shares the cut side
+//! and any bending link that spans it. For wind or lighting, `cloth_normal` uses
+//! only neighbours still connected to the point. Each piece keeps its mass.
+//! Separate pieces can pass through each other.
+//!
+//! #### Suggested settings
+//!
+//! Choose the grid spacing and number of steps per second first. Then adjust
+//! the strength until the cloth tears when you want it to. You can change any
+//! of these starting values. Compliance measures how easily a link stretches.
+//!
+//! | Setting | Suggested starting value | Trade-off |
+//! |---|---|---|
+//! | Stretch compliance | 1e-3 | Lower values reduce stretch but make the pull needed to start a rip more sensitive to grid spacing and step rate. Higher values let the sheet stretch more. |
+//! | Shear compliance | 100 times the stretch compliance | Lower values help cells keep their shape, but the diagonals then carry more of the load. Only the pull along rows and columns counts towards tearing. |
+//! | Steps per second | 1200 at any frame rate | At 600 the solver does half the work, but grid spacing has more effect on when the cloth tears. |
+//! | Strength | Adjust by eye | Higher values resist rips. Lower values let them spread more easily. Measured fabric strengths may give different results in the simulation. |
+//!
+//! A finer grid concentrates more load at the tip of a rip. If you change the
+//! grid, try multiplying the strength by `sqrt(old_spacing / new_spacing)` to
+//! keep the pull needed to start a rip roughly the same.
+//!
+//! In one test, a flat sheet 1 unit wide had a mass per unit area of 0.8 and a
+//! cut in one edge, a quarter of the way across. The test measured the pull needed to extend that cut
+//! on grids of 15 to 31 points per side. It used the strength adjustment above
+//! and the suggested shear compliance. Each percentage shows how much the highest
+//! pull exceeded the lowest across those grids and the indicated step rates.
+//!
+//! | Stretch compliance | 1200 to 2400 steps per second | 600 to 2400 steps per second |
+//! |---|---|---|
+//! | 3e-4 | 25% | 75% |
+//! | 1e-3 | 8% | 29% |
+//! | 3e-3 | 6% | 13% |
+//!
+//! Try the settings in your scene too. Wind, folds and collisions can cause
+//! sudden peaks in the pull. This test did not include them.
+//!
 //! ### Read points of other invocations
 //!
 //! When reading another invocation's point, make sure it cannot change during the
@@ -224,7 +314,9 @@
 //!
 //! - After `cloth_share_pins` returns, you can call `cloth_pinned` for any point. You
 //!   can also call `cloth_normal` for any point until `cloth_relax_xpbd`. Neither
-//!   needs an extra barrier.
+//!   needs an extra barrier, unless you have just changed cuts with
+//!   `cloth_store_tears` or `cloth_puncture`. Then call `workgroupBarrier()` before
+//!   any `cloth_normal`.
 //! - Call `cloth_load` for other points only right after `cloth_share_pins` or
 //!   `cloth_advance`. Then call `workgroupBarrier()` before any `cloth_predict`.
 //! - Call `cloth_solved` for other points only right after `cloth_relax_xpbd`. Then call
@@ -284,14 +376,14 @@
 //!
 //! ### Rules for calling
 //!
-//! The whole workgroup participates in `cloth_begin`, `cloth_begin_with_pull`,
+//! The whole workgroup participates in `cloth_begin`, `cloth_begin_with`,
 //! `cloth_share_pins`, `cloth_restart_pull`, `cloth_relax_xpbd`, `cloth_advance` and
 //! `cloth_end`. Every invocation, even one with no points, must make these collective
 //! calls in the same order with identical arguments except for its own `ctx`. Never put
 //! a collective call inside a branch or loop whose condition varies across invocations.
 //!
 //! If you return early or skip collective calls when `cloth_ok` is false, take the cut,
-//! both grid dimensions and `max_pins` from constants, a uniform buffer or a read-only
+//! both grid dimensions and the `ClothOptions` from constants, a uniform buffer or a read-only
 //! storage buffer. Browsers reject the shader if any of these inputs comes from a
 //! `read_write` buffer because they cannot verify that everyone takes the same branch.
 //!
@@ -300,22 +392,27 @@
 //!
 //! ### Memory
 //!
-//! Set `SCRATCH_SIZE` at pipeline creation. The default of 4 words per invocation is
-//! often too small. Count groups of 32 points, rounding up the last partial group.
+//! Set `SCRATCH_SIZE` in 4-byte words when you create the pipeline. The default
+//! of 4 words per invocation is often too small. Count the points in the grid,
+//! then divide by 32 and round up to get the number of groups of points.
 //!
-//! - For any sheet, reserve 6 words of `workgroup::scratch` per point plus 1 word per
-//!   group. The cut uses no scratch memory.
-//! - For `cloth_begin_with_pull` with positive `max_pins`, add 1 word per group,
-//!   3 words per reserved pin (the smaller of `max_pins` and the point count) and
-//!   1 word for elapsed time.
+//! - Reserve 6 words per point plus 1 per group in `workgroup::scratch`.
+//!   The flat pattern needs no extra space.
+//! - If `tears` is true, add 1 word per point.
+//! - If `max_pins` is positive, add 1 word per group, 3 per reserved pin and
+//!   1 for elapsed time. Count at most one reserved pin per point.
 //!
-//! A 23 by 22 grid needs 3052 words without pull recording, 3144 with room for 25 pins
-//! or 3204 with room for 45.
+//! A 23 by 22 grid has 506 points in 16 groups. It needs 3052 words, or 3144
+//! with room to record forces at 25 pins and 3204 for 45 pins. Add 506 words
+//! to any of these totals to allow tearing.
 //!
-//! WebGPU guarantees 16 KB of workgroup memory. That fits 677 points without pull
-//! recording if nothing else uses the memory. If the sheet cannot fit, `cloth_ok` returns
-//! false. Use `workgroup::scratch::scratch_report_exhaustion` to report the shortfall
-//! in words.
+//! WebGPU guarantees 16 KB of workgroup memory. After the allocator takes its
+//! share, 4088 words remain if the shader uses no other workgroup memory. With
+//! force recording off, that fits 677 points, or 581 if the sheet can tear.
+//!
+//! If the sheet does not fit, `cloth_ok` returns false. Use
+//! `workgroup::scratch::scratch_report_exhaustion` to report how many more
+//! words you need.
 //!
 //! The shader must support the WGSL feature `unrestricted_pointer_parameters`.
 
@@ -329,6 +426,7 @@ import nibe_gpu::curve::bezier_patch::{
     bilinear_patch_derivative_v_vec2f,
     bilinear_patch_point_vec2f
 };
+import nibe_gpu::geom::segment::segment_closest_parameters_3d;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import workgroup::arena::Allocation;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
@@ -373,8 +471,17 @@ public struct ClothCut {
     last_column_bulge: vec2f,
 }
 
-/// A sheet in workgroup scratch memory. Use `cloth_begin` to simulate its motion or
-/// `cloth_begin_with_pull` to also measure the forces on its supports.
+/// Choose whether `cloth_begin_with` records forces at pins, allows tears or does both.
+public struct ClothOptions {
+    /// Number of pins to reserve space for when measuring forces with `cloth_pull`.
+    /// Zero turns off recording. You can still pin any number of points.
+    max_pins: u32,
+    /// Set to true to let the cloth rip under load or to cut it with `cloth_store_tears`.
+    tears: bool,
+}
+
+/// A sheet of cloth shared by one workgroup in scratch memory. Create it with
+/// `cloth_begin` or use `cloth_begin_with` to record forces at pins or allow tears.
 public struct Cloth {
     /// The scratch memory that holds the points. Its length is zero if the sheet could not
     /// be created.
@@ -388,11 +495,13 @@ public struct Cloth {
     cut: ClothCut,
     /// Maximum number of pins with force records. Zero disables recording.
     pull_room: u32,
+    /// Whether the sheet can tear, even if all its links are still intact.
+    tears: bool,
 }
 
-/// The cloth's mass per unit area and how easily it stretches, shears and bends. Higher
-/// compliance lets a link change length more under the same force. Zero makes the link
-/// rigid.
+/// Sets the cloth's mass per unit area, how it deforms and when it tears.
+/// Compliance measures how much a link yields under a given force. Use nonnegative
+/// values. Zero makes the link rigid.
 public struct ClothMaterial {
     /// Mass per square unit of cloth, for example kg/m² if lengths are in metres. Choose a
     /// positive value that gives every point a mass between 2^-60 and 2^60.
@@ -405,6 +514,10 @@ public struct ClothMaterial {
     /// Change in length per unit of force for a link spanning two grid spacings.
     /// Larger values let the sheet fold more easily.
     bend_compliance: f32,
+    /// Maximum pull per unit of cloth width, for example in N/m. Use a nonnegative
+    /// value. Zero lets any positive pull break a stretch link with nonzero rest
+    /// length. The solver ignores this setting when tearing is off.
+    strength: f32,
 }
 
 /// Returns a rectangle with its first point at the origin. Pass the width along a row in
@@ -448,34 +561,39 @@ public fn cloth_cut(
     );
 }
 
-/// Creates a sheet in scratch memory with `columns` by `rows` points. The flat pattern
-/// `cut` sets its unstretched shape. Every invocation in the workgroup must call this
-/// collective with the same dimensions and pattern.
+/// Creates a grid of `columns` by `rows` points in workgroup scratch memory.
+/// The pattern `cut` gives the sheet its shape when laid flat without stretching.
+/// Use `cloth_begin_with` to measure forces at pins or let the sheet tear.
 ///
-/// Each dimension must be between 1 and 4096 inclusive. Outside this range, `cloth_ok`
-/// returns false without reporting a memory shortage. Check `cloth_ok` before using
-/// the results. Call `cloth_end` even if creation failed.
-///
-/// Use `cloth_begin_with_pull` if you need the force at each pin.
+/// Every invocation in the workgroup must call this collective with the same grid
+/// dimensions and pattern. Each dimension must be from 1 to 4096 inclusive.
+/// Invalid dimensions make `cloth_ok` return false without reporting a memory
+/// shortage. Check `cloth_ok` before using the results and call `cloth_end` even
+/// if creation failed.
 @must_use
 public fn cloth_begin(columns: u32, rows: u32, cut: ClothCut, ctx: WorkgroupContext) -> Cloth {
-    return cloth_begin_with_pull(columns, rows, cut, 0u, ctx);
+    return cloth_begin_with(columns, rows, cut, ClothOptions(0u, false), ctx);
 }
 
-/// Creates a sheet as in `cloth_begin` and reserves space to measure the force at each
-/// pin. Read the forces with `cloth_pull`. Every invocation must call this collective
-/// with the same dimensions, cut and `max_pins`.
+/// Creates a sheet like `cloth_begin` with optional force recording and tearing.
+/// Every invocation in the workgroup must pass the same dimensions, pattern and
+/// `options` to this collective.
 ///
-/// Set `max_pins` to the most points you expect to pin. If you pin more, `cloth_pull_ok`
-/// returns false and only the first `max_pins` pins in point order have records.
-/// Zero disables recording and uses no extra memory. The module introduction explains
-/// how much scratch memory to reserve.
+/// Set `max_pins` to the largest number of points you plan to pin. Read each
+/// force with `cloth_pull`. If you pin more points, `cloth_pull_ok` returns false
+/// and only the first `max_pins` pins in point order have force records.
+///
+/// Set `tears` to true to let the sheet rip. Save each point's cuts with
+/// `cloth_tears` and restore them next frame with `cloth_store_tears`.
+///
+/// `ClothOptions(0u, false)` uses the same memory as `cloth_begin`. See the
+/// module's Memory section for the extra space each option needs.
 @must_use
-public fn cloth_begin_with_pull(
+public fn cloth_begin_with(
     columns: u32,
     rows: u32,
     cut: ClothCut,
-    max_pins: u32,
+    options: ClothOptions,
     ctx: WorkgroupContext,
 ) -> Cloth {
     // A zero-word request rejects invalid dimensions without counting a memory shortage.
@@ -484,9 +602,10 @@ public fn cloth_begin_with_pull(
 
     // Reserve at most one force record per point. Include the pin counts and elapsed
     // time only when there are records.
-    let pull_room = min(max_pins, count);
+    let pull_room = min(options.max_pins, count);
     let pull_words = select(0u, bitset_word_count(count) + 3u * pull_room + 1u, pull_room > 0u);
-    let allocation = scratch_acquire(6u * count + bitset_word_count(count) + pull_words, ctx);
+    let tear_words = select(0u, count, options.tears);
+    let allocation = scratch_acquire(6u * count + tear_words + bitset_word_count(count) + pull_words, ctx);
     let created = allocation.length > 0u;
     return Cloth(
         allocation,
@@ -494,6 +613,7 @@ public fn cloth_begin_with_pull(
         0u,
         cut,
         select(0u, pull_room, created),
+        options.tears,
     );
 }
 
@@ -547,21 +667,136 @@ public fn cloth_mass(cloth: Cloth, material: ClothMaterial, point: u32) -> f32 {
     return material.mass_per_area * point_area(cloth, point);
 }
 
-/// Sets a point's initial position, velocity and pin setting. Store every point before
-/// calling `cloth_share_pins`.
+/// Sets a point's initial position, velocity and pin setting. Have one invocation
+/// store each point before the workgroup calls `cloth_share_pins`. An index past
+/// the end of the sheet has no effect.
 ///
-/// Set `pinned` to true to keep the solver from moving the point. Supply its actual
-/// velocity, using zero for a stationary support. Use `cloth_move_pin` to move it
-/// during a step.
+/// Set `pinned` to true to hold the point in place. Supply the support's velocity,
+/// or zero for a fixed support. Use `cloth_move_pin` to move it during a step.
+/// The lowest bit of the x velocity may change.
 ///
-/// The last bit of the stored x velocity may change.
+/// This clears the cuts stored at this point. To keep an existing rip, call
+/// `cloth_store_tears` for the same point afterwards.
 public fn cloth_store(cloth: Cloth, point: u32, state: ParticleState_3d, pinned: bool) {
     if point < cloth_count(cloth) {
         let velocity = bitcast<vec3u>(state.velocity);
         let marked = (velocity.x & ~pin_mark) | select(0u, pin_mark, pinned);
         store_words(position_start(cloth, point), bitcast<vec3u>(state.position));
         store_words(other_start(cloth, point), vec3u(marked, velocity.yz));
+        cloth_store_tears(cloth, point, 0u);
     }
+}
+
+/// Replaces the cuts stored at `point`. Pass the value saved by `cloth_tears`,
+/// or zero to restore both links. To make a cut, set bit 0 for the link to the
+/// next column and bit 1 for the link to the next row. Set both to cut both
+/// links. Bits 8 to 15 store the strength multiplier set by `cloth_tears_reinforced`.
+/// Leave them zero for normal strength. Leave all unused bits zero.
+///
+/// Use the same invocation that called `cloth_store` and restore the cuts after
+/// that call. You can also change cuts between steps before `cloth_relax_xpbd`.
+/// Separate writes and other invocations' reads or writes to the same point with
+/// a workgroup barrier.
+///
+/// Does nothing if tearing is off or `point` is past the end of the sheet.
+public fn cloth_store_tears(cloth: Cloth, point: u32, tears: u32) {
+    if cloth.tears && point < cloth_count(cloth) {
+        scratch[tears_start(cloth) + point] = tears;
+    }
+}
+
+/// Returns the cuts stored at `point`. Bit 0 marks a cut towards the next column
+/// and bit 1 a cut towards the next row. The value also holds any strength set with
+/// `cloth_tears_reinforced`, so compare single bits, not the whole value. Save it with the point's motion
+/// and pass it to `cloth_store_tears` next frame. The result is zero if tearing
+/// is off or `point` is past the end of the sheet.
+///
+/// After `cloth_share_pins` or `cloth_relax_xpbd`, you can read any point's cuts.
+/// If you edit them with `cloth_store_tears`, have every invocation call
+/// `workgroupBarrier()` between the edit and a read of that point by another
+/// invocation, whichever comes first.
+@must_use
+public fn cloth_tears(cloth: Cloth, point: u32) -> u32 {
+    if !cloth.tears || point >= cloth_count(cloth) {
+        return 0u;
+    }
+    return scratch[tears_start(cloth) + point];
+}
+
+/// Returns `tears` with a new strength multiplier for this point. Existing cuts
+/// stay open. Pass the result to `cloth_store_tears` to apply the change.
+///
+/// A `scale` of 2 doubles `ClothMaterial.strength` at the point. Use 0.5 for a
+/// weak spot with half the usual strength. Each link uses the smaller multiplier
+/// at its two ends. To reinforce a hem, strengthen every point in the last two
+/// columns so the links between them have two strong ends.
+///
+/// The multiplier rounds to the nearest 1/16 and stays between 1/16 and 255/16
+/// (about 15.9). Passing 0 gives the minimum. If no multiplier has been stored,
+/// the point uses 1.
+@must_use
+public fn cloth_tears_reinforced(tears: u32, scale: f32) -> u32 {
+    let sixteenths = u32(clamp(round(16.0 * scale), 1.0, 255.0));
+    return insertBits(tears, sixteenths, 8u, 8u);
+}
+
+/// Cuts each link from `point` to the next column or row that a moving ball touches.
+/// The ball can cut several layers of folded cloth, even at reinforced points.
+/// Existing cuts and strength settings stay in place.
+///
+/// The ball's centre travels in a straight line from `start` to `end`. Use the same
+/// position for both to cut with a stationary ball. Use the sheet's coordinates
+/// and measure `radius` in the same units as its positions. A small ball can slip
+/// between links. Try a radius of at least half the spacing between points.
+///
+/// Right after `cloth_share_pins` or `cloth_advance`, have each invocation call
+/// `cloth_puncture` for every point it stored. Then have all invocations call
+/// `workgroupBarrier()` before using the sheet again. In particular, `cloth_normal`
+/// reads cuts that other invocations may have just made.
+///
+/// The call has no effect if tearing is off or `point` is past the end of the sheet.
+/// Nonzero coordinate differences among the path and link endpoints must have
+/// magnitudes from 2^-31 to 2^30. Rounding can cause a missed cut when the path
+/// runs nearly parallel to a link.
+public fn cloth_puncture(cloth: Cloth, point: u32, start: vec3f, end: vec3f, radius: f32) {
+    if !cloth.tears || point >= cloth_count(cloth) {
+        return;
+    }
+    let place = vec2u(point % cloth.size.x, point / cloth.size.x);
+    let here = position_at(cloth, place);
+    var tears = cloth_tears(cloth, point);
+
+    // Test each link at its closest approach to the ball's path.
+    for (var side = 0u; side < 2u; side++) {
+        let down = side == 1u;
+        let next = place + select(vec2u(1u, 0u), vec2u(0u, 1u), down);
+        if any(next >= cloth.size) {
+            continue;
+        }
+        let there = position_at(cloth, next);
+        let nearest = segment_closest_parameters_3d(start, end, here, there);
+        let gap = distance(mix(start, end, nearest.x), mix(here, there, nearest.y));
+        tears |= select(0u, cut_mark(down), gap <= radius);
+    }
+    cloth_store_tears(cloth, point, tears);
+}
+
+/// Returns four flags you can use to draw a rip through a grid cell. A true flag
+/// means the corresponding side is cut.
+///
+/// With columns increasing to the right and rows increasing downwards, pass the
+/// values saved by `cloth_tears` at the top left (`corner`), top right (`right`)
+/// and bottom left (`below`). The flags run clockwise from the top.
+///
+/// - `x` marks the top side.
+/// - `y` marks the right side.
+/// - `z` marks the bottom side.
+/// - `w` marks the left side.
+@must_use
+public fn cloth_cell_cuts(corner: u32, right: u32, below: u32) -> vec4<bool> {
+    let across = cut_mark(false);
+    let down = cut_mark(true);
+    return (vec4u(corner, right, below, corner) & vec4u(across, down, across, down)) != vec4u(0u);
 }
 
 /// Shares the pin settings across the workgroup. Call this collective once after
@@ -632,21 +867,36 @@ public fn cloth_load(cloth: Cloth, point: u32) -> ParticleState_3d {
 /// about 4.4e-16. It is also zero if the sheet has only one row or column, and for a point
 /// past its end. Call it before `cloth_relax_xpbd`.
 ///
-/// On a triangular sheet, the last row and last column meet along the same edge at the
-/// fourth grid corner. The normal there can be zero or point the wrong way. Its two
-/// neighbours along the edge also have unreliable normals. For a more reliable direction,
-/// use the normal one row and one column in from that corner.
+/// A cut acts like an edge. Only neighbours still connected to the point
+/// contribute to its normal. The result is zero if no neighbour remains along
+/// the row or along the column. After editing cuts, have every invocation call
+/// `workgroupBarrier()` before reading normals.
+///
+/// On a triangular sheet, the last row and last column follow the same edge
+/// where they meet. The normal at that corner can be zero or point the wrong
+/// way. The next point along each edge of the grid can also give an unreliable
+/// normal. For a better estimate, move one row and one column in from the corner
+/// and use the normal there.
 @must_use
 public fn cloth_normal(cloth: Cloth, point: u32) -> vec3f {
     if point >= cloth_count(cloth) {
         return vec3f(0.0);
     }
 
-    // Compare the neighbours on both sides. At an edge, use the point itself instead of
-    // the missing neighbour.
+    // Use the point itself in place of a neighbour beyond an edge or cut.
+    // With neither neighbour connected, the difference along that axis is zero.
     let place = vec2u(point % cloth.size.x, point / cloth.size.x);
-    let low = max(place, vec2u(1u)) - 1u;
-    let high = min(place + 1u, cloth.size - 1u);
+    var low = max(place, vec2u(1u)) - 1u;
+    var high = min(place + 1u, cloth.size - 1u);
+    if cloth.tears {
+        let cut_before = vec2(
+            side_is_cut(cloth, vec2u(low.x, place.y), false),
+            side_is_cut(cloth, vec2u(place.x, low.y), true),
+        );
+        let cut_after = vec2(side_is_cut(cloth, place, false), side_is_cut(cloth, place, true));
+        low = select(low, place, cut_before);
+        high = select(high, place, cut_after);
+    }
     let along_row = position_at(cloth, vec2u(high.x, place.y)) - position_at(cloth, vec2u(low.x, place.y));
     let along_column = position_at(cloth, vec2u(place.x, high.y)) - position_at(cloth, vec2u(place.x, low.y));
 
@@ -716,20 +966,25 @@ public fn cloth_move_pin(cloth: Cloth, point: u32, position: vec3f, dt: f32) {
 /// `gale_physics::solvers::xpbd` apply. Points of a link closer than about 4.4e-16 have no
 /// direction to be pushed apart in, so that link does nothing.
 ///
+/// When tearing is enabled, a link between neighbours in a row or column breaks
+/// if its pull per unit of width exceeds `material.strength`, multiplied by any
+/// scale set with `cloth_tears_reinforced`. It still pulls in the step when it breaks. Later steps skip it until you restore it with
+/// `cloth_store_tears`. Keep the force, force times rest length and strength
+/// times the area per point within the finite range of `f32`.
+///
 /// Waits for all invocations before and after solving.
 public fn cloth_relax_xpbd(cloth: Cloth, material: ClothMaterial, dt: f32, ctx: WorkgroupContext) {
-    let density = material.mass_per_area;
     workgroupBarrier();
     if cloth.pull_room > 0u && ctx.index == 0u {
         let time = pull_time_index(cloth);
         scratch[time] = bitcast<u32>(bitcast<f32>(scratch[time]) + dt);
     }
-    relax_links(cloth, LinkSet(false, 1u, 0u, material.stretch_compliance), density, dt, ctx);
-    relax_links(cloth, LinkSet(true, 1u, 0u, material.stretch_compliance), density, dt, ctx);
-    relax_links(cloth, LinkSet(false, 1u, 1u, material.shear_compliance), density, dt, ctx);
-    relax_links(cloth, LinkSet(false, 1u, 2u, material.shear_compliance), density, dt, ctx);
-    relax_links(cloth, LinkSet(false, 2u, 0u, material.bend_compliance), density, dt, ctx);
-    relax_links(cloth, LinkSet(true, 2u, 0u, material.bend_compliance), density, dt, ctx);
+    relax_links(cloth, LinkSet(false, 1u, 0u, material.stretch_compliance), material, dt, ctx);
+    relax_links(cloth, LinkSet(true, 1u, 0u, material.stretch_compliance), material, dt, ctx);
+    relax_links(cloth, LinkSet(false, 1u, 1u, material.shear_compliance), material, dt, ctx);
+    relax_links(cloth, LinkSet(false, 1u, 2u, material.shear_compliance), material, dt, ctx);
+    relax_links(cloth, LinkSet(false, 2u, 0u, material.bend_compliance), material, dt, ctx);
+    relax_links(cloth, LinkSet(true, 2u, 0u, material.bend_compliance), material, dt, ctx);
 }
 
 /// Returns where `cloth_relax_xpbd` moved a point, or zero for a point past the end of the
@@ -747,7 +1002,7 @@ public fn cloth_solved(cloth: Cloth, point: u32) -> vec3f {
 /// after `cloth_share_pins`. Any of the following gives false.
 ///
 /// - The number of pinned points exceeds `max_pins`.
-/// - You used `cloth_begin` or passed zero for `max_pins` to `cloth_begin_with_pull`.
+/// - Force recording is off because you used `cloth_begin` or set `max_pins` to zero.
 /// - Sheet creation failed.
 ///
 /// Never use this result to skip collective calls. Browsers cannot verify that the result
@@ -846,10 +1101,10 @@ public fn cloth_finish(cloth: Cloth, point: u32, state: ParticleState_3d) {
 @must_use
 public fn cloth_advance(cloth: Cloth) -> Cloth {
     workgroupBarrier();
-    return Cloth(cloth.allocation, cloth.size, 1u - cloth.front, cloth.cut, cloth.pull_room);
+    return Cloth(cloth.allocation, cloth.size, 1u - cloth.front, cloth.cut, cloth.pull_room, cloth.tears);
 }
 
-/// Frees the sheet's scratch memory. Match each `cloth_begin` or `cloth_begin_with_pull`
+/// Frees the sheet's scratch memory. Match each `cloth_begin` or `cloth_begin_with`
 /// with one call to this collective, even when `cloth_ok` returns false.
 ///
 /// Release any later allocations from the stack end of `workgroup::scratch` first.
@@ -874,7 +1129,10 @@ struct LinkSet {
 // Solve the links in two passes so that no two invocations update the same point at once.
 // Alternate groups of `reach` consecutive starting points between passes. A barrier after
 // each pass makes the updated positions available to the next pass.
-fn relax_links(cloth: Cloth, links: LinkSet, density: f32, dt: f32, ctx: WorkgroupContext) {
+fn relax_links(cloth: Cloth, links: LinkSet, material: ClothMaterial, dt: f32, ctx: WorkgroupContext) {
+    let density = material.mass_per_area;
+    let breakable = cloth.tears && links.reach == 1u && links.slope == 0u;
+
     // Count points along each row or column. Diagonal links span two adjacent rows,
     // so there is one fewer line of starting points.
     let along = select(cloth.size.x, cloth.size.y, links.down);
@@ -907,21 +1165,72 @@ fn relax_links(cloth: Cloth, links: LinkSet, density: f32, dt: f32, ctx: Workgro
             let far = vec2u(start, line) + far_end;
             let a = select(near, near.yx, links.down);
             let b = select(far, far.yx, links.down);
+            if cloth.tears && link_is_cut(cloth, links, a, b) {
+                continue;
+            }
             var rest_length = even_length;
             var inverse_masses = vec2f(even_inverse_mass);
             if !even {
                 rest_length = flat_distance(cloth, a, b);
                 inverse_masses = 1.0 / (density * vec2f(cell_area(cloth, a), cell_area(cloth, b)));
             }
-            relax_link(cloth, a, b, rest_length, inverse_masses, density, links.compliance, dt);
+            let tension = relax_link(cloth, a, b, rest_length, inverse_masses, density, links.compliance, dt);
+
+            // Estimate the strip's width by dividing the mean area at the two ends
+            // by the unstretched length. Multiply through by that length to avoid
+            // dividing by zero. A link of zero rest length stays intact.
+            if breakable {
+                let area = 0.5 * (cell_area(cloth, a) + cell_area(cloth, b));
+                let strength = material.strength * min(strength_scale(cloth, a), strength_scale(cloth, b));
+                if tension * rest_length > strength * area {
+                    // Only this link starts at `a` in this pass. Other invocations
+                    // can read its cut bits after the barrier.
+                    scratch[tears_start(cloth) + a.x + a.y * cloth.size.x] |= cut_mark(links.down);
+                }
+            }
         }
         workgroupBarrier();
     }
 }
 
-// Bring the distance between `a` and `b` closer to the link's rest length. Give pins
-// zero inverse mass so only free endpoints move. When recording the pull, use `density`
-// as the mass per unit area.
+// Selects the cut bit for the next row if `down` is true, otherwise the next column.
+fn cut_mark(down: bool) -> u32 {
+    return select(1u, 2u, down);
+}
+
+// Decode the multiplier in sixteenths. A zero field means normal strength (1).
+fn strength_scale(cloth: Cloth, place: vec2u) -> f32 {
+    let sixteenths = extractBits(cloth_tears(cloth, place.x + place.y * cloth.size.x), 8u, 8u);
+    return select(f32(sixteenths) / 16.0, 1.0, sixteenths == 0u);
+}
+
+// Checks the cut bit at `place` for the link one row down or one column across.
+fn side_is_cut(cloth: Cloth, place: vec2u, down: bool) -> bool {
+    return (cloth_tears(cloth, place.x + place.y * cloth.size.x) & cut_mark(down)) != 0u;
+}
+
+// Returns whether a cut prevents the link from `a` to `b` from carrying force.
+fn link_is_cut(cloth: Cloth, links: LinkSet, a: vec2u, b: vec2u) -> bool {
+    // Both diagonals need all four sides intact. Start at the top left corner.
+    if links.slope != 0u {
+        let corner = min(a, b);
+        return side_is_cut(cloth, corner, false)
+            || side_is_cut(cloth, corner, true)
+            || side_is_cut(cloth, corner + vec2u(1u, 0u), true)
+            || side_is_cut(cloth, corner + vec2u(0u, 1u), false);
+    }
+
+    // Check the first side, then the side starting halfway along a bending link.
+    if side_is_cut(cloth, a, links.down) {
+        return true;
+    }
+    return links.reach == 2u && side_is_cut(cloth, (a + b) / 2u, links.down);
+}
+
+// Moves the ends towards their unstretched separation. A pin has zero inverse
+// mass, so it stays put. Use the mass per unit area, `density`, to record its pull.
+// The returned force is positive in tension, negative in compression and zero
+// when both ends are pinned.
 fn relax_link(
     cloth: Cloth,
     a: vec2u,
@@ -931,7 +1240,7 @@ fn relax_link(
     density: f32,
     compliance: f32,
     dt: f32,
-) {
+) -> f32 {
     let first = a.x + a.y * cloth.size.x;
     let second = b.x + b.y * cloth.size.x;
     let pinned = vec2(cloth_pinned(cloth, first), cloth_pinned(cloth, second));
@@ -954,6 +1263,7 @@ fn relax_link(
             add_pull(cloth, second, push);
         }
     }
+    return -change / (dt * dt);
 }
 
 // Add impulse (force times time) divided by mass per unit area to the pin's record.
@@ -1075,13 +1385,19 @@ fn point_area(cloth: Cloth, point: u32) -> f32 {
     return cell_area(cloth, vec2u(point % cloth.size.x, point / cloth.size.x));
 }
 
-// Each of the two halves uses 3 words per point. The pin flags follow, one bit per point.
-// When recording pulls, append a count of earlier pins for each word of flags, then
-// 3 words per reserved pin and a final word for elapsed time.
+// Scratch holds two blocks of 3 words per point, then one word per point for cuts
+// if tearing is enabled. Pin flags follow, packed 32 per word.
+// For force recording, each flag word gets a count of pins in preceding words.
+// The force records take 3 words per reserved pin, followed by 1 for elapsed time.
+
+// Returns the first cut word's index. Only sheets with `tears` enabled have this block.
+fn tears_start(cloth: Cloth) -> u32 {
+    return cloth.allocation.first + 6u * cloth_count(cloth);
+}
 
 // Scratch index where the packed pin flags begin.
 fn pin_bits_start(cloth: Cloth) -> u32 {
-    return cloth.allocation.first + 6u * cloth_count(cloth);
+    return cloth.allocation.first + select(6u, 7u, cloth.tears) * cloth_count(cloth);
 }
 
 // Scratch index where the counts of pins in preceding words begin.

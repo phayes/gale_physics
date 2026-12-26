@@ -69,7 +69,7 @@ override has_enough_invocations: u32 = 1u / u32(WORKGROUP_SIZE >= smallest_workg
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn step_flag(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     _ = has_enough_invocations;
-    let material = ClothMaterial(0.8, 1e-6, 1e-4, 3e-2);
+    let material = ClothMaterial(0.8, 1e-6, 1e-4, 3e-2, 0.0);
     let dt = scene.dt / f32(steps_per_frame);
     let first = group.x * flag_columns * flag_rows;
 

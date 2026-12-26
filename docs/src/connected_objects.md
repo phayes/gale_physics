@@ -91,8 +91,8 @@ A square sail hangs from a crossbar called a *yard*. As wind fills the sail, the
 pushes the yard and the yard pushes the mast. Use `cloth_pull` to measure the force at
 each attachment point. The sail and yard can exchange forces and positions on the GPU.
 
-1. In the sail shader, call `cloth_begin_with_pull`. Reserve space for the largest
-   number of points you will pin.
+1. In the sail shader, call `cloth_begin_with`. Set `max_pins` in its `ClothOptions` to
+   the largest number of points you will pin.
 2. Read the yard's position and orientation at both ends of the frame from a buffer.
    In each step, use `cloth_move_pin` to move each attachment point through its share
    of the frame's motion.
@@ -150,6 +150,7 @@ you create the pipeline. It is counted in words of 4 bytes:
 | `rigged_tree` | 7 per point | 32 points: 224 |
 | `cloth` | 6 per point, plus 1 for every 32 points, rounded up | 32 × 16 points: 3,088 |
 | `cloth` pull | Add `ceil(points / 32) + 3 × min(max_pins, points) + 1` | 23 × 22, 25 pins: 3,144 |
+| `cloth` that tears | Add 1 per point | 32 × 16 points: 3,600 |
 
 Every WebGPU device offers at least 16,384 bytes of workgroup memory. The allocator
 uses 32 of them, so `SCRATCH_SIZE` can be up to 4,088 if your shader declares no other
