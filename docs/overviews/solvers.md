@@ -1,4 +1,15 @@
-# Constraint solvers
+# Solvers
+
+A solver works out how many parts move together. Use `xpbd` to keep the parts
+of an object connected, and `gas` for smoke that billows and flows around
+objects in a box of cells.
+
+## Modules
+
+- xpbd
+- gas
+
+## Keep parts together
 
 A constraint solver adjusts an object's motion to keep its parts
 together. Suppose a weight hangs from a cord. Gravity pulls the weight
@@ -16,10 +27,6 @@ start with the [constraints](constraints.md). Use the solver directly
 for a rule of your own. For example, a bead sliding along a horizontal
 rod should stay free to move along it even as the solver draws it back
 towards the rod.
-
-## Modules
-
-- xpbd
 
 ## Choose a correction
 

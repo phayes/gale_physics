@@ -155,3 +155,7 @@ These effects miss the rolling motion of billowing smoke, fireballs and flames t
 than about 2 metres. Fire doesn't spread or burn objects. You can part flames with
 `flame_part` and slide smoke puffs along surfaces with `contact_project_3d`, but the
 air behind an object doesn't swirl.
+
+For smoke that billows and swirls, use [`solvers::gas`](reference/solvers/gas.md). It
+needs a box of 3D textures and several passes per step, so it costs far more than a trail
+of puffs.

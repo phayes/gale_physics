@@ -51,4 +51,5 @@
   - [plume](reference/fields/plume.md)
   - [wind](reference/fields/wind.md)
 - [solvers](reference/solvers.md)
+  - [gas](reference/solvers/gas.md)
   - [xpbd](reference/solvers/xpbd.md)
